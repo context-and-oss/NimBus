@@ -1153,6 +1153,149 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
   }
 });
 
+test("facts line spaces words normally on desktop, hides desktop extra on phone, and keeps dot gaps between facts", async t => {
+  for (const wideFont of [false, true]) {
+    const label = wideFont ? "wide-font" : "default-font";
+    const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 1440, height: 900 } });
+    if (wideFont) {
+      await page.addStyleTag({
+        content: `.facts { font-family: "DejaVu Sans", "Liberation Sans", Georgia, serif !important; letter-spacing: 0.025em !important; }`,
+      });
+      await nextFrame(page);
+    }
+
+    const desktop = await page.evaluate(() => {
+      const lis = [...document.querySelectorAll(".facts li")];
+      const lastLi = lis[lis.length - 1];
+      const text1 = lastLi.childNodes[0];
+      const extra = lastLi.querySelector(".facts-desktop-extra");
+      const text2 = extra?.childNodes[0];
+
+      const rangeRect = (node, start, end) => {
+        const r = document.createRange();
+        r.setStart(node, start);
+        r.setEnd(node, end);
+        return r.getBoundingClientRect();
+      };
+
+      const runsRect = rangeRect(text1, 0, "Runs".length);
+      const locallyStart = text1.nodeValue.indexOf("locally");
+      const locallyRect = rangeRect(text1, locallyStart, locallyStart + "locally".length);
+      const withoutStart = text2.nodeValue.indexOf("without");
+      const withoutRect = rangeRect(text2, withoutStart, withoutStart + "without".length);
+      const azureStart = text2.nodeValue.indexOf("Azure");
+      const azureRect = rangeRect(text2, azureStart, azureStart + "Azure".length);
+
+      const mitRect = rangeRect(lis[0].firstChild, 0, lis[0].firstChild.nodeValue.length);
+      const dbRect = rangeRect(lis[1].firstChild, 0, lis[1].firstChild.nodeValue.length);
+      const li0Rect = lis[0].getBoundingClientRect();
+      const li1Rect = lis[1].getBoundingClientRect();
+      const li2Rect = lis[2].getBoundingClientRect();
+      const afterStyles = lis.map(li => {
+        const s = getComputedStyle(li, "::after");
+        return { content: s.content, marginLeft: s.marginLeft };
+      });
+
+      return {
+        spaceWidth: locallyRect.left - runsRect.right,
+        spaceWidthInSpan: azureRect.left - withoutRect.right,
+        gapLocallyToWithout: withoutRect.left - locallyRect.right,
+        sameBaseline: Math.abs(locallyRect.top - withoutRect.top) <= 1,
+        textContent: lastLi.textContent,
+        innerText: lastLi.innerText,
+        extraDisplay: getComputedStyle(extra).display,
+        dotTail0: li0Rect.right - mitRect.right,
+        dotTail1: li1Rect.right - dbRect.right,
+        betweenFactsGap: li1Rect.left - li0Rect.right,
+        betweenFactsGap12: li2Rect.left - li1Rect.right,
+        afterStyles,
+      };
+    });
+
+    assert.notEqual(desktop.extraDisplay, "none", `${label}: desktop extra is visible at 1440px`);
+    assert.ok(desktop.spaceWidth > 0, `${label}: measured font space width must be > 0`);
+    assert.ok(
+      Math.abs(desktop.gapLocallyToWithout - desktop.spaceWidth) <= 1,
+      `${label}: gap between 'locally' and 'without' (${desktop.gapLocallyToWithout.toFixed(2)}px) should match a normal space (${desktop.spaceWidth.toFixed(2)}px)`
+    );
+    assert.ok(
+      Math.abs(desktop.gapLocallyToWithout - desktop.spaceWidthInSpan) <= 1,
+      `${label}: gap between 'locally' and 'without' (${desktop.gapLocallyToWithout.toFixed(2)}px) should match 'without Azure' space (${desktop.spaceWidthInSpan.toFixed(2)}px)`
+    );
+    assert.equal(desktop.textContent, "Runs locally without Azure", `${label}: accessible text has a single space`);
+    assert.equal(desktop.innerText, "Runs locally without Azure", `${label}: copied text has a single space and no newline`);
+    assert.equal(desktop.sameBaseline, true, `${label}: 'locally' and 'without' share one line`);
+    assert.ok(
+      Math.abs(desktop.betweenFactsGap - 10) <= 0.5 && desktop.dotTail0 > 10 && Math.abs(desktop.dotTail0 - desktop.dotTail1) <= 0.5,
+      `${label}: dot separators keep 10px spacing on both sides (${JSON.stringify(desktop)})`
+    );
+    assert.ok(
+      Math.abs(desktop.betweenFactsGap12 - 10) <= 0.5,
+      `${label}: gap between second and third facts keeps 10px spacing (${desktop.betweenFactsGap12})`
+    );
+    assert.deepEqual(
+      desktop.afterStyles,
+      [
+        { content: '"·"', marginLeft: "10px" },
+        { content: '"·"', marginLeft: "10px" },
+        { content: "none", marginLeft: "0px" },
+      ],
+      `${label}: desktop ::after dot content and 10px margin-left`
+    );
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await nextFrame(page);
+    const phone = await page.evaluate(() => {
+      const lis = [...document.querySelectorAll(".facts li")];
+      const lastLi = lis[lis.length - 1];
+      const extra = lastLi.querySelector(".facts-desktop-extra");
+      const r0 = document.createRange();
+      r0.setStart(lis[0].firstChild, 0);
+      r0.setEnd(lis[0].firstChild, lis[0].firstChild.nodeValue.length);
+      const r1 = document.createRange();
+      r1.setStart(lis[1].firstChild, 0);
+      r1.setEnd(lis[1].firstChild, lis[1].firstChild.nodeValue.length);
+      const li0Rect = lis[0].getBoundingClientRect();
+      const li1Rect = lis[1].getBoundingClientRect();
+      const li2Rect = lis[2].getBoundingClientRect();
+      const afterStyles = lis.map(li => {
+        const s = getComputedStyle(li, "::after");
+        return { content: s.content, marginLeft: s.marginLeft };
+      });
+      return {
+        extraDisplay: getComputedStyle(extra).display,
+        innerText: lastLi.innerText,
+        singleRow: new Set(lis.map(li => Math.round(li.getBoundingClientRect().top))).size === 1,
+        dotTail0: li0Rect.right - r0.getBoundingClientRect().right,
+        dotTail1: li1Rect.right - r1.getBoundingClientRect().right,
+        betweenFactsGap: li1Rect.left - li0Rect.right,
+        betweenFactsGap12: li2Rect.left - li1Rect.right,
+        afterStyles,
+      };
+    });
+    assert.equal(phone.extraDisplay, "none", `${label}: desktop extra is hidden at 390px`);
+    assert.equal(phone.innerText, "Runs locally", `${label}: phone fact drops 'without Azure' without trailing space`);
+    assert.equal(phone.singleRow, true, `${label}: phone facts stay on one row`);
+    assert.ok(
+      Math.abs(phone.betweenFactsGap - 6) <= 0.5 && phone.dotTail0 > 6 && Math.abs(phone.dotTail0 - phone.dotTail1) <= 0.5,
+      `${label}: phone facts keep 6px dot spacing on both sides (${JSON.stringify(phone)})`
+    );
+    assert.ok(
+      Math.abs(phone.betweenFactsGap12 - 6) <= 0.5,
+      `${label}: phone gap between second and third facts keeps 6px spacing (${phone.betweenFactsGap12})`
+    );
+    assert.deepEqual(
+      phone.afterStyles,
+      [
+        { content: '"·"', marginLeft: "6px" },
+        { content: '"·"', marginLeft: "6px" },
+        { content: "none", marginLeft: "0px" },
+      ],
+      `${label}: phone ::after dot content and 6px margin-left`
+    );
+  }
+});
+
 test("404.html works two levels deep under /NimBus/ with absolute styles, script, and links", async t => {
   const { page, response, externalRequests, failedAssets } = await openPage(t, `${BASE_PREFIX}/missing/nested/page`, {
     allowNotFound: true,

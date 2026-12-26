@@ -49,8 +49,8 @@
   color: var(--ink-subtle);
   list-style: none;
 }
-.facts li { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
-.facts li:not(:last-child)::after { content: "·"; color: var(--border-strong); font-weight: 700; }
+.facts li { white-space: nowrap; }
+.facts li:not(:last-child)::after { content: "·"; margin-left: 10px; color: var(--border-strong); font-weight: 700; }
 
 /* Full-bleed Control Room flow wall */
 .flow-wall {
@@ -370,7 +370,7 @@
   .hero-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .hero-actions .btn { min-height: 44px; padding: 6px 10px; font-size: 0.84rem; }
   .facts { flex-wrap: nowrap; gap: 6px; font-size: 0.75rem; line-height: 1.25; }
-  .facts li { gap: 6px; }
+  .facts li:not(:last-child)::after { margin-left: 6px; }
   .facts-desktop-extra { display: none; }
 
   .wall-bar { padding: 7px var(--gutter); gap: 7px; }
