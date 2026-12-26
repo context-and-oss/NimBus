@@ -3,17 +3,15 @@
   <PropertyGroup Condition="'$(TargetFrameworkVersion)' == 'v10.0' AND '$(AzureFunctionsVersion)' != ''">
     <_ToolingSuffix>net10-isolated</_ToolingSuffix>
   </PropertyGroup>
-  <!-- Enforce compiled logging (CA1848: [LoggerMessage] / LoggerMessage.Define instead of direct ILogger.Log* calls) across all src/ projects in Release.
-       WarningsAsErrors alone is not enough: Directory.Build.props sets CodeAnalysisTreatWarningsAsErrors=false, so Microsoft.CodeAnalysis.NetAnalyzers.props
-       (imported by Microsoft.NET.Sdk.Analyzers.targets after Directory.Build.targets) appends every CA rule id (including CA1848) to WarningsNotAsErrors,
-       which csc evaluates after WarningsAsErrors and would otherwise keep CA1848 as a warning. Stripping CA1848 in a BeforeTargets="CoreCompile" target runs
-       after that SDK import (and after the design-time _CodeAnalysisTreatWarningsAsErrors target) without affecting any other CA rule. -->
+  <!-- Enforce compiled logging (CA1848) across src/ in Release. WarningsAsErrors alone is not
+       enough: CodeAnalysisTreatWarningsAsErrors=false makes Microsoft.CodeAnalysis.NetAnalyzers.props
+       (imported after Directory.Build.targets) append all CA rule ids to WarningsNotAsErrors, which
+       csc evaluates later. Stripping CA1848 in BeforeTargets="CoreCompile" leaves other CA rules alone. -->
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <WarningsAsErrors>$(WarningsAsErrors);CA1848</WarningsAsErrors>
   </PropertyGroup>
   <Target Name="_EnforceCA1848AsError"
           BeforeTargets="CoreCompile"
-          AfterTargets="_CodeAnalysisTreatWarningsAsErrors"
           Condition="'$(Configuration)' == 'Release'">
     <PropertyGroup>
       <WarningsNotAsErrors Condition="'$(WarningsNotAsErrors)' != ''">$(WarningsNotAsErrors.Replace('CA1848;', '').Replace('CA1848', ''))</WarningsNotAsErrors>
