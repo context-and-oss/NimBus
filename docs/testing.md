@@ -52,19 +52,26 @@ flowchart TD
 
 ## Running Tests
 
-From the repository root:
+Build the full solution in Release with analyzers once before running tests
+(a standalone `NimBus.Core.Tests` run can skip the SC009 guard without built
+host assemblies), then run the test projects for what you changed. CI runs the
+full test suite on every draft pull request, including the live SQL Server and
+Cosmos DB suites that skip locally when no connection is configured; mark the
+pull request ready only when `ci` is green:
 
 ```powershell
-dotnet test .\src\NimBus.slnx
+dotnet build .\src\NimBus.slnx -c Release
+dotnet test .\tests\NimBus.Core.Tests\NimBus.Core.Tests.csproj -c Release --no-build
+dotnet test .\tests\NimBus.ServiceBus.Tests\NimBus.ServiceBus.Tests.csproj -c Release --no-build
+dotnet test .\tests\NimBus.OpenTelemetry.Tests\NimBus.OpenTelemetry.Tests.csproj -c Release --no-build
+dotnet test .\tests\NimBus.EndToEnd.Tests\NimBus.EndToEnd.Tests.csproj -c Release --no-build
 ```
 
-Fast focused runs:
+To run the full solution locally (for example, from a fork while waiting for a
+maintainer to approve CI):
 
 ```powershell
-dotnet test .\tests\NimBus.Core.Tests\NimBus.Core.Tests.csproj
-dotnet test .\tests\NimBus.ServiceBus.Tests\NimBus.ServiceBus.Tests.csproj
-dotnet test .\tests\NimBus.OpenTelemetry.Tests\NimBus.OpenTelemetry.Tests.csproj
-dotnet test .\tests\NimBus.EndToEnd.Tests\NimBus.EndToEnd.Tests.csproj
+dotnet test .\src\NimBus.slnx -c Release --no-build
 ```
 
 Live provider tests are environment-gated:
@@ -78,7 +85,7 @@ dotnet test .\tests\NimBus.MessageStore.CosmosDb.Tests\NimBus.MessageStore.Cosmo
 ```
 
 When the env vars are missing, the live provider tests call `Assert.Inconclusive`
-so local contributors can still run the rest of the suite.
+locally and run against service containers in CI.
 
 ## End-To-End Harness
 
