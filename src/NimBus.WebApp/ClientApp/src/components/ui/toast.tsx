@@ -63,39 +63,15 @@ export const useToast = () => {
 
 export const ToastProvider = ({ children }: { children: ReactNode }) => {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const timers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const nextId = useRef(0);
 
   const addToast = useCallback((toast: Omit<Toast, "id">) => {
-    const id = Math.random().toString(36).substr(2, 9);
-    const newToast = { ...toast, id };
-    setToasts((prev) => [...prev, newToast]);
-
-    // Auto-remove after duration
-    const duration = toast.duration ?? 5000;
-    if (duration > 0) {
-      const timer = setTimeout(() => {
-        timers.current.delete(id);
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, duration);
-      timers.current.set(id, timer);
-    }
+    const id = String(++nextId.current);
+    setToasts((prev) => [...prev, { ...toast, id }]);
   }, []);
 
   const removeToast = useCallback((id: string) => {
-    const timer = timers.current.get(id);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timers.current.delete(id);
-    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
-  useEffect(() => {
-    const activeTimers = timers.current;
-    return () => {
-      activeTimers.forEach((timer) => clearTimeout(timer));
-      activeTimers.clear();
-    };
   }, []);
 
   useEffect(() => {
@@ -127,11 +103,7 @@ const ToastContainer = ({
   return createPortal(
     <div className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-sm">
       {toasts.map((toast) => (
-        <ToastItem
-          key={toast.id}
-          toast={toast}
-          onClose={() => removeToast(toast.id)}
-        />
+        <ToastItem key={toast.id} toast={toast} onClose={removeToast} />
       ))}
     </div>,
     document.body,
@@ -143,8 +115,15 @@ const ToastItem = ({
   onClose,
 }: {
   toast: Toast;
-  onClose: () => void;
+  onClose: (id: string) => void;
 }) => {
+  const duration = toast.duration ?? 5000;
+
+  useEffect(() => {
+    if (duration <= 0) return;
+    const timer = setTimeout(() => onClose(toast.id), duration);
+    return () => clearTimeout(timer);
+  }, [toast.id, duration, onClose]);
   // Same paired tint/ink/dark-override convention as every other status surface in the app (see
   // badge.tsx, admin/operations.tsx, confirm-destructive-action.tsx) — the previous raw Tailwind
   // literals (bg-red-50 + text-foreground) paired a background that never changed with theme-aware
@@ -250,7 +229,7 @@ const ToastItem = ({
             type="button"
             onClick={() => {
               toast.action!.onClick();
-              onClose();
+              onClose(toast.id);
             }}
             className="mt-1 font-mono text-xs font-semibold text-primary-600 underline-offset-2 hover:underline"
           >
@@ -262,7 +241,7 @@ const ToastItem = ({
         ) : null}
       </div>
       <button
-        onClick={onClose}
+        onClick={() => onClose(toast.id)}
         className="shrink-0 p-1 text-muted-foreground hover:text-foreground rounded-sm"
       >
         <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
