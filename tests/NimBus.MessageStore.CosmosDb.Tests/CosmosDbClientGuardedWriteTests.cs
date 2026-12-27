@@ -239,6 +239,54 @@ public sealed class CosmosDbClientGuardedWriteTests
             container.SingleUpsertedDocument()["appliedTerminalMessageIds"]!.ToObject<string[]>());
     }
 
+    [TestMethod]
+    [DataRow("rsp-retry-1")]
+    [DataRow(null)]
+    public async Task An_automatic_retry_resolution_over_operator_Skipped_is_refused_without_writing(string? incomingMessageId)
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        var skipped = Row(MessageType.SkipResponse, "skip-1", parentMessageId: "skip-req-1");
+        skipped.Reason = "Skipped by operator";
+        container.EnqueueRead(RowId, "Skipped", skipped, "etag-1", deleted: true, appliedTerminalMessageIds: ["skip-1"]);
+        var client = new CosmosDbClient(adapter);
+
+        var retryResolution = Row(MessageType.ResolutionResponse, incomingMessageId!, parentMessageId: "retry-1");
+        retryResolution.LastMessageId = incomingMessageId;
+        retryResolution.RetryCount = 1;
+        retryResolution.OriginatingFrom = Constants.RetryId;
+
+        var applied = await client.UploadCompletedMessage(EventId, SessionId, EndpointId, retryResolution);
+
+        Assert.IsFalse(applied);
+        Assert.AreEqual(1, container.ReadCount);
+        Assert.AreEqual(0, container.UpsertedItems.Count, "a refused automatic retry resolution must not touch the row");
+    }
+
+    [TestMethod]
+    public async Task An_automatic_retry_resolution_over_DuplicateDetected_Skipped_writes_settled_shape()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        var dupSkip = Row(MessageType.SkipResponse, "dup-1", parentMessageId: "req-1");
+        dupSkip.Reason = NimBus.Core.Inbox.InboxMiddleware.DuplicateReason;
+        container.EnqueueRead(RowId, "Skipped", dupSkip, "etag-2", deleted: true, appliedTerminalMessageIds: ["dup-1"]);
+        var client = new CosmosDbClient(adapter);
+
+        var retryResolution = Row(MessageType.ResolutionResponse, "rsp-retry-1", parentMessageId: "retry-1");
+        retryResolution.RetryCount = 1;
+        retryResolution.OriginatingFrom = Constants.RetryId;
+
+        var applied = await client.UploadCompletedMessage(EventId, SessionId, EndpointId, retryResolution);
+
+        Assert.IsTrue(applied);
+        Assert.AreEqual("etag-2", container.CapturedRequestOptions.Single()!.IfMatchEtag);
+        var document = container.SingleUpsertedDocument();
+        Assert.AreEqual("Completed", document["status"]!.ToString());
+        Assert.AreEqual(true, document["deleted"]!.ToObject<bool>());
+        Assert.AreEqual(60 * 60 * 24 * 30, document["ttl"]!.ToObject<int>());
+    }
+
     private static UnresolvedEvent Row(MessageType messageType, string lastMessageId, string? parentMessageId = null) => new()
     {
         EventId = EventId,

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useCallback, useMemo } from "react";
 import * as api from "api-client";
 import { formatMoment } from "functions/endpoint.functions";
 import { formatMessageType } from "functions/message-type.functions";
@@ -12,6 +12,7 @@ import MessageFilterPills, {
   toMessageSearchFilter,
 } from "components/messages/message-filter-pills";
 import { useUrlFilters } from "hooks/use-url-filters";
+import { useServerPagedList } from "hooks/use-server-paged-list";
 
 enum Column {
   eventId = "eventId",
@@ -156,11 +157,6 @@ export default function MessagesList() {
   const { applied, applyFilters, resetFilters } =
     useUrlFilters<MessageFilterValues>(EMPTY_MESSAGE_FILTER);
 
-  const [messages, setMessages] = useState<api.Message[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [continuationToken, setContinuationToken] = useState<
-    string | undefined
-  >(undefined);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   // Bumped on every explicit Search click so the fetch effect re-runs even when
   // the filter is unchanged (same URL → `applied`/`apiFilter` stay referentially
@@ -169,65 +165,34 @@ export default function MessagesList() {
 
   const apiFilter = useMemo(() => toMessageSearchFilter(applied), [applied]);
 
-  // Guards against out-of-order responses: bumped at the start of every fetch so
-  // a slower earlier request that resolves LAST can't clobber the newer results.
-  // Only the most-recent in-flight request commits its state.
-  const fetchTicket = useRef(0);
+  const fetchPage = useCallback(
+    async (continuationToken: string | undefined, size: number) => {
+      const client = new api.Client(api.CookieAuth());
+      const request = new api.MessageSearchRequest();
+      request.filter = apiFilter;
+      request.continuationToken = continuationToken;
+      request.maxItemCount = size;
 
-  const fetchMessages = useCallback(
-    async (
-      filter: api.MessageSearchFilter,
-      size: number,
-      token?: string,
-      append = false,
-    ) => {
-      const ticket = ++fetchTicket.current;
-      setLoading(true);
-      try {
-        const client = new api.Client(api.CookieAuth());
-        const request = new api.MessageSearchRequest();
-        request.filter = filter;
-        request.continuationToken = token;
-        request.maxItemCount = size;
-
-        const response = await client.postMessagesSearch(request);
-        const newMessages = response.messages ?? [];
-
-        // Ignore this response if a newer fetch has since started — its result is
-        // the stale one and must not overwrite the newer data.
-        if (ticket === fetchTicket.current) {
-          if (append) {
-            setMessages((prev) => [...prev, ...newMessages]);
-          } else {
-            setMessages(newMessages);
-          }
-          setContinuationToken(response.continuationToken ?? undefined);
-        }
-      } catch (err) {
-        if (ticket === fetchTicket.current) {
-          console.error("Failed to fetch messages", err);
-        }
-      } finally {
-        if (ticket === fetchTicket.current) {
-          setLoading(false);
-        }
-      }
+      const response = await client.postMessagesSearch(request);
+      return {
+        items: response.messages ?? [],
+        continuationToken: response.continuationToken ?? undefined,
+      };
     },
-    [],
+    [apiFilter],
   );
 
-  // Re-fetch whenever the applied filter or page size changes — covers initial mount, Search,
-  // Reset, browser Back/forward, and direct URL-bookmark loads.
-  useEffect(() => {
-    setContinuationToken(undefined);
-    fetchMessages(apiFilter, pageSize);
-  }, [apiFilter, pageSize, fetchMessages, searchNonce]);
-
-  const handlePageChange = useCallback(() => {
-    if (continuationToken && !loading) {
-      fetchMessages(apiFilter, pageSize, continuationToken, true);
-    }
-  }, [continuationToken, loading, fetchMessages, apiFilter, pageSize]);
+  const {
+    items: messages,
+    loading,
+    error,
+    serverPaging,
+  } = useServerPagedList({
+    pageSize,
+    fetchPage,
+    refreshNonce: searchNonce,
+    errorMessage: "Failed to load messages. Try again.",
+  });
 
   // Clicking an ID cell narrows the current filter set by setting just that
   // field; other fields stay as the user left them (URL-driven merge behavior).
@@ -238,7 +203,10 @@ export default function MessagesList() {
     [applied, applyFilters],
   );
 
-  const rows = messages.map((m) => mapMessageToRow(m, filterByField));
+  const rows = useMemo(
+    () => messages.map((m) => mapMessageToRow(m, filterByField)),
+    [messages, filterByField],
+  );
 
   return (
     <Page
@@ -279,16 +247,24 @@ export default function MessagesList() {
             ))}
           </select>
         </div>
+        {error && (
+          <div
+            role="alert"
+            className="bg-status-danger-50 border border-status-danger/30 dark:bg-red-950/30 dark:border-red-900/60 rounded-nb-md px-4 py-2.5 text-sm text-status-danger-ink dark:text-red-200"
+          >
+            {error}
+          </div>
+        )}
         <DataTable
           headCells={headCells}
           rows={rows}
-          noDataMessage="No messages found"
+          noDataMessage={error ? "Could not load messages." : "No messages found"}
           isLoading={loading}
           orderBy={Column.timestamp}
           order="desc"
           dataRowsPerPage={pageSize}
           count={rows.length}
-          onPageChange={handlePageChange}
+          serverPaging={serverPaging}
         />
       </div>
     </Page>
