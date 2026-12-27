@@ -765,8 +765,27 @@ public partial class StrictMessageHandler : MessageHandler
 
     /// <inheritdoc />
     /// <remarks>Releases a block the event holds and drains its deferred siblings.</remarks>
-    private protected override Task ReleaseSessionBeforeTransientDeadLetter(IMessageContext messageContext, CancellationToken cancellationToken) =>
-        ReleaseSessionIfBlockedByThis(messageContext, cancellationToken);
+    private protected override async Task ReleaseSessionBeforeTransientDeadLetter(IMessageContext messageContext, CancellationToken cancellationToken)
+    {
+        if (!await messageContext.IsSessionBlockedByThis(cancellationToken))
+            return;
+        await UnblockSession(messageContext);
+        try
+        {
+            await ContinueWithAnyDeferredMessages(messageContext);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception drainException)
+        {
+            // The session block is already cleared: still let MessageHandler notify the Resolver
+            // and dead-letter this final delivery instead of leaving it unsettled.
+            if (_logger.IsEnabled(LogLevel.Error))
+                LogFailedToRequestDeferredDrainBeforeTransientDeadLetter(_logger, drainException, messageContext.EventTypeId, messageContext.GetEventIdOrDefault(), messageContext.GetMessageIdOrDefault(), messageContext.GetSessionIdOrDefault());
+        }
+    }
 
     private async Task ReleaseSessionIfBlockedByThis(IMessageContext messageContext, CancellationToken cancellationToken)
     {
@@ -1068,6 +1087,9 @@ public partial class StrictMessageHandler : MessageHandler
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Sent ProcessDeferredRequest ({TriggerReason}). EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
     private static partial void LogSentProcessDeferredRequest(ILogger logger, string triggerReason, string eventTypeId, string? eventId, string? messageId, string? sessionId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Transient retries exhausted; session unblocked, but requesting the deferred drain failed. Proceeding to notify Resolver and dead-letter. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
+    private static partial void LogFailedToRequestDeferredDrainBeforeTransientDeadLetter(ILogger logger, Exception exception, string eventTypeId, string? eventId, string? messageId, string? sessionId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Failed to handle event. EventTypeId:{EventTypeId}, EventId:{EventId}, MessageId:{MessageId}, SessionId:{SessionId}")]
     private static partial void LogFailedToHandleEvent(ILogger logger, Exception exception, string eventTypeId, string? eventId, string? messageId, string? sessionId);
