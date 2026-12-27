@@ -510,14 +510,18 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
     public Task<EndpointState?> DownloadEndpointStatePaging(string endpointId, int pageSize, string continuationToken)
     {
         var take = PaginationLimits.Resolve(pageSize);
-        var events = _events.Values
+        var offset = int.TryParse(continuationToken, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed) && parsed > 0 ? parsed : 0;
+        var page = _events.Values
             .Where(e => e.EndpointId == endpointId)
             .Where(e => e.ResolutionStatus is ResolutionStatus.Pending or ResolutionStatus.Deferred or ResolutionStatus.Failed or ResolutionStatus.DeadLettered or ResolutionStatus.Unsupported)
             .OrderByDescending(e => e.UpdatedAt)
-            .Take(take)
-            // Clone + strip EventJson — see GetEventsByFilter.
-            .Select(CloneWithoutEventJson)
+            .ThenByDescending(CompositeEventId, StringComparer.Ordinal)
+            .Skip(offset)
+            .Take(take + 1)
             .ToList();
+        var hasMore = page.Count > take;
+        // Clone + strip EventJson — see GetEventsByFilter.
+        var events = page.Take(take).Select(CloneWithoutEventJson).ToList();
 
         return Task.FromResult<EndpointState?>(new EndpointState
         {
@@ -529,7 +533,7 @@ public partial class InMemoryMessageStore : INimBusMessageStore, IHeartbeatHisto
             FailedEvents = events.Where(e => e.ResolutionStatus == ResolutionStatus.Failed).Select(CompositeEventId).ToList(),
             DeadletteredEvents = events.Where(e => e.ResolutionStatus == ResolutionStatus.DeadLettered).Select(CompositeEventId).ToList(),
             UnsupportedEvents = events.Where(e => e.ResolutionStatus == ResolutionStatus.Unsupported).Select(CompositeEventId).ToList(),
-            ContinuationToken = events.Count == take ? "more" : string.Empty,
+            ContinuationToken = hasMore ? (offset + take).ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty,
         });
     }
 
