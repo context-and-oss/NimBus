@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -138,5 +139,44 @@ describe("EventTypesList", () => {
         screen.getByText("1 contract across 1 namespace · Contoso.Platform 1.0.1"),
       ).toBeDefined(),
     );
+  });
+
+  it("returns to page 1 when clearing a filter from page 2 even if the first row stays the same", async () => {
+    const types = Array.from({ length: 24 }, (_, i) =>
+      Object.assign(new api.EventType(), {
+        id: `evt-${String(i + 1).padStart(2, "0")}`,
+        name: `Event${String(i + 1).padStart(2, "0")}`,
+        namespace: i < 21 ? "Alpha.Ns" : "Beta.Ns",
+        description: "Contract",
+        producers: ["SalesEndpoint"],
+        consumers: ["BillingEndpoint"],
+      }),
+    );
+    mocks.getEventTypes.mockResolvedValue(types);
+
+    render(
+      <MemoryRouter initialEntries={["/EventTypes?selectedNamespace=Alpha.Ns"]}>
+        <EventTypesList />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Event01")).toBeDefined();
+      expect(screen.getByText(/Contoso\.Platform 1\.0\.1/)).toBeDefined();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => {
+      expect(screen.getByText("Event21")).toBeDefined();
+      expect(screen.getByText(/Page 2 of 2/)).toBeDefined();
+    });
+
+    // Clear the namespace filter: Event01 is still the first row, and total rows grow 21 -> 24.
+    const nsSelect = screen.getByDisplayValue("Alpha.Ns");
+    fireEvent.change(nsSelect, { target: { value: "" } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Showing 1 to 20 of 24 results/)).toBeDefined();
+      expect(screen.getByText(/Page 1 of 2/)).toBeDefined();
+    });
   });
 });

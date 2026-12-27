@@ -181,6 +181,18 @@ WHEN MATCHED AND NOT (
     AND DATALENGTH(COALESCE(@Reason, N'')) = DATALENGTH(N'{InboxMiddleware.DuplicateReason}')        -- = ignores trailing spaces; IsDuplicateSkip is ordinal
     AND target.Status IN ('Completed','Skipped','Failed','DeadLettered','Unsupported')               -- a duplicate skip never rewrites a settled row (StaleWriteGuard.IsDuplicateSkip)
 ) AND NOT (
+        @Status = 'Completed'
+    AND @MessageType = 'ResolutionResponse'
+    AND COALESCE(@RetryCount, 0) > 0
+    AND COALESCE(@OriginatingFrom, N'') COLLATE Latin1_General_BIN2 = N'{Core.Messages.Constants.RetryId}'
+    AND DATALENGTH(COALESCE(@OriginatingFrom, N'')) = DATALENGTH(N'{Core.Messages.Constants.RetryId}')
+    AND target.Status = 'Skipped'
+    AND NOT (
+            COALESCE(target.MessageType, N'') = N'SkipResponse'
+        AND COALESCE(target.Reason, N'') COLLATE Latin1_General_BIN2 = N'{InboxMiddleware.DuplicateReason}'
+        AND DATALENGTH(COALESCE(target.Reason, N'')) = DATALENGTH(N'{InboxMiddleware.DuplicateReason}')
+    )                                                                                                -- an automatic retry resolution never turns a non-duplicate Skipped row into Completed
+) AND NOT (
         @IsTerminalResponse = 1                                                                      -- a terminal response the row already applied (StaleWriteGuard.IsTerminalResponse)
     AND EXISTS (SELECT 1 FROM OPENJSON(COALESCE(target.AppliedTerminalMessageIds, N'[]')) AS applied
                 WHERE applied.[value] COLLATE Latin1_General_BIN2 = @LastMessageId COLLATE Latin1_General_BIN2
