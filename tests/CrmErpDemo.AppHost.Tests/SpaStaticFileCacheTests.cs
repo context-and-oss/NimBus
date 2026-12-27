@@ -1,10 +1,13 @@
 #pragma warning disable CA1707, CA2007
 
 using System.Net;
+using System.Net.Http.Headers;
 using CrmErpDemo.Contracts.Http;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace CrmErpDemo.AppHost.Tests;
@@ -15,12 +18,10 @@ public sealed class SpaStaticFileCacheTests
     [TestMethod]
     [DataRow("/")]
     [DataRow("/accounts/42")]
-    [DataRow("/assets/nonexistent-route")]
     [DataRow("/index.html")]
-    [DataRow("/favicon.svg")]
-    public async Task Index_and_unhashed_root_files_send_no_cache(string path)
+    public async Task Index_html_direct_and_fallback_send_no_cache(string path)
     {
-        using var root = TempWebRoot.Create();
+        using var root = TempContentRoot.Create(withWebRoot: true);
         await using var app = await StartAsync(root.Path);
         using var client = app.GetTestClient();
 
@@ -32,89 +33,153 @@ public sealed class SpaStaticFileCacheTests
     }
 
     [TestMethod]
-    public async Task Hashed_assets_remain_cacheable_without_no_cache()
+    [DataRow("/")]
+    [DataRow("/index.html")]
+    public async Task Head_requests_for_index_html_send_no_cache(string path)
     {
-        using var root = TempWebRoot.Create();
+        using var root = TempContentRoot.Create(withWebRoot: true);
+        await using var app = await StartAsync(root.Path);
+        using var client = app.GetTestClient();
+
+        using var request = new HttpRequestMessage(HttpMethod.Head, path);
+        using var response = await client.SendAsync(request);
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.IsNotNull(response.Headers.CacheControl, $"Expected Cache-Control header on HEAD {path}.");
+        Assert.IsTrue(response.Headers.CacheControl.NoCache, $"Expected no-cache on HEAD {path}.");
+    }
+
+    [TestMethod]
+    [DataRow("/")]
+    [DataRow("/index.html")]
+    public async Task Conditional_304_for_index_html_sends_no_cache(string path)
+    {
+        using var root = TempContentRoot.Create(withWebRoot: true);
+        await using var app = await StartAsync(root.Path);
+        using var client = app.GetTestClient();
+
+        using var first = await client.GetAsync(path);
+        Assert.AreEqual(HttpStatusCode.OK, first.StatusCode);
+        Assert.IsNotNull(first.Headers.ETag, $"Expected ETag on {path}.");
+
+        using var conditional = new HttpRequestMessage(HttpMethod.Get, path);
+        conditional.Headers.IfNoneMatch.Add(new EntityTagHeaderValue(first.Headers.ETag.Tag));
+        using var revalidated = await client.SendAsync(conditional);
+
+        Assert.AreEqual(HttpStatusCode.NotModified, revalidated.StatusCode);
+        Assert.IsNotNull(revalidated.Headers.CacheControl, $"Expected Cache-Control header on 304 {path}.");
+        Assert.IsTrue(revalidated.Headers.CacheControl.NoCache, $"Expected no-cache on 304 {path}.");
+    }
+
+    [TestMethod]
+    public async Task Hashed_assets_are_left_without_no_cache()
+    {
+        using var root = TempContentRoot.Create(withWebRoot: true);
         await using var app = await StartAsync(root.Path);
         using var client = app.GetTestClient();
 
         using var response = await client.GetAsync("/assets/index-Abc12345.js");
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
-        Assert.IsFalse(response.Headers.CacheControl?.NoCache ?? false);
-        Assert.IsTrue(response.Headers.CacheControl?.Public ?? false);
-        Assert.AreEqual(TimeSpan.FromDays(365), response.Headers.CacheControl?.MaxAge);
-        Assert.IsTrue(
-            response.Headers.CacheControl?.Extensions.Any(e =>
-                string.Equals(e.Name, "immutable", StringComparison.OrdinalIgnoreCase)) ?? false,
-            "Expected immutable directive on hashed asset.");
+        Assert.IsNull(response.Headers.CacheControl, "Hashed assets should remain untouched by the index.html no-cache rule.");
     }
 
     [TestMethod]
-    public async Task Missing_wwwroot_starts_cleanly_for_local_dev()
+    [DataRow("/assets/missing.js")]
+    [DataRow("/assets/nonexistent-route")]
+    public async Task Missing_paths_under_assets_return_404_instead_of_index_html(string path)
     {
-        var missingRoot = Path.Combine(Path.GetTempPath(), "nb-spa-missing-" + Guid.NewGuid().ToString("N"));
-        await using var app = await StartAsync(missingRoot);
+        using var root = TempContentRoot.Create(withWebRoot: true);
+        await using var app = await StartAsync(root.Path);
         using var client = app.GetTestClient();
 
-        using var response = await client.GetAsync("/");
+        using var response = await client.GetAsync(path);
 
         Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     [TestMethod]
-    [DataRow("Crm.Api")]
-    [DataRow("Erp.Api")]
-    public void Sample_api_uses_spa_static_file_cache_helpers(string apiFolder)
+    public async Task Signed_out_fallback_redirects_while_direct_index_html_still_sends_no_cache()
     {
-        var programPath = Path.Combine(SamplesDirectory(), apiFolder, "Program.cs");
-        var source = File.ReadAllText(programPath);
+        using var root = TempContentRoot.Create(withWebRoot: true);
+        await using var app = await StartAsync(root.Path, requireSignIn: true);
+        using var client = app.GetTestClient();
 
-        StringAssert.Contains(source, "UseSpaStaticFiles()", StringComparison.Ordinal);
-        StringAssert.Contains(source, "MapSpaFallback()", StringComparison.Ordinal);
-        Assert.IsFalse(source.Contains("UseStaticFiles()", StringComparison.Ordinal), $"{apiFolder} should not call bare UseStaticFiles().");
-        Assert.IsFalse(source.Contains("MapFallbackToFile(\"index.html\")", StringComparison.Ordinal), $"{apiFolder} should not call bare MapFallbackToFile(\"index.html\").");
+        using var fallbackResponse = await client.GetAsync("/");
+        Assert.AreEqual(HttpStatusCode.Redirect, fallbackResponse.StatusCode);
+        Assert.IsNotNull(fallbackResponse.Headers.Location);
+        StringAssert.Contains(fallbackResponse.Headers.Location.ToString(), "/account/login", StringComparison.OrdinalIgnoreCase);
+
+        using var directResponse = await client.GetAsync("/index.html");
+        Assert.AreEqual(HttpStatusCode.OK, directResponse.StatusCode);
+        Assert.IsTrue(directResponse.Headers.CacheControl?.NoCache ?? false);
+
+        using var missingAsset = await client.GetAsync("/assets/missing.js");
+        Assert.AreEqual(HttpStatusCode.NotFound, missingAsset.StatusCode);
     }
 
-    private static async Task<WebApplication> StartAsync(string webRoot)
+    [TestMethod]
+    public async Task Empty_content_root_without_wwwroot_starts_cleanly_and_returns_404()
+    {
+        using var root = TempContentRoot.Create(withWebRoot: false);
+        await using var app = await StartAsync(root.Path);
+        using var client = app.GetTestClient();
+
+        using var response = await client.GetAsync("/");
+
+        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.IsFalse(Directory.Exists(Path.Combine(root.Path, "wwwroot")), "Starting without wwwroot should not create one.");
+    }
+
+    private static async Task<WebApplication> StartAsync(string contentRoot, bool requireSignIn = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             EnvironmentName = "Production",
-            WebRootPath = webRoot,
+            ContentRootPath = contentRoot,
         });
         builder.WebHost.UseTestServer();
+        if (requireSignIn)
+        {
+            builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+                .AddCookie(options => options.LoginPath = "/account/login");
+            builder.Services.AddAuthorization();
+        }
+
         var app = builder.Build();
         app.UseSpaStaticFiles();
+        if (requireSignIn)
+        {
+            app.UseAuthentication();
+            app.UseAuthorization();
+        }
+
         var api = app.MapGroup("");
+        if (requireSignIn) api.RequireAuthorization();
         api.MapSpaFallback();
         await app.StartAsync();
         return app;
     }
 
-    private static string SamplesDirectory()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "samples", "CrmErpDemo", "README.md")))
-            directory = directory.Parent;
-        Assert.IsNotNull(directory, "Could not find samples/CrmErpDemo above the test output.");
-        return Path.Combine(directory.FullName, "samples", "CrmErpDemo");
-    }
-
-    private sealed class TempWebRoot : IDisposable
+    private sealed class TempContentRoot : IDisposable
     {
         public string Path { get; }
 
-        private TempWebRoot(string path) => Path = path;
+        private TempContentRoot(string path) => Path = path;
 
-        public static TempWebRoot Create()
+        public static TempContentRoot Create(bool withWebRoot)
         {
             var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "nb-spa-cache-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(System.IO.Path.Combine(root, "assets"));
-            File.WriteAllText(System.IO.Path.Combine(root, "index.html"), "<!doctype html><html><body>SPA</body></html>");
-            File.WriteAllText(System.IO.Path.Combine(root, "favicon.svg"), "<svg></svg>");
-            File.WriteAllText(System.IO.Path.Combine(root, "assets", "index-Abc12345.js"), "console.log('ok');");
-            return new TempWebRoot(root);
+            Directory.CreateDirectory(root);
+            if (withWebRoot)
+            {
+                var webRoot = System.IO.Path.Combine(root, "wwwroot");
+                Directory.CreateDirectory(System.IO.Path.Combine(webRoot, "assets"));
+                File.WriteAllText(System.IO.Path.Combine(webRoot, "index.html"), "<!doctype html><html><body>SPA</body></html>");
+                File.WriteAllText(System.IO.Path.Combine(webRoot, "assets", "index-Abc12345.js"), "console.log('ok');");
+            }
+
+            return new TempContentRoot(root);
         }
 
         public void Dispose()

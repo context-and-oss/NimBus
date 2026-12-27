@@ -6,35 +6,24 @@ using Microsoft.Net.Http.Headers;
 namespace CrmErpDemo.Contracts.Http;
 
 /// <summary>
-/// Configures static file caching for the sample SPAs so <c>index.html</c> and unhashed root
-/// files revalidate on every load while Vite's content-hashed <c>/assets/*</c> bundles remain
-/// cacheable.
+/// Configures static file caching for the sample SPAs so <c>index.html</c> (served directly or
+/// via SPA fallback) always sends <c>Cache-Control: no-cache</c>, while leaving hashed
+/// <c>/assets/*</c> responses unchanged.
 /// </summary>
 public static class SpaStaticFiles
 {
     /// <summary>
-    /// Creates <see cref="StaticFileOptions"/> matching <c>NimBus.WebApp</c>: immutable one-year
-    /// caching for <c>/assets/*</c> and <c>no-cache</c> for everything else (including direct
-    /// requests to <c>/index.html</c>).
+    /// Creates <see cref="StaticFileOptions"/> that sends <c>Cache-Control: no-cache</c> for
+    /// direct <c>/index.html</c> requests and leaves all other static files untouched.
     /// </summary>
     public static StaticFileOptions CreateStaticFileOptions() => new()
     {
         OnPrepareResponse = static ctx =>
         {
-            var path = ctx.Context.Request.Path.Value ?? string.Empty;
-            var headers = ctx.Context.Response.GetTypedHeaders();
-            if (path.StartsWith("/assets/", StringComparison.OrdinalIgnoreCase))
+            if (ctx.Context.Request.Path.Equals("/index.html", StringComparison.OrdinalIgnoreCase))
             {
-                headers.CacheControl = new CacheControlHeaderValue
-                {
-                    Public = true,
-                    MaxAge = TimeSpan.FromDays(365),
-                    Extensions = { new NameValueHeaderValue("immutable") },
-                };
-            }
-            else
-            {
-                headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
+                ctx.Context.Response.GetTypedHeaders().CacheControl =
+                    new CacheControlHeaderValue { NoCache = true };
             }
         },
     };
@@ -51,7 +40,7 @@ public static class SpaStaticFiles
     };
 
     /// <summary>
-    /// Registers static file serving with SPA cache headers.
+    /// Registers static file serving with <c>no-cache</c> on <c>/index.html</c>.
     /// </summary>
     public static IApplicationBuilder UseSpaStaticFiles(this IApplicationBuilder app)
     {
@@ -60,11 +49,13 @@ public static class SpaStaticFiles
     }
 
     /// <summary>
-    /// Maps the SPA <c>index.html</c> fallback with <c>Cache-Control: no-cache</c>.
+    /// Maps the SPA <c>index.html</c> fallback with <c>Cache-Control: no-cache</c> and ensures
+    /// missing paths under <c>/assets/</c> return 404 instead of <c>index.html</c>.
     /// </summary>
     public static IEndpointConventionBuilder MapSpaFallback(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        endpoints.MapFallback("/assets/{*path:nonfile}", () => Results.NotFound()).AllowAnonymous();
         return endpoints.MapFallbackToFile("index.html", CreateFallbackOptions());
     }
 }
