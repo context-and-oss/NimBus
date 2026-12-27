@@ -18,6 +18,9 @@ const mocks = vi.hoisted(() => ({
   postAdminServicebusSubscriptionPurge: vi.fn(),
   postAdminServicebusSubscriptionRecreate: vi.fn(),
   deleteAdminServicebusSubscription: vi.fn(),
+  deleteAdminServicebusTopic: vi.fn(),
+  getAdminServicebusResolverDeadletters: vi.fn(),
+  postAdminServicebusResolverDeadlettersResubmit: vi.fn(),
 }));
 
 vi.mock("hooks/app-status", () => ({
@@ -39,6 +42,11 @@ vi.mock("api-client", async () => {
     postAdminServicebusSubscriptionRecreate =
       mocks.postAdminServicebusSubscriptionRecreate;
     deleteAdminServicebusSubscription = mocks.deleteAdminServicebusSubscription;
+    deleteAdminServicebusTopic = mocks.deleteAdminServicebusTopic;
+    getAdminServicebusResolverDeadletters =
+      mocks.getAdminServicebusResolverDeadletters;
+    postAdminServicebusResolverDeadlettersResubmit =
+      mocks.postAdminServicebusResolverDeadlettersResubmit;
   }
   return { ...actual, Client: FakeClient, CookieAuth: () => ({}) };
 });
@@ -118,6 +126,23 @@ beforeEach(() => {
   mocks.deleteAdminServicebusSubscription
     .mockReset()
     .mockResolvedValue({ succeeded: true });
+  mocks.deleteAdminServicebusTopic
+    .mockReset()
+    .mockResolvedValue({ succeeded: true, message: "Deleted legacy-topic." });
+  mocks.getAdminServicebusResolverDeadletters.mockReset().mockResolvedValue({
+    totalMessageCount: 2,
+    isTruncated: false,
+    snapshotLimit: 500,
+    reasons: [{ reason: "TransientError", count: 2 }],
+  });
+  mocks.postAdminServicebusResolverDeadlettersResubmit
+    .mockReset()
+    .mockResolvedValue({
+      processed: 2,
+      succeeded: 2,
+      failed: 0,
+      errors: [],
+    });
 });
 
 afterEach(() => {
@@ -214,5 +239,348 @@ describe("Topology topic switching safety", () => {
     // Topic B's subscriptions must remain displayed; topic A's rows must never overwrite them.
     expect(screen.getByText("topic-b-only-sub")).toBeDefined();
     expect(screen.queryByText("topic-a-only-sub")).toBeNull();
+  });
+
+  it("retains auto-refresh and the platform membership filter across topic switches", async () => {
+    mocks.getAdminServicebusTopics.mockResolvedValue([
+      topicOverview("topic-a"),
+      new api.ServiceBusTopicOverview({
+        name: "external-topic",
+        status: "Active",
+        isKnownToPlatform: false,
+        isSystemTopic: false,
+        subscriptionCount: 1,
+        activeMessageCount: 0,
+        deadLetterMessageCount: 0,
+        transferMessageCount: 0,
+        transferDeadLetterMessageCount: 0,
+        scheduledMessageCount: 0,
+        sizeInBytes: 0,
+      }),
+    ]);
+
+    renderTopology(["/Topology"]);
+    const topicsTable = await screen.findByRole("table");
+    await within(topicsTable).findByRole("button", {
+      name: "external-topic",
+    });
+
+    const autoRefresh = screen.getByRole("checkbox", {
+      name: "Auto-refresh counts every 10 seconds",
+    }) as HTMLInputElement;
+    fireEvent.click(autoRefresh);
+    expect(autoRefresh.checked).toBe(true);
+
+    const filter = screen.getByRole("combobox", {
+      name: "Filter topics by platform membership",
+    }) as HTMLSelectElement;
+    fireEvent.change(filter, { target: { value: "platform" } });
+    expect(filter.value).toBe("platform");
+
+    // Switch to topic-a and back to All topics.
+    const chips = screen.getByRole("group", { name: "Topic" });
+    fireEvent.click(within(chips).getByRole("button", { name: "topic-a" }));
+    await screen.findByText("topic-a-only-sub");
+    expect(
+      (
+        screen.getByRole("checkbox", {
+          name: "Auto-refresh counts every 10 seconds",
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+
+    fireEvent.click(within(chips).getByRole("button", { name: "All topics" }));
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("combobox", {
+            name: "Filter topics by platform membership",
+          }) as HTMLSelectElement
+        ).value,
+      ).toBe("platform"),
+    );
+    expect(
+      (
+        screen.getByRole("checkbox", {
+          name: "Auto-refresh counts every 10 seconds",
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+  });
+
+  it("reports a confirmed purge's outcome naming topic A after switching to topic B without refreshing A", async () => {
+    let resolvePurge!: (value: unknown) => void;
+    mocks.postAdminServicebusSubscriptionPurge.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePurge = resolve;
+        }),
+    );
+
+    renderTopology(["/Topology?topic=topic-a"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Deferred" }));
+    const inspector = screen.getByRole("complementary", { name: "Inspector" });
+    fireEvent.click(within(inspector).getByRole("button", { name: "Purge" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Purge subscription",
+    });
+    fireEvent.change(within(dialog).getByPlaceholderText("Deferred"), {
+      target: { value: "Deferred" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Purge messages" }));
+    await waitFor(() => expect(resolvePurge).toBeDefined());
+
+    // Switch to topic B while A's purge is still running.
+    const chips = screen.getByRole("group", { name: "Topic" });
+    fireEvent.click(within(chips).getByRole("button", { name: "topic-b" }));
+    await screen.findByText("topic-b-only-sub");
+    const subCallsBeforeComplete =
+      mocks.getAdminServicebusSubscriptions.mock.calls.length;
+
+    await act(async () => {
+      resolvePurge({ processed: 1, succeeded: 1, failed: 0, errors: [] });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("topic-a");
+    expect(status.textContent).toContain("Deferred");
+    expect(status.textContent).toContain("Purged 1 message(s).");
+    expect(screen.getByText("topic-b-only-sub")).toBeDefined();
+    expect(mocks.getAdminServicebusSubscriptions.mock.calls.length).toBe(
+      subCallsBeforeComplete,
+    );
+  });
+
+  it("blocks a second purge on topic A after switching away and back while the first runs, then refreshes A on completion", async () => {
+    let resolvePurge!: (value: unknown) => void;
+    mocks.postAdminServicebusSubscriptionPurge.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePurge = resolve;
+        }),
+    );
+
+    renderTopology(["/Topology?topic=topic-a"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Deferred" }));
+    const inspector = screen.getByRole("complementary", { name: "Inspector" });
+    fireEvent.click(within(inspector).getByRole("button", { name: "Purge" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Purge subscription",
+    });
+    fireEvent.change(within(dialog).getByPlaceholderText("Deferred"), {
+      target: { value: "Deferred" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Purge messages" }));
+    await waitFor(() => expect(resolvePurge).toBeDefined());
+
+    // Leave topic A for topic B, then return to topic A before purge completes.
+    const chips = screen.getByRole("group", { name: "Topic" });
+    fireEvent.click(within(chips).getByRole("button", { name: "topic-b" }));
+    await screen.findByText("topic-b-only-sub");
+
+    fireEvent.click(within(chips).getByRole("button", { name: "topic-a" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Deferred" }));
+
+    const purgeButton = within(
+      screen.getByRole("complementary", { name: "Inspector" }),
+    ).getByRole("button", { name: "Purge" }) as HTMLButtonElement;
+    expect(purgeButton.disabled).toBe(true);
+
+    const callsBeforeComplete =
+      mocks.getAdminServicebusSubscriptions.mock.calls.filter(
+        ([name]) => name === "topic-a",
+      ).length;
+
+    await act(async () => {
+      resolvePurge({ processed: 1, succeeded: 1, failed: 0, errors: [] });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(
+        mocks.getAdminServicebusSubscriptions.mock.calls.filter(
+          ([name]) => name === "topic-a",
+        ).length,
+      ).toBe(callsBeforeComplete + 1),
+    );
+  });
+
+  it("keeps the user on topic B and names topic A when deleting external topic A finishes late", async () => {
+    const externalTopic = new api.ServiceBusTopicOverview({
+      name: "legacy-topic",
+      status: "Active",
+      isKnownToPlatform: false,
+      isSystemTopic: false,
+      subscriptionCount: 1,
+      activeMessageCount: 0,
+      deadLetterMessageCount: 0,
+      transferMessageCount: 0,
+      transferDeadLetterMessageCount: 0,
+      scheduledMessageCount: 0,
+      sizeInBytes: 0,
+    });
+    mocks.getAdminServicebusTopics.mockResolvedValue([
+      externalTopic,
+      topicOverview("topic-b"),
+    ]);
+    let resolveDelete!: (value: unknown) => void;
+    mocks.deleteAdminServicebusTopic.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDelete = resolve;
+        }),
+    );
+
+    renderTopology(["/Topology?topic=legacy-topic"]);
+    const deleteBtn = await screen.findByRole("button", {
+      name: "Delete topic",
+    });
+    fireEvent.click(deleteBtn);
+
+    const dialog = await screen.findByRole("dialog", { name: "Delete topic" });
+    fireEvent.change(within(dialog).getByPlaceholderText("legacy-topic"), {
+      target: { value: "legacy-topic" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete topic permanently" }),
+    );
+    await waitFor(() => expect(resolveDelete).toBeDefined());
+
+    // Switch to topic B while deletion of legacy-topic is in flight.
+    const chips = screen.getByRole("group", { name: "Topic" });
+    fireEvent.click(within(chips).getByRole("button", { name: "topic-b" }));
+    await screen.findByText("topic-b-only-sub");
+
+    await act(async () => {
+      resolveDelete({ succeeded: true, message: "Deleted legacy-topic." });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Must remain on topic B and surface the outcome naming legacy-topic.
+    expect(screen.getByText("topic-b-only-sub")).toBeDefined();
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("legacy-topic");
+  });
+
+  it("preserves Resolver replay outcome and skips obsolete reads after switching away from Resolver", async () => {
+    mocks.getAdminServicebusTopics.mockResolvedValue([
+      topicOverview("Resolver"),
+      topicOverview("topic-b"),
+    ]);
+    mocks.getAdminServicebusSubscriptions.mockImplementation((name: string) =>
+      name === "Resolver"
+        ? Promise.resolve([
+            subscriptionInfo("Resolver", "Resolver", 0, {
+              requiresSession: true,
+              deadLetterMessageCount: 2,
+            }),
+          ])
+        : Promise.resolve([
+            subscriptionInfo("topic-b", "Deferred", 250),
+            subscriptionInfo("topic-b", "topic-b-only-sub", 0),
+          ]),
+    );
+    let resolveReplay!: (value: unknown) => void;
+    mocks.postAdminServicebusResolverDeadlettersResubmit.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveReplay = resolve;
+        }),
+    );
+
+    renderTopology(["/Topology?topic=Resolver"]);
+    const subsTable = await screen.findByRole("table", {
+      name: "Subscriptions",
+    });
+    fireEvent.click(
+      await within(subsTable).findByRole("button", { name: "Resolver" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Inspect dead letters" }),
+    );
+    const submitBtn = await screen.findByRole("button", {
+      name: "Resubmit 2 messages",
+    });
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(resolveReplay).toBeDefined());
+
+    const deadletterCallsBeforeLeave =
+      mocks.getAdminServicebusResolverDeadletters.mock.calls.length;
+    const resolverSubCallsBeforeLeave =
+      mocks.getAdminServicebusSubscriptions.mock.calls.filter(
+        ([name]) => name === "Resolver",
+      ).length;
+
+    // Switch to topic B while replay is in flight.
+    const chips = screen.getByRole("group", { name: "Topic" });
+    fireEvent.click(within(chips).getByRole("button", { name: "topic-b" }));
+    await screen.findByText("topic-b-only-sub");
+
+    await act(async () => {
+      resolveReplay({ processed: 2, succeeded: 2, failed: 0, errors: [] });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Resolver");
+    expect(status.textContent).toContain("Resubmitted 2 of 2 message(s).");
+    expect(mocks.getAdminServicebusResolverDeadletters.mock.calls.length).toBe(
+      deadletterCallsBeforeLeave,
+    );
+    expect(
+      mocks.getAdminServicebusSubscriptions.mock.calls.filter(
+        ([name]) => name === "Resolver",
+      ).length,
+    ).toBe(resolverSubCallsBeforeLeave);
+  });
+
+  it("clears typed confirmation text when opening the same subscription name on another topic", async () => {
+    renderTopology(["/Topology?topic=topic-a"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Deferred" }));
+    fireEvent.click(
+      within(screen.getByRole("complementary", { name: "Inspector" })).getByRole(
+        "button",
+        { name: "Purge" },
+      ),
+    );
+    const dialogA = await screen.findByRole("dialog", {
+      name: "Purge subscription",
+    });
+    fireEvent.change(within(dialogA).getByPlaceholderText("Deferred"), {
+      target: { value: "Deferred" },
+    });
+
+    // Switch to topic B without closing, then open Purge on topic B's Deferred.
+    const chips = screen.getByRole("group", { name: "Topic" });
+    fireEvent.click(within(chips).getByRole("button", { name: "topic-b" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Deferred" }));
+    fireEvent.click(
+      within(screen.getByRole("complementary", { name: "Inspector" })).getByRole(
+        "button",
+        { name: "Purge" },
+      ),
+    );
+
+    const dialogB = await screen.findByRole("dialog", {
+      name: "Purge subscription",
+    });
+    const input = within(dialogB).getByPlaceholderText(
+      "Deferred",
+    ) as HTMLInputElement;
+    expect(input.value).toBe("");
+    expect(
+      (
+        within(dialogB).getByRole("button", {
+          name: "Purge messages",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
   });
 });

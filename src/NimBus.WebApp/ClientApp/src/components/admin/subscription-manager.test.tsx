@@ -1,5 +1,7 @@
+import { StrictMode } from "react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -667,10 +669,103 @@ describe("SubscriptionManager with the topic chosen by the page", () => {
 
     rerender(<SubscriptionManager topic="billing" onTopicChange={vi.fn()} />);
     await screen.findByText("billing-only-sub");
+    const ordersCallsBeforeResolve =
+      mocks.getAdminServicebusSubscriptions.mock.calls.filter(
+        ([name]) => name === "orders",
+      ).length;
 
-    resolveTopics([topic("orders"), topic("billing")]);
+    await act(async () => {
+      resolveTopics([topic("orders"), topic("billing")]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
 
-    await waitFor(() => expect(screen.getByText("billing-only-sub")).toBeDefined());
+    expect(
+      mocks.getAdminServicebusSubscriptions.mock.calls.filter(
+        ([name]) => name === "orders",
+      ).length,
+    ).toBe(ordersCallsBeforeResolve);
+    expect(screen.getByText("billing-only-sub")).toBeDefined();
     expect(screen.queryByText("orders-only-sub")).toBeNull();
+  });
+
+  it("ignores a late earlier topics response when a newer topics response already landed", async () => {
+    let resolveFirst!: (value: unknown) => void;
+    let resolveSecond!: (value: unknown) => void;
+    mocks.getAdminServicebusTopics
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    render(
+      <StrictMode>
+        <SubscriptionManager />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(resolveSecond).toBeDefined());
+
+    await act(async () => {
+      resolveSecond([topic("fresh-topic")]);
+      await Promise.resolve();
+    });
+    expect(await screen.findByRole("button", { name: "fresh-topic" })).toBeDefined();
+
+    await act(async () => {
+      resolveFirst([topic("stale-topic")]);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("button", { name: "fresh-topic" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "stale-topic" })).toBeNull();
+  });
+
+  it("keeps a subscription load error visible when a topics refresh succeeds", async () => {
+    let resolveLateTopics!: (value: unknown) => void;
+    mocks.getAdminServicebusTopics.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLateTopics = resolve;
+        }),
+    );
+    mocks.getAdminServicebusSubscriptions.mockRejectedValueOnce(
+      new Error("Service Bus unavailable"),
+    );
+
+    render(<SubscriptionManager topic="orders" onTopicChange={vi.fn()} />);
+
+    expect(await screen.findByText("Service Bus unavailable")).toBeDefined();
+
+    await act(async () => {
+      resolveLateTopics([topic("orders")]);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("Service Bus unavailable")).toBeDefined();
+  });
+
+  it("clears loadingSubs when returning to All topics while a subscription load is in flight", async () => {
+    mocks.getAdminServicebusSubscriptions.mockImplementationOnce(
+      () => new Promise(() => {}),
+    );
+
+    render(<SubscriptionManager />);
+    await openTopic("orders");
+
+    // Return to All topics while orders' subscriptions request never resolved.
+    fireEvent.click(screen.getByRole("button", { name: "All topics" }));
+
+    const refresh = screen.getByRole("button", {
+      name: "Refresh",
+    }) as HTMLButtonElement;
+    expect(refresh.disabled).toBe(false);
   });
 });

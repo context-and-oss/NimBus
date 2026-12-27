@@ -188,12 +188,7 @@ export default function Topology() {
       inspectorSlot={index >= 0 && currentView !== "storage"}
     >
       {index >= 0 && currentView === "subscriptions" && (
-        <SubscriptionManager
-          key={topic ?? ""}
-          topic={topic}
-          onTopicChange={selectTopic}
-          onTopicsLoaded={setTopics}
-        />
+        <SubscriptionManager topic={topic} onTopicChange={selectTopic} onTopicsLoaded={setTopics} />
       )}
       {index >= 0 && currentView === "drift" && (
         <WorkspaceSection
