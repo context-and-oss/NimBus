@@ -33,13 +33,18 @@ public sealed class CosmosDbMessageTrackingStoreTests : MessageTrackingStoreConf
             ("ev-null-sess", null, "req-4", ResolutionStatus.Pending),
         };
 
-        foreach (var (id, sess, msgId, status) in cases)
+        var baseTime = new DateTime(2026, 6, 15, 10, 20, 30, 123, DateTimeKind.Utc).AddTicks(4567);
+        var expectedUpdatedAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        for (var i = 0; i < cases.Length; i++)
         {
+            var (id, sess, msgId, status) = cases[i];
+            var updatedAt = baseTime.AddSeconds(i);
+            expectedUpdatedAt[id] = updatedAt;
             var row = new UnresolvedEvent
             {
                 EventId = id, SessionId = sess, EndpointId = endpointId,
                 MessageType = status == ResolutionStatus.Deferred ? MessageType.DeferralResponse : MessageType.EventRequest,
-                LastMessageId = msgId, EnqueuedTimeUtc = DateTime.UtcNow, MessageContent = new MessageContent(),
+                LastMessageId = msgId, EnqueuedTimeUtc = updatedAt, UpdatedAt = updatedAt, MessageContent = new MessageContent(),
             };
             Assert.IsTrue(status == ResolutionStatus.Deferred
                 ? await store.UploadDeferredMessage(id, sess!, endpointId, row)
@@ -62,40 +67,112 @@ public sealed class CosmosDbMessageTrackingStoreTests : MessageTrackingStoreConf
             var found = collected.Single(e => e.EventId == id);
             Assert.AreEqual(msgId, found.LastMessageId);
             Assert.AreEqual(sess, found.SessionId);
+            Assert.AreNotEqual(default, found.UpdatedAt, id);
+            Assert.AreEqual(expectedUpdatedAt[id], found.UpdatedAt, id);
             Assert.IsTrue(await store.TryArchiveUnresolvedEvent(found.EventId, found.SessionId!, endpointId, found.ResolutionStatus, found.LastMessageId, found.UpdatedAt), id);
             Assert.IsNull(await store.GetEvent(endpointId, id), id);
         }
 
         var failId = "ev-race-fail";
+        var raceUpdatedAt = baseTime.AddMinutes(1);
         Assert.IsTrue(await store.UploadPendingMessage(failId, "s-rf", endpointId, new UnresolvedEvent
         {
             EventId = failId, SessionId = "s-rf", EndpointId = endpointId,
-            MessageType = MessageType.EventRequest, LastMessageId = "req-rf", EnqueuedTimeUtc = DateTime.UtcNow, MessageContent = new MessageContent(),
+            MessageType = MessageType.EventRequest, LastMessageId = "req-rf", EnqueuedTimeUtc = raceUpdatedAt, UpdatedAt = raceUpdatedAt, MessageContent = new MessageContent(),
         }));
         var snapFail = (await store.GetEventsByFilter(new EventFilter { EndPointId = endpointId, EventId = failId }, string.Empty, 10)).Events.Single();
+        Assert.AreEqual(raceUpdatedAt, snapFail.UpdatedAt);
         Assert.IsTrue(await store.UploadFailedMessage(failId, "s-rf", endpointId, new UnresolvedEvent
         {
             EventId = failId, SessionId = "s-rf", EndpointId = endpointId,
-            MessageType = MessageType.ErrorResponse, LastMessageId = "err-rf", ParentMessageId = "req-rf", EnqueuedTimeUtc = DateTime.UtcNow, MessageContent = new MessageContent(),
+            MessageType = MessageType.ErrorResponse, LastMessageId = "err-rf", ParentMessageId = "req-rf", EnqueuedTimeUtc = raceUpdatedAt.AddSeconds(1), UpdatedAt = raceUpdatedAt.AddSeconds(1), MessageContent = new MessageContent(),
         }));
         Assert.IsFalse(await store.TryArchiveUnresolvedEvent(snapFail.EventId, snapFail.SessionId!, endpointId, snapFail.ResolutionStatus, snapFail.LastMessageId, snapFail.UpdatedAt));
         Assert.IsNotNull(await store.GetFailedEvent(endpointId, failId, "s-rf"));
 
         var hfId = "ev-race-hf";
+        var hfUpdatedAt = baseTime.AddMinutes(2);
         Assert.IsTrue(await store.UploadPendingMessage(hfId, "s-rh", endpointId, new UnresolvedEvent
         {
             EventId = hfId, SessionId = "s-rh", EndpointId = endpointId,
-            MessageType = MessageType.EventRequest, LastMessageId = "req-rh", EnqueuedTimeUtc = DateTime.UtcNow, MessageContent = new MessageContent(),
+            MessageType = MessageType.EventRequest, LastMessageId = "req-rh", EnqueuedTimeUtc = hfUpdatedAt, UpdatedAt = hfUpdatedAt, MessageContent = new MessageContent(),
         }));
         var snapHf = (await store.GetEventsByFilter(new EventFilter { EndPointId = endpointId, EventId = hfId }, string.Empty, 10)).Events.Single();
+        Assert.AreEqual(hfUpdatedAt, snapHf.UpdatedAt);
         Assert.IsTrue(await store.UploadPendingMessage(hfId, "s-rh", endpointId, new UnresolvedEvent
         {
             EventId = hfId, SessionId = "s-rh", EndpointId = endpointId,
-            MessageType = MessageType.PendingHandoffResponse, PendingSubStatus = "Handoff", LastMessageId = "ph-rh", ParentMessageId = "req-rh", EnqueuedTimeUtc = DateTime.UtcNow, MessageContent = new MessageContent(),
+            MessageType = MessageType.PendingHandoffResponse, PendingSubStatus = "Handoff", LastMessageId = "ph-rh", ParentMessageId = "req-rh", EnqueuedTimeUtc = hfUpdatedAt.AddSeconds(1), UpdatedAt = hfUpdatedAt.AddSeconds(1), MessageContent = new MessageContent(),
         }));
         Assert.IsFalse(await store.TryArchiveUnresolvedEvent(snapHf.EventId, snapHf.SessionId!, endpointId, snapHf.ResolutionStatus, snapHf.LastMessageId, snapHf.UpdatedAt));
         var keptHf = await store.GetPendingEvent(endpointId, hfId, "s-rh");
         Assert.IsNotNull(keptHf);
         Assert.IsTrue(BlockedEventRules.BlocksItsSession(keptHf));
+    }
+
+    [TestMethod]
+    public async Task GetEventsByFilter_paging_with_kept_rows_archives_remaining_items_without_looping()
+    {
+        var store = CreateStore();
+        var endpointId = $"ep-multipage-keep-{Guid.NewGuid():N}";
+        var baseTime = new DateTime(2026, 6, 15, 11, 0, 0, 500, DateTimeKind.Utc);
+        var keptIds = new HashSet<string>(StringComparer.Ordinal) { "ev-p-1", "ev-p-4" };
+
+        for (var i = 0; i < 6; i++)
+        {
+            var id = $"ev-p-{i}";
+            var updatedAt = baseTime.AddSeconds(i);
+            var isBlockingHandoff = keptIds.Contains(id);
+            var row = new UnresolvedEvent
+            {
+                EventId = id,
+                SessionId = $"s-{i}",
+                EndpointId = endpointId,
+                MessageType = isBlockingHandoff ? MessageType.PendingHandoffResponse : MessageType.EventRequest,
+                PendingSubStatus = isBlockingHandoff ? "Handoff" : null,
+                LastMessageId = $"msg-{i}",
+                EnqueuedTimeUtc = updatedAt,
+                UpdatedAt = updatedAt,
+                MessageContent = new MessageContent(),
+            };
+            Assert.IsTrue(await store.UploadPendingMessage(id, row.SessionId, endpointId, row), id);
+        }
+
+        var archived = new List<string>();
+        var kept = new List<string>();
+        var pages = 0;
+        string? token = string.Empty;
+        do
+        {
+            pages++;
+            Assert.IsLessThanOrEqualTo(20, pages, "Paging must terminate without looping on kept rows.");
+            var page = await store.GetEventsByFilter(
+                new EventFilter { EndPointId = endpointId, ResolutionStatus = [ResolutionStatus.Pending.ToString()] },
+                token, 2);
+
+            foreach (var ev in page.Events)
+            {
+                Assert.AreNotEqual(default, ev.UpdatedAt, ev.EventId);
+                if (BlockedEventRules.BlocksItsSession(ev))
+                {
+                    kept.Add(ev.EventId);
+                    continue;
+                }
+
+                Assert.IsTrue(await store.TryArchiveUnresolvedEvent(
+                    ev.EventId, ev.SessionId!, endpointId, ev.ResolutionStatus, ev.LastMessageId, ev.UpdatedAt), ev.EventId);
+                archived.Add(ev.EventId);
+            }
+
+            token = page.ContinuationToken;
+        } while (!string.IsNullOrEmpty(token));
+
+        Assert.IsGreaterThan(1, pages, "Expected deletion to span multiple pages.");
+        CollectionAssert.AreEquivalent(keptIds.ToList(), kept);
+        Assert.HasCount(4, archived);
+        foreach (var id in keptIds)
+            Assert.IsNotNull(await store.GetEvent(endpointId, id), id);
+        foreach (var id in archived)
+            Assert.IsNull(await store.GetEvent(endpointId, id), id);
     }
 }

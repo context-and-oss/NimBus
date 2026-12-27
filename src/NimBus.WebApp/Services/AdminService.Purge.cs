@@ -664,7 +664,7 @@ public partial class AdminService
 
         if (changed > 0)
         {
-            errors.Add($"{changed} {(changed == 1 ? "event" : "events")} changed while deleting and {(changed == 1 ? "was" : "were")} kept; look again");
+            errors.Add($"{changed} {(changed == 1 ? "event was" : "events were")} changed or no longer available while deleting; look again");
         }
 
         return new BulkOperationResult { Processed = succeeded + failed + changed, Succeeded = succeeded, Failed = failed, Errors = errors };

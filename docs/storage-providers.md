@@ -347,8 +347,8 @@ Everything else keeps its existing, hardcoded retention:
 |---|---|
 | Unresolved rows (Pending / Failed / Deferred / DeadLettered / Unsupported) | configurable, unlimited by default |
 | Terminal rows (Completed / Skipped) | 30 days |
-| Soft-deleted rows | 60 seconds |
-| Archived failed rows | 30 days |
+| Soft-deleted rows (`DeadLettered` / `Unsupported` / `Completed` / `Skipped`) | 60 seconds |
+| Archived rows (resubmitted, skipped, or `Pending` / `Deferred` removed by Delete by status) | 30 days |
 | Per-message documents | 90 days |
 | Audit documents | 1 year |
 
@@ -404,7 +404,9 @@ creates from this change on need no action.
 > than hidden. The archived row disappears from active event views and counts and, when
 > container TTL is enabled, expires from Cosmos DB after 30 days (`ttl = 2592000`) instead of
 > 60 seconds. `DeadLettered`, `Unsupported`, `Completed`, and `Skipped` deletions still set
-> `ttl = 60`. Use GDPR Erasure when immediate physical removal of personal data is required.
+> `ttl = 60`. Call `IMessageTrackingStore.EraseEventCopyAsync` when immediate physical removal
+> of personal data is required, and check its result for any `Outstanding` places that still
+> need retry.
 
 #### Reserved endpoint ids
 

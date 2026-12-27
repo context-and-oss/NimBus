@@ -52,7 +52,7 @@ public sealed class AdminDeleteByStatusRaceTests
         Assert.AreEqual(0, result.Succeeded);
         Assert.AreEqual(0, result.Failed, "Changed rows are reported as changed, not as store errors.");
         Assert.AreEqual(1, result.Processed);
-        Assert.IsTrue(result.Errors.Any(e => e.Contains("1 event changed while deleting and was kept; look again", StringComparison.Ordinal)),
+        Assert.IsTrue(result.Errors.Any(e => e.Contains("1 event was changed or no longer available while deleting; look again", StringComparison.Ordinal)),
             string.Join(" | ", result.Errors));
         var row = await store.GetEvent(EndpointId, "evt-1");
         Assert.IsNotNull(row, "The newly failed event must stay visible.");
@@ -74,7 +74,7 @@ public sealed class AdminDeleteByStatusRaceTests
         Assert.AreEqual(0, result.Succeeded);
         Assert.AreEqual(0, result.Failed);
         Assert.AreEqual(1, result.Processed);
-        Assert.IsTrue(result.Errors.Any(e => e.Contains("1 event changed while deleting and was kept; look again", StringComparison.Ordinal)));
+        Assert.IsTrue(result.Errors.Any(e => e.Contains("1 event was changed or no longer available while deleting; look again", StringComparison.Ordinal)));
         var row = await store.GetEvent(EndpointId, "evt-1");
         Assert.IsNotNull(row, "The newly parked hand-off must stay visible.");
         Assert.IsTrue(BlockedEventRules.BlocksItsSession(row));
@@ -133,7 +133,7 @@ public sealed class AdminDeleteByStatusRaceTests
         Assert.AreEqual(1, (int?)data["processed"]);
         Assert.AreEqual(0, (int?)data["succeeded"]);
         Assert.AreEqual(0, (int?)data["failed"]);
-        Assert.AreEqual("1 event changed while deleting and was kept; look again", (string?)data["changed"]);
+        Assert.AreEqual(1, (int?)data["changed"]);
     }
 
     [TestMethod]
