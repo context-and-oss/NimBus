@@ -44,10 +44,19 @@ export function useServerPagedList<T>({
 
   // Bumped on every fetch (initial load, filter/page-size reset, or Next).
   // A late response from an older request is ignored when its ticket no longer
-  // matches the latest in-flight request.
+  // matches the latest in-flight request or after the hook unmounts.
   const fetchTicket = useRef(0);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     const ticket = ++fetchTicket.current;
     setPages([]);
     setPageIndex(0);
@@ -57,21 +66,29 @@ export function useServerPagedList<T>({
 
     fetchPage(undefined, pageSize)
       .then((result) => {
-        if (ticket !== fetchTicket.current) return;
+        if (!active || !mountedRef.current || ticket !== fetchTicket.current) {
+          return;
+        }
         setPages([result.items]);
         setPageIndex(0);
         setContinuationToken(result.continuationToken || undefined);
       })
       .catch((err) => {
-        if (ticket !== fetchTicket.current) return;
+        if (!active || !mountedRef.current || ticket !== fetchTicket.current) {
+          return;
+        }
         console.error(errorMessage, err);
         setError(errorMessage);
       })
       .finally(() => {
-        if (ticket === fetchTicket.current) {
+        if (active && mountedRef.current && ticket === fetchTicket.current) {
           setLoading(false);
         }
       });
+
+    return () => {
+      active = false;
+    };
   }, [fetchPage, pageSize, refreshNonce, errorMessage]);
 
   const goPrevious = useCallback(() => {
@@ -98,18 +115,27 @@ export function useServerPagedList<T>({
 
     fetchPage(token, pageSize)
       .then((result) => {
-        if (ticket !== fetchTicket.current) return;
+        if (!mountedRef.current || ticket !== fetchTicket.current) return;
+        const nextToken = result.continuationToken || undefined;
+        if (result.items.length === 0 && !nextToken) {
+          // Exact page-size multiples (e.g. 50 or 100 rows on SQL Server) emit
+          // a trailing token whose follow-up returns empty with no token. Drop
+          // the token and stay on the current page so the final total is shown
+          // without creating a phantom empty last page.
+          setContinuationToken(undefined);
+          return;
+        }
         setPages((prev) => [...prev, result.items]);
         setPageIndex((prev) => prev + 1);
-        setContinuationToken(result.continuationToken || undefined);
+        setContinuationToken(nextToken);
       })
       .catch((err) => {
-        if (ticket !== fetchTicket.current) return;
+        if (!mountedRef.current || ticket !== fetchTicket.current) return;
         console.error(errorMessage, err);
         setError(errorMessage);
       })
       .finally(() => {
-        if (ticket === fetchTicket.current) {
+        if (mountedRef.current && ticket === fetchTicket.current) {
           setLoading(false);
         }
       });
@@ -132,6 +158,7 @@ export function useServerPagedList<T>({
     return {
       pageIndex,
       pageCount: Math.max(pages.length, 1),
+      hasLoaded: pages.length > 0,
       hasMore,
       canPrevious: pageIndex > 0,
       canNext: pageIndex + 1 < pages.length || hasMore,

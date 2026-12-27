@@ -158,6 +158,10 @@ export default function AuditsList() {
     useUrlFilters<AuditFilterValues>(EMPTY_AUDIT_FILTER);
 
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  // Bumped on explicit Search with unchanged filters so operators can restart
+  // from page 1 (matching MessagesList and giving a clean recovery path from a
+  // failed/refused continuation token).
+  const [searchNonce, setSearchNonce] = useState(0);
 
   const apiFilter = useMemo(() => toAuditSearchFilter(applied), [applied]);
 
@@ -186,6 +190,7 @@ export default function AuditsList() {
   } = useServerPagedList({
     pageSize,
     fetchPage,
+    refreshNonce: searchNonce,
     errorMessage: "Failed to load audit entries. Try again.",
   });
 
@@ -203,7 +208,13 @@ export default function AuditsList() {
       <div className="flex flex-col w-full">
         <AuditFilterBar
           value={applied}
-          onSearch={(next) => applyFilters(next)}
+          onSearch={(next) => {
+            const unchanged = (
+              Object.keys(EMPTY_AUDIT_FILTER) as (keyof AuditFilterValues)[]
+            ).every((key) => next[key] === applied[key]);
+            if (unchanged) setSearchNonce((n) => n + 1);
+            else applyFilters(next);
+          }}
           onReset={resetFilters}
           isLoading={loading}
         />

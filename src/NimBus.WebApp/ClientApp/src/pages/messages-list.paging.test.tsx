@@ -213,14 +213,28 @@ describe("MessagesList server paging", () => {
     ).toBe(true);
   });
 
-  it("shows record 51 without repeating record 1 when sorted oldest first, and keeps sort and table search across Next", async () => {
+  it("shows record 51 without repeating record 1 when sorted oldest first, and keeps sort and table search across Next and Previous", async () => {
+    const page2 = [
+      ...makeMessages(51, 2),
+      Object.assign(new api.Message(), {
+        messageId: "msg-other",
+        eventId: "evt-other",
+        sessionId: "sess-other",
+        eventTypeId: "OtherKind",
+        messageType: "eventRequest",
+        enqueuedTimeUtc: moment.utc(Date.parse("2026-12-27T09:00:00Z")),
+        from: "StorefrontEndpoint",
+        to: "BillingEndpoint",
+        endpointId: "BillingEndpoint",
+      }),
+    ];
     postMessagesSearchMock
       .mockResolvedValueOnce({
         messages: makeMessages(1, 50),
         continuationToken: "tok-page-2",
       })
       .mockResolvedValueOnce({
-        messages: makeMessages(51, 2),
+        messages: page2,
         continuationToken: undefined,
       });
 
@@ -241,13 +255,21 @@ describe("MessagesList server paging", () => {
 
     await waitFor(() => expect(screen.getByText("EventType51")).toBeDefined());
     expect(screen.queryByText("EventType1")).toBeNull();
+    // Non-matching row on Page 2 must stay filtered out.
+    expect(screen.queryByText("OtherKind")).toBeNull();
     // Both search input and ascending sort order (52 older than 51) are kept on Page 2.
     expect(searchBox.value).toBe("EventType5");
+    expect(screen.getByText("Showing 2 matching of 3 on this page")).toBeDefined();
     const bodyRows = screen.getAllByRole("row").slice(1);
     const eventTypes = bodyRows.map(
       (row) => within(row).getAllByRole("cell")[3].textContent,
     );
     expect(eventTypes).toEqual(["EventType52", "EventType51"]);
+
+    // Stepping back to Page 1 keeps the search filter active there too.
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(screen.getByText("EventType50")).toBeDefined();
+    expect(screen.queryByText("EventType1")).toBeNull();
   });
 
   it("sends one request with the new size and no token when resizing 50 to 25 from page 2", async () => {
@@ -438,5 +460,133 @@ describe("MessagesList server paging", () => {
     const thirdRequest = postMessagesSearchMock.mock
       .calls[2][0] as api.MessageSearchRequest;
     expect(thirdRequest.continuationToken).toBe("tok-3");
+  });
+
+  it("drops the token and stays on page 1 with the final total for an exact 50-record multiple", async () => {
+    postMessagesSearchMock
+      .mockResolvedValueOnce({
+        messages: makeMessages(1, 50),
+        continuationToken: "tok-after-50",
+      })
+      .mockResolvedValueOnce({
+        messages: [],
+        continuationToken: undefined,
+      });
+
+    render(
+      <MemoryRouter initialEntries={["/Messages"]}>
+        <MessagesList />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText("Showing 1 to 50")).toBeDefined(),
+    );
+    expect(screen.getByText("Page 1")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Showing 1 to 50 of 50 results")).toBeDefined(),
+    );
+    expect(screen.getByText("Page 1 of 1")).toBeDefined();
+    expect(screen.getByText("EventType1")).toBeDefined();
+    expect(
+      (screen.getByRole("button", { name: "Next" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("drops the token and stays on page 2 with the final total for an exact 100-record multiple", async () => {
+    postMessagesSearchMock
+      .mockResolvedValueOnce({
+        messages: makeMessages(1, 50),
+        continuationToken: "tok-2",
+      })
+      .mockResolvedValueOnce({
+        messages: makeMessages(51, 50),
+        continuationToken: "tok-3",
+      })
+      .mockResolvedValueOnce({
+        messages: [],
+        continuationToken: undefined,
+      });
+
+    render(
+      <MemoryRouter initialEntries={["/Messages"]}>
+        <MessagesList />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText("Showing 1 to 50")).toBeDefined(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(screen.getByText("Showing 51 to 100")).toBeDefined(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(
+        screen.getByText("Showing 51 to 100 of 100 results"),
+      ).toBeDefined(),
+    );
+    expect(screen.getByText("Page 2 of 2")).toBeDefined();
+    expect(screen.getByText("EventType51")).toBeDefined();
+    expect(
+      (screen.getByRole("button", { name: "Next" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(screen.getByText("Showing 1 to 50 of 100 results")).toBeDefined();
+    expect(screen.getByText("Page 1 of 2")).toBeDefined();
+  });
+
+  it("never shows Page 1 of 1 while loading or after an initial fetch error, and cancels late errors on unmount", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      let rejectInitial!: (err: Error) => void;
+      postMessagesSearchMock.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectInitial = reject;
+          }),
+      );
+
+      const { unmount } = render(
+        <MemoryRouter initialEntries={["/Messages"]}>
+          <MessagesList />
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => expect(rejectInitial).toBeDefined());
+      expect(screen.getByText("Loading…")).toBeDefined();
+      expect(screen.queryByText(/Page 1 of 1/)).toBeNull();
+
+      // Rejecting after unmount must not log an error.
+      unmount();
+      await act(async () => {
+        rejectInitial(new Error("aborted after unmount"));
+        await Promise.resolve();
+      });
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      // A failed initial fetch while mounted must not claim Page 1 of 1.
+      postMessagesSearchMock.mockRejectedValueOnce(new Error("boom"));
+      render(
+        <MemoryRouter initialEntries={["/Messages"]}>
+          <MessagesList />
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
+      expect(screen.queryByText(/Page 1 of 1/)).toBeNull();
+      expect(screen.queryByText(/Showing /)).toBeNull();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

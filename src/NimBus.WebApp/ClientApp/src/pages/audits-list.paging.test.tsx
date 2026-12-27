@@ -112,14 +112,25 @@ describe("AuditsList server paging", () => {
     expect(postAuditsSearchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("shows record 51 without repeating record 1 when sorted oldest first, and keeps sort and table search across Next", async () => {
+  it("shows record 51 without repeating record 1 when sorted oldest first, and keeps sort and table search across Next and Previous", async () => {
+    const page2 = [
+      ...makeAudits(51, 2),
+      Object.assign(new api.AuditEntry(), {
+        auditorName: "other-auditor",
+        auditType: "resubmit",
+        eventId: "evt-other",
+        eventTypeId: "OrderPlaced",
+        endpointId: "BillingEndpoint",
+        createdAt: moment.utc(Date.parse("2026-12-27T09:00:00Z")),
+      }),
+    ];
     postAuditsSearchMock
       .mockResolvedValueOnce({
         audits: makeAudits(1, 50),
         continuationToken: "audit-page-2",
       })
       .mockResolvedValueOnce({
-        audits: makeAudits(51, 2),
+        audits: page2,
         continuationToken: undefined,
       });
 
@@ -139,12 +150,18 @@ describe("AuditsList server paging", () => {
 
     await waitFor(() => expect(screen.getByText("operator-51")).toBeDefined());
     expect(screen.queryByText("operator-1")).toBeNull();
+    expect(screen.queryByText("other-auditor")).toBeNull();
     expect(searchBox.value).toBe("operator-5");
+    expect(screen.getByText("Showing 2 matching of 3 on this page")).toBeDefined();
     const bodyRows = screen.getAllByRole("row").slice(1);
     const auditors = bodyRows.map(
       (row) => within(row).getAllByRole("cell")[2].textContent,
     );
     expect(auditors).toEqual(["operator-52", "operator-51"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(screen.getByText("operator-50")).toBeDefined();
+    expect(screen.queryByText("operator-1")).toBeNull();
   });
 
   it("sends one request with the new size and no token when resizing 50 to 25 from page 2", async () => {
@@ -289,5 +306,117 @@ describe("AuditsList server paging", () => {
     const thirdRequest = postAuditsSearchMock.mock
       .calls[2][0] as api.AuditSearchRequest;
     expect(thirdRequest.continuationToken).toBe("audit-3");
+  });
+
+  it("drops the token and stays on page 1 with the final total for an exact 50-record multiple", async () => {
+    postAuditsSearchMock
+      .mockResolvedValueOnce({
+        audits: makeAudits(1, 50),
+        continuationToken: "audit-after-50",
+      })
+      .mockResolvedValueOnce({
+        audits: [],
+        continuationToken: undefined,
+      });
+
+    render(
+      <MemoryRouter initialEntries={["/Audits"]}>
+        <AuditsList />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText("Showing 1 to 50")).toBeDefined(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("Showing 1 to 50 of 50 results")).toBeDefined(),
+    );
+    expect(screen.getByText("Page 1 of 1")).toBeDefined();
+    expect(screen.getByText("operator-1")).toBeDefined();
+    expect(
+      (screen.getByRole("button", { name: "Next" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("drops the token and stays on page 2 with the final total for an exact 100-record multiple", async () => {
+    postAuditsSearchMock
+      .mockResolvedValueOnce({
+        audits: makeAudits(1, 50),
+        continuationToken: "audit-2",
+      })
+      .mockResolvedValueOnce({
+        audits: makeAudits(51, 50),
+        continuationToken: "audit-3",
+      })
+      .mockResolvedValueOnce({
+        audits: [],
+        continuationToken: undefined,
+      });
+
+    render(
+      <MemoryRouter initialEntries={["/Audits"]}>
+        <AuditsList />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText("Showing 1 to 50")).toBeDefined(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(screen.getByText("Showing 51 to 100")).toBeDefined(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(
+        screen.getByText("Showing 51 to 100 of 100 results"),
+      ).toBeDefined(),
+    );
+    expect(screen.getByText("Page 2 of 2")).toBeDefined();
+    expect(screen.getByText("operator-51")).toBeDefined();
+    expect(
+      (screen.getByRole("button", { name: "Next" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("restarts from page 1 when Search is clicked with unchanged filters", async () => {
+    postAuditsSearchMock
+      .mockResolvedValueOnce({
+        audits: makeAudits(1, 50),
+        continuationToken: "audit-2",
+      })
+      .mockResolvedValueOnce({
+        audits: makeAudits(51, 2),
+        continuationToken: undefined,
+      })
+      .mockResolvedValueOnce({
+        audits: makeAudits(1, 50),
+        continuationToken: "audit-2-fresh",
+      });
+
+    render(
+      <MemoryRouter initialEntries={["/Audits"]}>
+        <AuditsList />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByText("operator-1")).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(screen.getByText("operator-51")).toBeDefined());
+
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+
+    await waitFor(() => expect(postAuditsSearchMock).toHaveBeenCalledTimes(3));
+    const restartRequest = postAuditsSearchMock.mock
+      .calls[2][0] as api.AuditSearchRequest;
+    expect(restartRequest.continuationToken).toBeUndefined();
+    expect(restartRequest.maxItemCount).toBe(50);
+    await waitFor(() => expect(screen.getByText("Page 1")).toBeDefined());
+    expect(screen.getByText("operator-1")).toBeDefined();
   });
 });

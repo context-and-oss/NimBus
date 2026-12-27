@@ -506,6 +506,129 @@ describe("DataTable (table behavior)", () => {
     ).toBeNull();
   });
 
+  it("counts filtered rows consistently with the table for a whitespace-only search in serverPaging mode", () => {
+    renderTable(
+      <DataTable
+        headCells={headCells}
+        rows={[
+          makeRow("r1", "with space", 1),
+          makeRow("r2", "nospace", 2),
+        ]}
+        serverPaging={{
+          pageIndex: 0,
+          pageCount: 1,
+          hasMore: true,
+          canPrevious: false,
+          canNext: true,
+          rangeStart: 1,
+          rangeEnd: 2,
+          totalLoaded: 2,
+          onPrevious: vi.fn(),
+          onNext: vi.fn(),
+        }}
+      />,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("Search..."), {
+      target: { value: " " },
+    });
+
+    expect(firstCellText()).toEqual(["with space"]);
+    expect(screen.getByText("Showing 1 matching of 2 on this page")).toBeDefined();
+  });
+
+  it("links the scope note with aria-describedby, announces pages politely, and restores focus after loading", () => {
+    const page1 = [makeRow("r1", "one", 1), makeRow("r2", "two", 2)];
+    const page2 = [makeRow("r3", "three", 3)];
+    const onNext = vi.fn();
+    const onPrevious = vi.fn();
+
+    const { rerender } = renderTable(
+      <DataTable
+        headCells={headCells}
+        rows={page1}
+        isLoading={false}
+        serverPaging={{
+          pageIndex: 0,
+          pageCount: 1,
+          hasLoaded: true,
+          hasMore: true,
+          canPrevious: false,
+          canNext: true,
+          rangeStart: 1,
+          rangeEnd: 2,
+          totalLoaded: 2,
+          onPrevious,
+          onNext,
+        }}
+      />,
+    );
+
+    const searchInput = screen.getByPlaceholderText("Search...");
+    const note = screen.getByText("Sorting and search apply to this page");
+    expect(note.id).toBeTruthy();
+    expect(searchInput.getAttribute("aria-describedby")).toBe(note.id);
+    expect(screen.getByText("Page 1").getAttribute("aria-live")).toBe("polite");
+
+    const nextBtn = screen.getByRole("button", { name: "Next" });
+    nextBtn.focus();
+    fireEvent.click(nextBtn);
+
+    // Loading disables Next (simulating browser focus drop to body).
+    rerender(
+      <MemoryRouter>
+        <DataTable
+          headCells={headCells}
+          rows={page1}
+          isLoading={true}
+          serverPaging={{
+            pageIndex: 0,
+            pageCount: 1,
+            hasLoaded: true,
+            hasMore: true,
+            canPrevious: false,
+            canNext: true,
+            rangeStart: 1,
+            rangeEnd: 2,
+            totalLoaded: 2,
+            onPrevious,
+            onNext,
+          }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Loading…")).toBeDefined();
+    expect(screen.queryByText(/Showing /)).toBeNull();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+
+    // Final page arrives: Next is disabled, so focus moves to Previous instead of staying on body.
+    rerender(
+      <MemoryRouter>
+        <DataTable
+          headCells={headCells}
+          rows={page2}
+          isLoading={false}
+          serverPaging={{
+            pageIndex: 1,
+            pageCount: 2,
+            hasLoaded: true,
+            hasMore: false,
+            canPrevious: true,
+            canNext: false,
+            rangeStart: 3,
+            rangeEnd: 3,
+            totalLoaded: 3,
+            onPrevious,
+            onNext,
+          }}
+        />
+      </MemoryRouter>,
+    );
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Previous" }),
+    );
+  });
+
   it("keeps standard client-side hasMoreRows behavior when serverPaging is omitted", () => {
     const initial = [makeRow("r1", "one", 1)];
     const more = [makeRow("r2", "two", 2), makeRow("r3", "three", 3)];
