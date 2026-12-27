@@ -37,7 +37,11 @@ Resolver topic, and the stale copy is the *newer* message there.
    `UnsupportedResponse`) are recognised by identity. Each row remembers the `MessageId`s of the
    latest 32 terminal responses applied to it. A terminal response already on that list is refused.
    A response to a newer attempt has a new id and applies, even when it overtakes its own
-   resubmission's Pending write. The wire format does not change.
+   resubmission's Pending write. Two narrow terminal exceptions apply without changing the wire
+   format: a `DuplicateDetected` skip never replaces a settled row, and an automatic retry
+   resolution (`ResolutionResponse` with `RetryCount > 0` and `OriginatingFrom == "Retry"`) never
+   replaces a non-duplicate `Skipped` row (so a delayed scheduled retry cannot turn an operator's
+   skip into `Completed`, while resubmissions and retries over `DeadLettered` still apply).
 
 The rule, the providers' storage and the remaining gaps are described in
 [storage providers](../storage-providers.md#status-writes-the-stale-write-guard).
