@@ -49,7 +49,7 @@ When NimBus records an answer:
 
 - it refuses an unknown category or origin, a number outside 0-1, an older `questionSetVersion`, a message on another endpoint, and a message that is no longer Failed or DeadLettered. A refusal stores nothing;
 - it composes the guidance with the saved thresholds. The agent never supplies it;
-- it stores `Provider: "Agent"`, the declared model (or `unspecified`), the client application, the requester, the fault origin and the rationale. The rationale is bounded to 1,000 characters and scrubbed like error text: values marked sensitive are replaced, credential-shaped text is redacted, and a stack trace is refused. Readers and other agents get it back marked as untrusted;
+- it stores `Provider: "Agent"`, the declared model (or `unspecified`), the client application, the requester, the fault origin and the rationale. The rationale is bounded to 1,000 characters and scrubbed by replacing the parser's normalized marked values literally (trailing decimal zeros and alternate exponent spellings are not matched verbatim) and then replacing surviving complete written ISO and `/Date(...)/` date strings (including forms with both slashes escaped as `\/`; a failed second read adds nothing), redacting credential-shaped text, and refusing stack traces (short values such as `0` or `1` can obscure matching digits in other numbers). Readers and other agents get it back marked as untrusted;
 - a repeated `idempotencyKey` returns the stored result. With `supersede: false` (the default), an existing classification is returned and no revision is written. `supersede: true` writes a new revision and keeps the old ones in history.
 
 A recording counts against the MCP request limit, not the change limit, because it changes no message.

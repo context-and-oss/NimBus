@@ -358,7 +358,15 @@ seconds for each. That is logged as a warning. Event types without `[Sensitive]`
 text, except for credential-shaped values, file paths in a stack trace, text that takes too long to
 search, text with JSON in it that can't be checked, for example because it is cut off, and, for a type whose fields can't all be classified, text past those 500 events. The scrubber finds values as they
 are in the payload: a value an adapter reformats (upper-cased, cut, a date in another format) is not
-recognized, so keep personal data out of exceptions and logs.
+recognized, so keep personal data out of exceptions and logs. WebApp error, trace and log scrubbing
+matches escaped spellings, equivalent ISO timestamps, equivalent numeric values, and in a post-pass
+complete written ISO and `/Date(...)/` date strings surviving the first pass (including forms with
+both slashes escaped as `\/`; a failed second read adds nothing); very short marked values such as
+`0` or `1` can replace matching digits inside other numbers. Failure evidence, classification
+rationales and approval texts match the parser's normalized values literally (for example, trailing
+decimal zeros such as `19.90` and alternate exponent spellings such as `1e40` are not matched
+verbatim), plus the same post-pass for surviving complete written ISO and `/Date(...)/` date strings
+(both slashes escaped), without full JSON-escape or numeric-equivalence matching.
 The reason of a [pending handoff](pending-handoff.md#operator-surface-nimbuswebapp) is shown under the same rule. It counts towards the same 500 events and ten seconds, and past either it is withheld before an error text is. Events of a type that is known to hold no `[Sensitive]` field need no read and don't count towards the 500. A type whose fields can't all be classified, such as one with an `object`, an interface that is not a collection, or a dictionary without text keys, is read even if it holds none.
 
 Searching failed messages by error text requires PII Reader too, for every role, because the search

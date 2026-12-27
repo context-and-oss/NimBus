@@ -14,6 +14,7 @@ using NimBus.Core.Messages.PII;
 using NimBus.Extensions.IntegrationIntelligence.Evidence;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
+using NimBus.Shared;
 using NimBus.WebApp.Services.Operations;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -115,7 +116,7 @@ internal sealed partial class ErrorTextScrubber
     /// messages once, in the order given, and none for a type that has no sensitive members. A
     /// cancelled caller stops waiting, and no further batch of reads is started for it.
     /// </summary>
-    public async Task<IReadOnlyDictionary<ErrorTextSubject, IReadOnlyCollection<string>?>> ReadSensitiveValuesAsync(
+    public async Task<IReadOnlyDictionary<ErrorTextSubject, ScrubValues?>> ReadSensitiveValuesAsync(
         IMessageTrackingStore store, IEnumerable<ErrorTextSubject> subjects, CancellationToken cancellationToken = default)
     {
         var wanted = subjects.Distinct().ToList();
@@ -137,19 +138,20 @@ internal sealed partial class ErrorTextScrubber
         return wanted.ToDictionary(subject => subject,
             subject => subject.EventId is { } id && histories.GetValueOrDefault(id) is { } history
                 ? SensitiveValues(subject, history)
-                : IsNonSensitive(subject) ? [] : null);
+                : IsNonSensitive(subject) ? new ScrubValues([], []) : (ScrubValues?)null);
     }
 
     /// <summary>The sensitive values of <paramref name="subject"/> in its already-read messages; null when they can't be read.</summary>
-    public IReadOnlyCollection<string>? SensitiveValues(ErrorTextSubject subject, IReadOnlyList<MessageEntity> history)
+    public ScrubValues? SensitiveValues(ErrorTextSubject subject, IReadOnlyList<MessageEntity> history)
     {
-        if (IsNonSensitive(subject)) return [];
+        if (IsNonSensitive(subject)) return new([], []);
         if (string.IsNullOrEmpty(subject.EndpointId)) return null;
 
         // Every attempt counts, not only the last: a resubmission can carry an edited payload. Another
         // endpoint's messages don't, even under the same event id: they'd vouch for text they don't cover.
         var found = false;
         var values = new HashSet<string>(StringComparer.Ordinal);
+        var dates = new HashSet<string>(StringComparer.Ordinal);
         foreach (var message in history)
         {
             var content = message.MessageContent?.EventContent;
@@ -161,22 +163,32 @@ internal sealed partial class ErrorTextScrubber
                 return null;
             found = true;
             values.UnionWith(collected);
+            dates.UnionWith(WrittenDateScrubber.Collect(content.EventJson, collected));
         }
 
-        return found ? values : null;
+        return found ? new(values, [.. dates.OrderByDescending(v => v.Length)]) : null;
     }
 
+    internal readonly record struct ScrubValues(IReadOnlyCollection<string> Values, IReadOnlyList<string> Dates);
+    public static ScrubValues Union(ScrubValues primary, IEnumerable<ScrubValues?> others)
+    {
+        var all = others.OfType<ScrubValues>().Append(primary).ToList();
+        return new(all.SelectMany(v => v.Values).Distinct(StringComparer.Ordinal).ToList(), [.. all.SelectMany(v => v.Dates).Distinct(StringComparer.Ordinal).OrderByDescending(v => v.Length)]);
+    }
+    public string? ScrubText(string? text, ScrubValues? values) => ScrubText(text, values?.Values, values?.Dates);
+    public string? ScrubStackTrace(string? trace, ScrubValues? values) => ScrubStackTrace(trace, values?.Values, values?.Dates);
+
     /// <summary>Scrubs an error message or a log line. Blank text is returned as it is.</summary>
-    public string? ScrubText(string? text, IReadOnlyCollection<string>? values)
+    public string? ScrubText(string? text, IReadOnlyCollection<string>? values, IReadOnlyList<string>? dates = null)
         // Null from the redactor means embedded stack frames: keep them, scrubbed as a trace.
-        => Scrub(text, values, replaced => IntelligenceDataRedactor.ScrubText(replaced, int.MaxValue)
+        => Scrub(text, values, dates, replaced => IntelligenceDataRedactor.ScrubText(replaced, int.MaxValue)
             ?? IntelligenceDataRedactor.ScrubStackTrace(replaced, int.MaxValue));
 
     /// <summary>Scrubs a stack trace, keeping its frames. Blank text is returned as it is.</summary>
-    public string? ScrubStackTrace(string? trace, IReadOnlyCollection<string>? values)
-        => Scrub(trace, values, replaced => IntelligenceDataRedactor.ScrubStackTrace(replaced, int.MaxValue));
+    public string? ScrubStackTrace(string? trace, IReadOnlyCollection<string>? values, IReadOnlyList<string>? dates = null)
+        => Scrub(trace, values, dates, replaced => IntelligenceDataRedactor.ScrubStackTrace(replaced, int.MaxValue));
 
-    private string? Scrub(string? text, IReadOnlyCollection<string>? values, Func<string, string?> redactCredentials)
+    private string? Scrub(string? text, IReadOnlyCollection<string>? values, IReadOnlyList<string>? dates, Func<string, string?> redactCredentials)
     {
         if (string.IsNullOrWhiteSpace(text)) return text;
         if (values is null || _spent >= CallTimeLimit) return UnverifiedMarker;
@@ -185,7 +197,8 @@ internal sealed partial class ErrorTextScrubber
         var searchTimedOut = false;
         try
         {
-            if (ScrubBodies(Replace(text, values), values) is { } scrubbed) result = redactCredentials(Replace(scrubbed, values));
+            if (ScrubBodies(Replace(text, values), values) is { } scrubbed)
+                result = WrittenDateScrubber.Scrub(redactCredentials(Replace(scrubbed, values)), dates, ThrowIfTimeIsUp);
         }
         catch (TimeoutException exception) // From a search, or from ThrowIfTimeIsUp: not every search was done.
         {

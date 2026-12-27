@@ -109,7 +109,7 @@ public class PayloadRedaction
             var entry = log.Entry;
             var written = values[Under(Writer(log))];
             entry.Text = call._scrubber.ScrubText(entry.Text, written is null ? null
-                : new[] { entry.From, entry.To, endpointId }.SelectMany(id => values[Under(id)] ?? []).Union(written).ToList());
+                : ErrorTextScrubber.Union(written.Value, new[] { entry.From, entry.To, endpointId }.Select(id => values[Under(id)])));
             if (!string.IsNullOrEmpty(entry.Payload))
                 entry.Payload = _masker.Mask(entry.EventType, entry.Payload);
         }
@@ -128,7 +128,7 @@ public class PayloadRedaction
         return texts.Select(t => call._scrubber.ScrubText(t.Text, values.GetValueOrDefault(t.Subject))).ToList();
     }
 
-    private void Redact(IReadOnlyCollection<Message> messages, IReadOnlyDictionary<ErrorTextSubject, IReadOnlyCollection<string>?> values)
+    private void Redact(IReadOnlyCollection<Message> messages, IReadOnlyDictionary<ErrorTextSubject, ErrorTextScrubber.ScrubValues?> values)
     {
         var call = new PayloadRedaction(this);
         foreach (var m in messages)
@@ -143,7 +143,7 @@ public class PayloadRedaction
             m.HandoffReason = call._scrubber.ScrubText(m.HandoffReason, values.GetValueOrDefault(Subject(m)));
     }
 
-    private void Scrub(Event e, IReadOnlyCollection<string>? values)
+    private void Scrub(Event e, ErrorTextScrubber.ScrubValues? values)
     {
         e.DeadLetterReason = _scrubber.ScrubText(e.DeadLetterReason, values);
         e.DeadLetterErrorDescription = _scrubber.ScrubText(e.DeadLetterErrorDescription, values);
@@ -155,7 +155,7 @@ public class PayloadRedaction
         error.ExceptionStackTrace = _scrubber.ScrubStackTrace(error.ExceptionStackTrace, values);
     }
 
-    private void Scrub(MessageErrorContent? error, IReadOnlyCollection<string>? values)
+    private void Scrub(MessageErrorContent? error, ErrorTextScrubber.ScrubValues? values)
     {
         if (error is null) return;
         error.ErrorText = _scrubber.ScrubText(error.ErrorText, values);

@@ -481,9 +481,12 @@ An agent classifies a failure with its own model:
    `supersede` is true.
 
 A recording is advisory and changes no message. It counts against the request limit, not the
-change limit. The rationale is scrubbed like error text and is returned to other agents as untrusted
-data. Every recording is audited as `FailureClassified` with the provider `Agent` and the client
-application.
+change limit. The rationale is scrubbed by replacing the parser's normalized marked values literally
+(trailing decimal zeros and alternate exponent spellings are not matched verbatim) and then
+surviving complete written ISO and `/Date(...)/` date strings (including forms with both slashes
+escaped as `\/`; a failed second read adds nothing), plus credential-shaped values, and is returned
+to other agents as untrusted data. Every recording is audited as `FailureClassified` with the
+provider `Agent` and the client application.
 
 The evidence carries a redacted payload only when an Owner turns on **Settings → Failure
 intelligence → Agents may see redacted payloads** (off by default). Values not marked sensitive in
@@ -563,9 +566,12 @@ A message has one pending request at a time. The refusal for a pending request n
 client that filed it, and `yours` says whether that was you: adopt your own, leave another's alone.
 
 **Free text is untrusted.** The summary, the reasons and the evidence values are plain text,
-bounded, and scrubbed like a classification rationale: the message's sensitive values and
-credential-shaped values are replaced, and a text with control characters or a stack trace is
-refused. They are shown only to people who hold Contributor on the endpoint.
+bounded, and scrubbed like a classification rationale: the parser's normalized marked values
+literally (trailing decimal zeros and alternate exponent spellings are not matched verbatim) and
+then surviving complete written ISO and `/Date(...)/` date strings (including forms with both
+slashes escaped as `\/`; a failed second read adds nothing), plus credential-shaped values, are
+replaced, and a text with control characters or a stack trace is refused. They are shown only to
+people who hold Contributor on the endpoint.
 
 **Who may file.** A workload needs the `Nimbus.Workload.RequestApproval` app role and the Owner's
 **Workloads may request approvals** switch in **Settings → MCP access**, which is off by default

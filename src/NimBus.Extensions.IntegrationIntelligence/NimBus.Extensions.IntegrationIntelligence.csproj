@@ -27,6 +27,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\WrittenDateScrubber.cs" Link="Evidence\WrittenDateScrubber.cs" />
     <None Include="..\..\README.md" Pack="true" PackagePath="/" />
     <EmbeddedResource Include="guidance-rules.json" LogicalName="NimBus.FailureGuidanceRules" />
     <EmbeddedResource Include="Schema\*.sql" />
