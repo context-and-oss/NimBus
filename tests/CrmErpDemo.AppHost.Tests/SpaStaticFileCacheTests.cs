@@ -116,6 +116,9 @@ public sealed class SpaStaticFileCacheTests
 
         using var missingAsset = await client.GetAsync("/assets/missing.js");
         Assert.AreEqual(HttpStatusCode.NotFound, missingAsset.StatusCode);
+
+        using var missingAssetRoute = await client.GetAsync("/assets/nonexistent-route");
+        Assert.AreEqual(HttpStatusCode.NotFound, missingAssetRoute.StatusCode);
     }
 
     [TestMethod]
