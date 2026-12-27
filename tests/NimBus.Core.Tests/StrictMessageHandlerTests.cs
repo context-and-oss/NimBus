@@ -1868,6 +1868,28 @@ public partial class StrictMessageHandlerTests
     }
 
     [TestMethod]
+    public async Task HandleRetryRequest_RecordedDuplicate_WhenRetryReusesSourceMessageId_SendsDuplicateResponse()
+    {
+        // When MessageId == InboxMessageId == BlockedByMessageId, GetStandInMessageId returns null
+        // because the inbox hit cannot be proven to be a separate retry receipt.
+        var ctx = CreateContext(messageType: MessageType.RetryRequest);
+        ctx.MessageId = "source-msg-1";
+        ctx.InboxMessageId = "source-msg-1";
+        ctx.BlockedByMessageId = "source-msg-1";
+        ctx.IsSessionBlockedByThisResult = true;
+        var handler = new FakeEventContextHandler();
+        var response = new FakeResponseService();
+        var sut = CreateHandler(handler, response, inboxStore: new FakeInboxStore { HasProcessed = true });
+
+        await sut.Handle(ctx);
+
+        Assert.AreEqual(0, handler.HandleCalls);
+        Assert.AreEqual(1, response.DuplicateCalls);
+        Assert.AreEqual(0, response.ResolutionCalls);
+        Assert.AreEqual(1, ctx.CompletedCalls);
+    }
+
+    [TestMethod]
     public async Task HandleEventRequest_RecordedDuplicate_WhileSessionBlockedByOther_SkipsInsteadOfDeferring()
     {
         var ctx = CreateContext(messageType: MessageType.EventRequest);

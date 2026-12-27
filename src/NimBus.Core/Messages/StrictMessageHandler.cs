@@ -233,22 +233,25 @@ public partial class StrictMessageHandler : MessageHandler
             // completing the duplicate, or the session would stay blocked forever. Because
             // RetryRequest never creates a Pending row in the Resolver, the tracking row is
             // still Failed and refuses a DuplicateDetected skip; when the block still belongs
-            // to this retry's source delivery (BlockedByMessageId matches InboxMessageId),
-            // finish with ResolutionResponse while preserving the duplicate telemetry and
-            // settlement outcome. When the crash happened between unblocking and the deferred
-            // drain, the session is not blocked at all — the duplicate path is then the only
-            // remaining drain trigger, so run it here. A session blocked by an unrelated later
-            // event is left alone; that blocker owns the drain.
+            // to this retry's original source delivery (BlockedByMessageId matches
+            // InboxMessageId and the retry has its own distinct MessageId), finish with
+            // ResolutionResponse while preserving the duplicate telemetry and settlement
+            // outcome. Losing the lock before UnblockSession permits recovery on redelivery;
+            // crashing after UnblockSession and before SendResolutionResponse can still leave
+            // the row Failed, losing the lock after UnblockSession does not prevent sending
+            // ResolutionResponse, and a second ResolutionResponse with a fresh id can replace
+            // timings and payload on the Completed row. When the crash happened between
+            // unblocking and the deferred drain, the session is not blocked at all — the
+            // duplicate path is then the only remaining drain trigger, so run it here. A
+            // session blocked by an unrelated later event is left alone; that blocker owns
+            // the drain.
             if (await IsInboxDuplicate(messageContext, cancellationToken))
             {
                 var recoverResolution = false;
                 if (await messageContext.IsSessionBlockedByThis(cancellationToken))
                 {
                     var blockedByMessageId = await messageContext.GetBlockedByMessageId(cancellationToken);
-                    var retrySourceMessageId = messageContext.GetInboxMessageIdOrDefault();
-                    recoverResolution = !string.IsNullOrEmpty(blockedByMessageId)
-                        && !string.IsNullOrEmpty(retrySourceMessageId)
-                        && string.Equals(blockedByMessageId, retrySourceMessageId, StringComparison.Ordinal);
+                    recoverResolution = MatchesRetrySourceBlock(messageContext, blockedByMessageId);
 
                     await UnblockSession(messageContext);
                     await ContinueWithAnyDeferredMessages(messageContext);
@@ -261,16 +264,7 @@ public partial class StrictMessageHandler : MessageHandler
 
                 if (recoverResolution)
                 {
-                    await SendResolutionResponse(messageContext);
-                    await CompleteMessage(messageContext);
-                    RecordSettlement(messageContext, ConsumerOutcome.Duplicate, failure: null);
-                    if (_logger.IsEnabled(LogLevel.Information))
-                    {
-                        var eventId = messageContext.GetEventIdOrDefault();
-                        var messageId = messageContext.GetMessageIdOrDefault();
-                        var sessionId = messageContext.GetSessionIdOrDefault();
-                        LogProcessedDuplicate(_logger, "RetryRequest DuplicateDetected (ResolutionRecovered)", messageContext.EventTypeId, eventId, messageId, sessionId);
-                    }
+                    await CompleteRecoveredRetryDuplicate(messageContext);
                     return;
                 }
 
@@ -289,6 +283,15 @@ public partial class StrictMessageHandler : MessageHandler
                 return;
             }
 
+            // Standalone InboxMiddleware (without the upstream detector above) checks after the
+            // session guard. Inspect the block owner before UnblockSession clears it, and recover
+            // ResolutionResponse only when the middleware itself found a real inbox receipt (a
+            // customer handler setting HandlerOutcome.DuplicateDetected stays a duplicate skip).
+            var recoverStandaloneDuplicate = discardedFailure is null
+                && messageContext.HandlerOutcome == HandlerOutcome.DuplicateDetected
+                && InboxMiddleware.ConsumeGenuineDuplicateDetection(messageContext)
+                && MatchesRetrySourceBlock(messageContext, await messageContext.GetBlockedByMessageId(cancellationToken));
+
             await UnblockSession(messageContext);
             await ContinueWithAnyDeferredMessages(messageContext);
             if (discardedFailure is not null)
@@ -298,6 +301,12 @@ public partial class StrictMessageHandler : MessageHandler
             }
             if (messageContext.HandlerOutcome == HandlerOutcome.DuplicateDetected)
             {
+                if (recoverStandaloneDuplicate)
+                {
+                    await CompleteRecoveredRetryDuplicate(messageContext);
+                    return;
+                }
+
                 await SendDuplicateResponseAndComplete(messageContext, "RetryRequest DuplicateDetected");
                 return;
             }
@@ -577,6 +586,35 @@ public partial class StrictMessageHandler : MessageHandler
             return false;
 
         return await _inboxDuplicateDetector.IsDuplicateAsync(messageContext, cancellationToken);
+    }
+
+    // Recovery applies only when the session block still names this retry's original source
+    // delivery (BlockedByMessageId == InboxMessageId, exact ordinal) and the retry carries its
+    // own distinct MessageId (GetStandInMessageId rejects missing, over-length, or reused ids
+    // where MessageId == InboxMessageId == BlockedByMessageId cannot prove a separate receipt).
+    private static bool MatchesRetrySourceBlock(IMessageContext messageContext, string? blockedByMessageId)
+    {
+        var messageId = messageContext.GetMessageIdOrDefault();
+        if (string.IsNullOrEmpty(messageId) || string.IsNullOrEmpty(blockedByMessageId))
+            return false;
+
+        var retrySourceMessageId = InboxDuplicateDetector.GetStandInMessageId(messageContext, messageId);
+        return retrySourceMessageId is not null
+            && string.Equals(blockedByMessageId, retrySourceMessageId, StringComparison.Ordinal);
+    }
+
+    private async Task CompleteRecoveredRetryDuplicate(IMessageContext messageContext)
+    {
+        await SendResolutionResponse(messageContext);
+        await CompleteMessage(messageContext);
+        RecordSettlement(messageContext, ConsumerOutcome.Duplicate, failure: null);
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            var eventId = messageContext.GetEventIdOrDefault();
+            var messageId = messageContext.GetMessageIdOrDefault();
+            var sessionId = messageContext.GetSessionIdOrDefault();
+            LogProcessedDuplicate(_logger, "RetryRequest DuplicateDetected (ResolutionRecovered)", messageContext.EventTypeId, eventId, messageId, sessionId);
+        }
     }
 
     private async Task SendDuplicateResponseAndComplete(IMessageContext messageContext, string logSuffix)

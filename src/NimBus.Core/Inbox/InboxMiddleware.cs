@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -27,6 +28,8 @@ public sealed partial class InboxMiddleware : IEventContextHandler
     public const string DuplicateReason = "DuplicateDetected";
 
     private const string RecordOperation = "record";
+    private static readonly ConditionalWeakTable<IMessageContext, object> DetectedContexts = new();
+    private static readonly object DetectionMarker = new();
     private readonly IEventContextHandler _inner;
     private readonly IInboxStore _inboxStore;
     private readonly InboxDuplicateDetector _duplicateDetector;
@@ -67,12 +70,22 @@ public sealed partial class InboxMiddleware : IEventContextHandler
         _checkHandledUpstream = checkHandledUpstream;
     }
 
+    /// <summary>
+    /// Returns whether <see cref="InboxMiddleware"/> recorded a genuine inbox duplicate on
+    /// <paramref name="context"/> during the current dispatch and clears the marker. A
+    /// customer handler that sets <see cref="HandlerOutcome.DuplicateDetected"/> directly
+    /// never sets this marker.
+    /// </summary>
+    internal static bool ConsumeGenuineDuplicateDetection(IMessageContext context) =>
+        DetectedContexts.Remove(context);
+
     /// <inheritdoc />
     public async Task Handle(
         IMessageContext context,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
+        DetectedContexts.Remove(context);
 
         var identity = _duplicateDetector.GetIdentityOrBypass(context);
         if (identity is null)
@@ -84,6 +97,7 @@ public sealed partial class InboxMiddleware : IEventContextHandler
         if (!_checkHandledUpstream
             && await _duplicateDetector.IsDuplicateAsync(context, cancellationToken))
         {
+            DetectedContexts.AddOrUpdate(context, DetectionMarker);
             return;
         }
 

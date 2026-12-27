@@ -32,16 +32,20 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
     private const string SessionId = "sess-retry-crash-1";
 
     [TestMethod]
-    public async Task Retry_succeeding_and_crashing_before_unblock_recovers_Completed_on_redelivery()
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Retry_succeeding_and_crashing_before_unblock_recovers_Completed_on_redelivery(bool checkInMessageHandler)
     {
         var attempt = 0;
-        var harness = CreateHarness(_ =>
-        {
-            attempt++;
-            if (attempt == 1)
-                throw new InvalidOperationException("transient downstream outage");
-            return Task.CompletedTask;
-        });
+        var harness = CreateHarness(
+            _ =>
+            {
+                attempt++;
+                if (attempt == 1)
+                    throw new InvalidOperationException("transient downstream outage");
+                return Task.CompletedTask;
+            },
+            checkInMessageHandler);
 
         // 1. Initial EventRequest fails: session blocked by (EventId, "req-1"), ErrorResponse -> Failed,
         //    RetryRequest scheduled carrying InboxMessageId = "req-1".
@@ -140,19 +144,57 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
         await harness.DeliverFromEndpointToResolver(recoveredResolution, "retry-recovered-rsp-1");
         Assert.AreEqual(ResolutionStatus.Completed, (await harness.Store.GetEvent(Endpoint, EventId))!.ResolutionStatus);
 
-        // Even if a second copy of a retry ResolutionResponse reaches the Resolver, Completed stays Completed.
+        // Redelivering the SAME ResolutionResponse id (Resolver duplicate) leaves Completed untouched.
+        await harness.DeliverFromEndpointToResolver(recoveredResolution, "retry-recovered-rsp-1");
+        Assert.AreEqual(ResolutionStatus.Completed, (await harness.Store.GetEvent(Endpoint, EventId))!.ResolutionStatus);
+
+        // Delivering a second ResolutionResponse with a fresh id also leaves the event Completed.
         await harness.DeliverFromEndpointToResolver(recoveredResolution, "retry-recovered-rsp-2");
         Assert.AreEqual(ResolutionStatus.Completed, (await harness.Store.GetEvent(Endpoint, EventId))!.ResolutionStatus);
 
         // Delivery 3: broker redelivers retry-1 after Delivery 2 crashed on CompleteAsync; session is now
-        // unblocked, duplicate path runs, and the Resolver row remains Completed.
+        // unblocked, duplicate path sends SkipResponse(DuplicateDetected), and the Resolver row stays Completed.
         var thirdDelivery = await harness.DeliverScheduledRetryToSubscriber(scheduledRetry, "retry-1");
         var thirdResponse = harness.Sender.DequeueSingleToResolver();
+        Assert.AreEqual(MessageType.SkipResponse, thirdResponse.MessageType, "Unblocked third delivery must send a duplicate skip.");
+        Assert.AreEqual(InboxMiddleware.DuplicateReason, thirdResponse.MessageContent.ErrorContent?.ErrorText);
         await harness.DeliverFromEndpointToResolver(thirdResponse, "retry-dup-rsp-3");
 
         Assert.AreEqual(2, harness.HandlerCalls, "Handler must still have run only once after the initial failure.");
         Assert.IsTrue(thirdDelivery.WasCompleted);
         Assert.AreEqual(ResolutionStatus.Completed, (await harness.Store.GetEvent(Endpoint, EventId))!.ResolutionStatus);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Retry_reusing_source_message_id_when_only_source_receipt_exists_does_not_recover_resolution(bool checkInMessageHandler)
+    {
+        var harness = CreateHarness(
+            _ => throw new InvalidOperationException("initial failure"),
+            checkInMessageHandler);
+
+        var eventRequest = CreateEventRequest("req-1");
+        await harness.DeliverToResolver(eventRequest, PublisherEndpoint, "req-1");
+        await harness.DeliverToSubscriber(eventRequest, "req-1");
+
+        var errorResponse = harness.Sender.DequeueSingle(MessageType.ErrorResponse);
+        var scheduledRetry = harness.Sender.DequeueSingle(MessageType.RetryRequest);
+        await harness.DeliverFromEndpointToResolver(errorResponse, "err-rsp-1");
+
+        // Record ONLY the original source id ("req-1"), then deliver a RetryRequest that reuses
+        // "req-1" as its own MessageId (so MessageId == InboxMessageId == BlockedByMessageId).
+        // The lookup cannot prove a distinct retry receipt, so recovery must be rejected.
+        await harness.InboxStore.RecordProcessedAsync(Endpoint, "req-1");
+
+        await harness.DeliverScheduledRetryToSubscriber(scheduledRetry, "req-1");
+
+        var sent = harness.Sender.DequeueSingleToResolver();
+        Assert.AreEqual(
+            MessageType.SkipResponse,
+            sent.MessageType,
+            "When MessageId, InboxMessageId, and BlockedByMessageId are all equal, recovery must be rejected and answer as DuplicateDetected.");
+        Assert.AreEqual(InboxMiddleware.DuplicateReason, sent.MessageContent.ErrorContent?.ErrorText);
     }
 
     [TestMethod]
@@ -256,19 +298,23 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
     }
 
     [TestMethod]
-    public async Task Customer_handler_setting_DuplicateDetected_without_inbox_receipt_answers_as_today()
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Customer_handler_setting_DuplicateDetected_without_inbox_receipt_answers_as_today(bool checkInMessageHandler)
     {
         var attempt = 0;
-        var harness = CreateHarness(ctx =>
-        {
-            attempt++;
-            if (attempt == 1)
-                throw new InvalidOperationException("initial failure");
+        var harness = CreateHarness(
+            ctx =>
+            {
+                attempt++;
+                if (attempt == 1)
+                    throw new InvalidOperationException("initial failure");
 
-            // Customer's own handler sets DuplicateDetected without any inbox receipt.
-            ctx.HandlerOutcome = HandlerOutcome.DuplicateDetected;
-            return Task.CompletedTask;
-        });
+                // Customer's own handler sets DuplicateDetected without any inbox receipt.
+                ctx.HandlerOutcome = HandlerOutcome.DuplicateDetected;
+                return Task.CompletedTask;
+            },
+            checkInMessageHandler);
 
         var eventRequest = CreateEventRequest("req-1");
         await harness.DeliverToResolver(eventRequest, PublisherEndpoint, "req-1");
@@ -288,7 +334,7 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
         Assert.AreEqual(InboxMiddleware.DuplicateReason, sent.MessageContent.ErrorContent?.ErrorText);
     }
 
-    private static Harness CreateHarness(Func<IMessageContext, Task> onHandle)
+    private static Harness CreateHarness(Func<IMessageContext, Task> onHandle, bool checkInMessageHandler = true)
     {
         var endpointSub = TopologyDescriptor.EndpointSubscription(Endpoint);
         var retryRule = endpointSub.Rules.Single(r => r.Name == "retry");
@@ -304,7 +350,9 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
         var observer = new DuplicateRecordingObserver();
         var notifier = new MessageLifecycleNotifier([observer]);
         var inboxStore = new InMemoryInboxStore();
-        var duplicateDetector = new InboxDuplicateDetector(inboxStore, notifier, endpointScope: Endpoint);
+        var duplicateDetector = checkInMessageHandler
+            ? new InboxDuplicateDetector(inboxStore, notifier, endpointScope: Endpoint)
+            : null;
 
         IEventContextHandler handler = new InboxMiddleware(
             new DelegateEventContextHandler(ctx =>
@@ -314,7 +362,7 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
             }),
             inboxStore,
             notifier,
-            checkHandledUpstream: true,
+            checkHandledUpstream: checkInMessageHandler,
             endpointScope: Endpoint);
 
         var subscriber = new StrictMessageHandler(
