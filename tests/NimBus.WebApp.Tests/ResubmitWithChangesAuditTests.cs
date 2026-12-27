@@ -199,7 +199,8 @@ public sealed class ResubmitWithChangesAuditTests
 
     private sealed class Authorization(bool canReadPii, bool isContributor) : IEndpointAuthorizationService
     {
-        public Task<bool> HasRoleAsync(AccessRole required, string? endpointId = null) => Task.FromResult(isContributor);
+        public Task<bool> HasRoleAsync(AccessRole required, string? endpointId = null)
+            => Task.FromResult(isContributor || required <= AccessRole.Reader);
 
         public Task<bool> CanReadPiiAsync() => Task.FromResult(canReadPii);
 

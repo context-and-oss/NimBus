@@ -846,8 +846,9 @@ paths:
           description: Contributor permission on the event's endpoint required
         '404':
           description: >-
-            No stored request message for the event, so no endpoint to
-            authorize against
+            No stored request message for the event (so no endpoint to
+            authorize against), or the caller does not have read access to its
+            endpoint
       tags:
         - Event
       requestBody:

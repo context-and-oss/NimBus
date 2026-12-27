@@ -71,7 +71,9 @@ public partial class EndpointAuthorizationService : IEndpointAuthorizationServic
         return Satisfies(await ResolveAsync(fresh: true), required, endpointId);
     }
 
-    private bool Satisfies(CurrentUserAccess access, AccessRole required, string? endpointId)
+    internal Task<CurrentUserAccess> GetFreshAccessAsync() => ResolveAsync(fresh: true);
+
+    internal bool Satisfies(CurrentUserAccess access, AccessRole required, string? endpointId)
     {
         var effective = access.SiteRole;
         if (endpointId != null

@@ -238,8 +238,10 @@ public sealed class OperatorCommandCoordinatorTests
     {
         // The role was checked when the person approved, so the background task can
         // carry the request out with no principal at all, audited under the approver's name.
-        var harness = await Harness.CreateAsync(authorization: new Authorization { Cached = false, Fresh = false }, withRequest: false);
-        var target = await harness.FindAsync();
+        var harness = await Harness.CreateAsync(authorization: new Authorization { Cached = false, Fresh = false, FreshReader = false }, withRequest: false);
+        var lookup = await harness.Sut.FindCurrentAsync(Endpoint, EventId);
+        Assert.AreEqual(OperatorCommandStatus.Accepted, lookup.Status);
+        var target = lookup.Target!;
 
         var result = await harness.Sut.ResubmitWithChangesAsync(target, "Demo.Type", "{\"v\":2}", "{\"approvedBy\":\"Reviewer Rita\"}",
             new OperatorCommandContext(OperatorChannel.Approval) { DecidedBy = "Reviewer Rita" });
@@ -527,9 +529,12 @@ public sealed class OperatorCommandCoordinatorTests
 
         public bool Fresh { get; init; } = true;
 
+        public bool FreshReader { get; init; } = true;
+
         public Task<bool> HasRoleAsync(AccessRole required, string? endpointId = null) => Task.FromResult(Cached);
 
-        public Task<bool> HasRoleFreshAsync(AccessRole required, string endpointId) => Task.FromResult(Fresh);
+        public Task<bool> HasRoleFreshAsync(AccessRole required, string endpointId)
+            => Task.FromResult(required <= AccessRole.Reader ? FreshReader : Fresh);
 
         public Task<bool> CanReadPiiAsync() => Task.FromResult(true);
 

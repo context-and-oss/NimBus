@@ -24,7 +24,7 @@ public partial class EventImplementation
             // never from the client. An event with no resolvable target is not found; falling
             // back to a site-wide check would let any Contributor write rows for any event id.
             var endpointId = await CommentTargetEndpointAsync(eventId);
-            if (string.IsNullOrEmpty(endpointId))
+            if (string.IsNullOrEmpty(endpointId) || !await authorizationService.HasRoleFreshAsync(AccessRole.Reader, endpointId))
                 return new NotFoundResult();
 
             if (!await authorizationService.HasRoleAsync(AccessRole.Contributor, endpointId))
@@ -63,8 +63,8 @@ public partial class EventImplementation
         LogResubmitMessage(logger, eventId, messageId);
 
         var lookup = await operatorCommands.FindByMessageAsync(eventId, messageId);
-        if (lookup.Target == null)
-            return LookupFailure(lookup.Status, eventId, messageId);
+        if (lookup.Status != OperatorCommandStatus.Accepted || lookup.Target == null)
+            return await LookupFailureAsync(lookup, MessageAuditType.Resubmit, eventId, messageId);
 
         var result = await operatorCommands.ResubmitAsync(lookup.Target, WebAppCommand);
         return CommandResult(result);
@@ -75,8 +75,8 @@ public partial class EventImplementation
         LogSkipMessage(logger, eventId, messageId);
 
         var lookup = await operatorCommands.FindByMessageAsync(eventId, messageId);
-        if (lookup.Target == null)
-            return LookupFailure(lookup.Status, eventId, messageId);
+        if (lookup.Status != OperatorCommandStatus.Accepted || lookup.Target == null)
+            return await LookupFailureAsync(lookup, MessageAuditType.Skip, eventId, messageId);
 
         var result = await operatorCommands.SkipAsync(lookup.Target, WebAppCommand);
         return CommandResult(result);
@@ -229,8 +229,8 @@ public partial class EventImplementation
     public async Task<IActionResult> PostResubmitWithChangesEventIdsAsync(ResubmitWithChanges body, string eventId, string messageId)
     {
         var lookup = await operatorCommands.FindByMessageAsync(eventId, messageId);
-        if (lookup.Target == null)
-            return LookupFailure(lookup.Status, eventId, messageId);
+        if (lookup.Status != OperatorCommandStatus.Accepted || lookup.Target == null)
+            return await LookupFailureAsync(lookup, MessageAuditType.ResubmitWithChanges, eventId, messageId);
 
         var target = lookup.Target;
         var endpoint = target.EndpointId;
@@ -249,7 +249,7 @@ public partial class EventImplementation
 
         // Checked here as well as in the coordinator so a caller without the role is refused
         // before the payload checks below reveal anything about the event type.
-        if (!await authorizationService.HasRoleAsync(AccessRole.Contributor, endpoint))
+        if (!await authorizationService.HasRoleFreshAsync(AccessRole.Contributor, endpoint))
         {
             await auditLogService.LogAuditAsync(MessageAuditType.ResubmitWithChanges, httpContextAccessor.HttpContext!,
                 accessDenied: true, data: auditData,
@@ -331,9 +331,16 @@ public partial class EventImplementation
     private const string StaleMessageDetail =
         "This message changed since it was loaded: it was resubmitted, skipped or failed again. Refresh and try again.";
 
-    private IActionResult LookupFailure(OperatorCommandStatus status, string eventId, string messageId)
+    private async Task<IActionResult> LookupFailureAsync(OperatorTargetLookup lookup, MessageAuditType auditType, string eventId, string messageId)
     {
-        if (status == OperatorCommandStatus.Stale)
+        if (lookup.Status == OperatorCommandStatus.Forbidden)
+        {
+            await auditLogService.LogAuditAsync(auditType, httpContextAccessor.HttpContext!,
+                accessDenied: true, eventId: eventId, endpointId: lookup.Target?.EndpointId ?? lookup.DeniedEndpointId);
+            return new ForbidResult();
+        }
+
+        if (lookup.Status == OperatorCommandStatus.Stale)
         {
             LogOperatorCommandRefusedMessageOfEvent(logger, messageId, eventId);
             return new ConflictObjectResult(StaleMessageDetail);
