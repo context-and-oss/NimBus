@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NimBus.Core;
 using NimBus.Core.Messages;
 using NimBus.Manager;
@@ -158,6 +160,51 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
             ?? target.Message.MessageContent?.EventContent?.EventJson;
     }
 
+    internal const string IncompleteHistoryDetail =
+        "The history of this event is not complete yet: the message that failed is not the one that would be sent again. Try again in a moment, or use Resubmit with changes and check the content.";
+
+    internal static async Task<(string? Payload, string? Refusal)> StoredPayloadForReplayAsync(
+        IMessageTrackingStore store, OperatorCommandTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(target);
+        var history = (await store.GetEventHistory(target.EventId).ConfigureAwait(false)).ToList();
+        var payload = LatestRequestMessageWithPayload(history, target.EndpointId)?.MessageContent?.EventContent?.EventJson
+            ?? target.Message.MessageContent?.EventContent?.EventJson;
+        return HasIncompleteHistoryMismatch(target.Message, history, target.EndpointId, payload)
+            ? (null, IncompleteHistoryDetail) : (payload, null);
+    }
+
+    private static bool HasIncompleteHistoryMismatch(
+        MessageEntity target, IReadOnlyList<MessageEntity> history, string endpointId, string? replayJson)
+    {
+        if (target.MessageType is not (MessageType.ErrorResponse or MessageType.UnsupportedResponse or MessageType.DeferralResponse)
+            || string.IsNullOrWhiteSpace(target.ParentMessageId)
+            || string.Equals(target.ParentMessageId, NimBus.Core.Messages.Constants.Self, StringComparison.OrdinalIgnoreCase)
+            || target.MessageContent?.EventContent?.EventJson is not { Length: > 0 } targetJson
+            || history.Any(m => IsRecordedUnder(m, endpointId) && string.Equals(m.MessageId, target.ParentMessageId, StringComparison.Ordinal)))
+            return false;
+
+        return !JsonValuesEqual(targetJson, replayJson);
+    }
+
+    private static bool JsonValuesEqual(string a, string? b)
+    {
+        if (b is null) return false;
+        if (string.Equals(a, b, StringComparison.Ordinal)) return true;
+        try
+        {
+            static JToken Parse(string s)
+            {
+                using var r = new JsonTextReader(new StringReader(s)) { DateParseHandling = DateParseHandling.None, FloatParseHandling = FloatParseHandling.Decimal };
+                var t = JToken.Load(r);
+                return r.Read() ? throw new JsonReaderException("Trailing content.") : t;
+            }
+            return JToken.DeepEquals(Parse(a), Parse(b));
+        }
+        catch (JsonException) { return false; }
+    }
+
     /// <inheritdoc/>
     public async Task<OperatorTargetLookup> FindByMessageAsync(string eventId, string messageId)
     {
@@ -286,10 +333,14 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         }
 
         var eventJson = requestMessage.MessageContent?.EventContent?.EventJson!;
+        var preClaimRefusal = HasIncompleteHistoryMismatch(message, history, target.EndpointId, eventJson)
+            ? new OperatorCommandResult(OperatorCommandStatus.Conflict, IncompleteHistoryDetail)
+            : null;
         return await RunAsync(target, context, MessageAuditType.Resubmit, eventTypeId, Describe(target, context),
             () => context.Journal is { } journal && _managerClient is IManagerCommandClient commands
                 ? commands.Resubmit(message, target.EndpointId, eventTypeId, eventJson, journal.CommandMessageId)
-                : _managerClient.Resubmit(message, target.EndpointId, eventTypeId, eventJson));
+                : _managerClient.Resubmit(message, target.EndpointId, eventTypeId, eventJson),
+            preClaimRefusal);
     }
 
     /// <inheritdoc/>
@@ -424,7 +475,8 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         MessageAuditType auditType,
         string? eventTypeId,
         string auditData,
-        Func<Task> publish)
+        Func<Task> publish,
+        OperatorCommandResult? preClaimRefusal = null)
     {
         var journal = context.Journal;
         // A command decided earlier may run without a request, from the
@@ -440,6 +492,9 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
                 eventId: target.EventId, endpointId: target.EndpointId, eventTypeId: eventTypeId);
             return await NotRunAsync(journal, new(OperatorCommandStatus.Forbidden));
         }
+
+        if (preClaimRefusal is not null)
+            return await NotRunAsync(journal, preClaimRefusal);
 
         var version = target.Version;
         if (!await _store.TryArchiveUnresolvedEvent(target.EventId, version.SessionId!, target.EndpointId,

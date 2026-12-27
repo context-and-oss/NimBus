@@ -59,6 +59,11 @@ to that endpoint. Filters live in the URL, so a view can be shared or bookmarked
   - Multi-target actions execute with bounded concurrency (6 in flight at a time), display a
     live progress bar, block overlapping batches across all views, restore any failed rows on
     error, and report HTTP 403/409/503 reasons in toasts.
+  - Plain **Resubmit** refuses with HTTP 409 (and sends nothing) when the failed response's
+    parent request is missing from history and its payload differs from what would be replayed:
+    *"The history of this event is not complete yet: the message that failed is not the one that
+    would be sent again. Try again in a moment, or use Resubmit with changes and check the
+    content."*
 - **Reporting & ticket links**
   - Operators with Contributor access can mark a single failure, a selection, or an entire
     error/classification group as **Reported** with an optional ticket ID, or update/clear

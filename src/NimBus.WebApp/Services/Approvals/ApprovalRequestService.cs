@@ -230,7 +230,9 @@ public sealed partial class ApprovalRequestService
         }
 
         // Scrubbed against this message's own sensitive values; a text that cannot be checked is refused.
-        var payload = await OperatorCommandCoordinator.StoredPayloadAsync(_messages, target).ConfigureAwait(false);
+        var (payload, payloadRefusal) = await OperatorCommandCoordinator.StoredPayloadForReplayAsync(_messages, target).ConfigureAwait(false);
+        if (payloadRefusal is not null)
+            return ApprovalFilingResult.Refused(ApprovalFilingOutcome.Invalid, payloadRefusal);
         if (ApprovalPayload.Parse(payload) is null)
         {
             return ApprovalFilingResult.Refused(ApprovalFilingOutcome.Invalid,
@@ -549,7 +551,9 @@ public sealed partial class ApprovalRequestService
         if (string.IsNullOrEmpty(eventTypeId) || eventClass is null)
             return ApprovalEdit.Refused("The message's event type is not known to this NimBus, so its fields cannot be corrected here.");
 
-        var original = await OperatorCommandCoordinator.StoredPayloadAsync(_messages, target).ConfigureAwait(false);
+        var (original, payloadRefusal) = await OperatorCommandCoordinator.StoredPayloadForReplayAsync(_messages, target).ConfigureAwait(false);
+        if (payloadRefusal is not null)
+            return ApprovalEdit.Refused(payloadRefusal);
         if (ApprovalPayload.Parse(original) is not { } payload)
             return ApprovalEdit.Refused("The message has no stored payload to correct.");
 

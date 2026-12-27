@@ -865,6 +865,7 @@ public sealed partial class OperatorActionTools
             case OperatorCommandStatus.Stale:
                 throw OperatorToolErrors.StaleMessage($"Message '{eventId}' changed since you prepared the action.");
             case OperatorCommandStatus.NotAllowed:
+            case OperatorCommandStatus.Conflict:
                 throw OperatorToolErrors.ActionNotAllowed(result.Detail ?? $"Message '{eventId}' cannot be {Past(kind)} in its current state.");
             case OperatorCommandStatus.Forbidden:
                 throw OperatorToolErrors.PermissionDenied($"{OperatorActionAccess.NameOf(kind)} requires the Contributor role on endpoint '{endpoint}'.");
