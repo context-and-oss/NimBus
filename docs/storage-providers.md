@@ -347,7 +347,7 @@ Everything else keeps its existing, hardcoded retention:
 |---|---|
 | Unresolved rows (Pending / Failed / Deferred / DeadLettered / Unsupported) | configurable, unlimited by default |
 | Terminal rows (Completed / Skipped) | 30 days |
-| Soft-deleted rows (`DeadLettered` / `Unsupported` / `Completed` / `Skipped`) | 60 seconds |
+| Soft-deleted rows (`RemoveMessage`: single-event delete, subscription purge, and `DeadLettered` / `Unsupported` / `Completed` / `Skipped` in Delete by status) | 60 seconds |
 | Archived rows (resubmitted, skipped, or `Pending` / `Deferred` removed by Delete by status) | 30 days |
 | Per-message documents | 90 days |
 | Audit documents | 1 year |

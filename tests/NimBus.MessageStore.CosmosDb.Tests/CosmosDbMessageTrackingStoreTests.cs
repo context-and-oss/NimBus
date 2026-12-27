@@ -116,9 +116,11 @@ public sealed class CosmosDbMessageTrackingStoreTests : MessageTrackingStoreConf
         var store = CreateStore();
         var endpointId = $"ep-multipage-keep-{Guid.NewGuid():N}";
         var baseTime = new DateTime(2026, 6, 15, 11, 0, 0, 500, DateTimeKind.Utc);
-        var keptIds = new HashSet<string>(StringComparer.Ordinal) { "ev-p-1", "ev-p-4" };
+        // GetEventsByFilter orders newest-first by UpdatedAt: place both kept blocking hand-offs on
+        // page 1 (ev-p-3, ev-p-2) and both removable Pending rows on page 2 (ev-p-1, ev-p-0).
+        var keptIds = new HashSet<string>(StringComparer.Ordinal) { "ev-p-2", "ev-p-3" };
 
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < 4; i++)
         {
             var id = $"ev-p-{i}";
             var updatedAt = baseTime.AddSeconds(i);
@@ -169,7 +171,7 @@ public sealed class CosmosDbMessageTrackingStoreTests : MessageTrackingStoreConf
 
         Assert.IsGreaterThan(1, pages, "Expected deletion to span multiple pages.");
         CollectionAssert.AreEquivalent(keptIds.ToList(), kept);
-        Assert.HasCount(4, archived);
+        Assert.HasCount(2, archived);
         foreach (var id in keptIds)
             Assert.IsNotNull(await store.GetEvent(endpointId, id), id);
         foreach (var id in archived)
