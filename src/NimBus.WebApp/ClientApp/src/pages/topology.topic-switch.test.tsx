@@ -583,4 +583,176 @@ describe("Topology topic switching safety", () => {
       ).disabled,
     ).toBe(true);
   });
+
+  it("blocks destructive actions on every topic and casing while one action runs, showing which topic is busy", async () => {
+    mocks.getAdminServicebusTopics.mockResolvedValue([
+      topicOverview("Orders"),
+      topicOverview("topic-b"),
+    ]);
+    mocks.getAdminServicebusSubscriptions.mockImplementation((name: string) =>
+      name.toLowerCase() === "orders"
+        ? Promise.resolve([subscriptionInfo(name, "Deferred", 1)])
+        : Promise.resolve([
+            subscriptionInfo("topic-b", "Deferred", 250),
+            subscriptionInfo("topic-b", "topic-b-only-sub", 0),
+          ]),
+    );
+    let resolvePurge!: (value: unknown) => void;
+    mocks.postAdminServicebusSubscriptionPurge.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePurge = resolve;
+        }),
+    );
+
+    renderTopology(["/Topology?topic=Orders"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Deferred" }));
+    fireEvent.click(
+      within(screen.getByRole("complementary", { name: "Inspector" })).getByRole(
+        "button",
+        { name: "Purge" },
+      ),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Purge subscription",
+    });
+    fireEvent.change(within(dialog).getByPlaceholderText("Deferred"), {
+      target: { value: "Deferred" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Purge messages" }),
+    );
+    await waitFor(() => expect(resolvePurge).toBeDefined());
+
+    // Switch to topic-b: the running note names Orders / Deferred and disables topic-b's actions.
+    const chips = screen.getByRole("group", { name: "Topic" });
+    fireEvent.click(within(chips).getByRole("button", { name: "topic-b" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Deferred" }));
+    expect(screen.getByText(/Purge running on/)).toBeDefined();
+    expect(screen.getByText("Orders / Deferred")).toBeDefined();
+    const inspectorB = screen.getByRole("complementary", { name: "Inspector" });
+    expect(
+      (within(inspectorB).getByRole("button", { name: "Purge" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (within(inspectorB).getByRole("button", { name: "Delete" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    // Navigate to lowercase "orders": still blocked while "Orders" purge runs.
+    await act(async () => {
+      navigateRef!("/Topology?topic=orders");
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Deferred" }));
+    expect(
+      (
+        within(
+          screen.getByRole("complementary", { name: "Inspector" }),
+        ).getByRole("button", { name: "Purge" }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(mocks.postAdminServicebusSubscriptionPurge).toHaveBeenCalledTimes(1);
+
+    // Finish the purge: controls re-enable.
+    await act(async () => {
+      resolvePurge({ processed: 1, succeeded: 1, failed: 0, errors: [] });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(/Purge running on/)).toBeNull();
+    expect(
+      (
+        within(
+          screen.getByRole("complementary", { name: "Inspector" }),
+        ).getByRole("button", { name: "Purge" }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+  });
+
+  it("refreshes the Resolver dead-letter dialog after a partial replay and releases the lock before refresh finishes", async () => {
+    mocks.getAdminServicebusTopics.mockResolvedValue([
+      topicOverview("Resolver"),
+      topicOverview("topic-b"),
+    ]);
+    mocks.getAdminServicebusSubscriptions.mockImplementation((name: string) =>
+      name === "Resolver"
+        ? Promise.resolve([
+            subscriptionInfo("Resolver", "Resolver", 0, {
+              requiresSession: true,
+              deadLetterMessageCount: 2,
+            }),
+            subscriptionInfo("Resolver", "Resolver-2", 0, {
+              requiresSession: true,
+              deadLetterMessageCount: 1,
+            }),
+          ])
+        : Promise.resolve([subscriptionInfo("topic-b", "Deferred", 250)]),
+    );
+    mocks.getAdminServicebusResolverDeadletters
+      .mockResolvedValueOnce({
+        totalMessageCount: 2,
+        isTruncated: false,
+        snapshotLimit: 500,
+        reasons: [{ reason: "TransientError", count: 2 }],
+      })
+      .mockResolvedValueOnce({
+        totalMessageCount: 1,
+        isTruncated: false,
+        snapshotLimit: 500,
+        reasons: [{ reason: "TransientError", count: 1 }],
+      });
+    mocks.postAdminServicebusResolverDeadlettersResubmit.mockResolvedValueOnce({
+      processed: 2,
+      succeeded: 1,
+      failed: 1,
+      errors: [],
+    });
+
+    renderTopology(["/Topology?topic=Resolver"]);
+    const subsTable = await screen.findByRole("table", {
+      name: "Subscriptions",
+    });
+    fireEvent.click(
+      await within(subsTable).findByRole("button", { name: "Resolver" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Inspect dead letters" }),
+    );
+    const submitBtn = await screen.findByRole("button", {
+      name: "Resubmit 2 messages",
+    });
+
+    // Post-replay topics refresh never answers; it must NOT leave controls locked.
+    mocks.getAdminServicebusTopics.mockImplementationOnce(
+      () => new Promise(() => {}),
+    );
+
+    fireEvent.click(submitBtn);
+
+    const dialog = screen.getByRole("dialog");
+    expect(
+      await within(dialog).findByText(
+        "Resubmitted 1 of 2 messages; 1 remain dead-lettered.",
+      ),
+    ).toBeDefined();
+    expect(
+      await within(dialog).findByRole("button", { name: "Resubmit 1 message" }),
+    ).toBeDefined();
+
+    const closeBtns = within(dialog).getAllByRole("button", {
+      name: "Close",
+    }) as HTMLButtonElement[];
+    expect(closeBtns.every((button) => !button.disabled)).toBe(true);
+    fireEvent.click(closeBtns[closeBtns.length - 1]);
+
+    // Other Resolver subscriptions remain inspectable even while topics refresh is stalled.
+    fireEvent.click(
+      await within(subsTable).findByRole("button", { name: "Resolver-2" }),
+    );
+    const inspectOther = screen.getByRole("button", {
+      name: "Inspect dead letters",
+    }) as HTMLButtonElement;
+    expect(inspectOther.disabled).toBe(false);
+  });
 });

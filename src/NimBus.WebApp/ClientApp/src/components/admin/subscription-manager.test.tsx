@@ -768,4 +768,55 @@ describe("SubscriptionManager with the topic chosen by the page", () => {
     }) as HTMLButtonElement;
     expect(refresh.disabled).toBe(false);
   });
+
+  it("keeps destructive actions disabled when topic ownership cannot be confirmed", async () => {
+    mocks.getAdminServicebusTopics.mockRejectedValueOnce(
+      new Error("Topics unavailable"),
+    );
+    mocks.getAdminServicebusSubscriptions.mockResolvedValueOnce([
+      subscription("Deferred", { activeMessageCount: 5 }),
+    ]);
+
+    render(<SubscriptionManager topic="orders" onTopicChange={vi.fn()} />);
+
+    await selectSubscription("Deferred");
+    expect(
+      (screen.getByRole("button", { name: "Purge" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("refuses to submit an open confirmation if a refresh changes the topic to external before confirm", async () => {
+    mocks.getAdminServicebusTopics
+      .mockResolvedValueOnce([topic("orders", { isKnownToPlatform: true })])
+      .mockResolvedValueOnce([topic("orders", { isKnownToPlatform: false })]);
+    mocks.getAdminServicebusSubscriptions.mockResolvedValue([
+      subscription("Deferred", { activeMessageCount: 5 }),
+    ]);
+
+    render(<SubscriptionManager topic="orders" onTopicChange={vi.fn()} />);
+
+    await selectSubscription("Deferred");
+    fireEvent.click(await screen.findByRole("button", { name: "Purge" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Purge subscription",
+    });
+    fireEvent.change(within(dialog).getByPlaceholderText("Deferred"), {
+      target: { value: "Deferred" },
+    });
+
+    // Background refresh updates orders to external before the user clicks Confirm.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByRole("button", { name: "Delete topic" });
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Purge messages" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mocks.postAdminServicebusSubscriptionPurge).not.toHaveBeenCalled();
+  });
 });

@@ -12,9 +12,8 @@ type Selection =
 const nf = new Intl.NumberFormat();
 
 export interface ResolverReplayOutcome {
-  tone: "ok" | "error";
+  replayed: boolean;
   message: string;
-  refreshFailed?: boolean;
 }
 
 export default function ResolverDeadLetterDialog({
@@ -71,9 +70,7 @@ export default function ResolverDeadLetterDialog({
   const selectedCount = useMemo(() => {
     if (!overview) return 0;
     if (selection.kind === "all") return overview.totalMessageCount ?? 0;
-    return (
-      overview.reasons?.find((item) => item.reason === selection.reason)?.count ?? 0
-    );
+    return overview.reasons?.find((item) => item.reason === selection.reason)?.count ?? 0;
   }, [overview, selection]);
 
   async function resubmit() {
@@ -93,21 +90,12 @@ export default function ResolverDeadLetterDialog({
       if (onSubmitReplay) {
         const outcome = await onSubmitReplay(body, selectedCount);
         if (!mountedRef.current) return;
-        if (outcome.tone === "error") {
+        if (!outcome.replayed) {
           setError(outcome.message);
-        } else {
-          setFeedback(outcome.message);
-          const refreshed = await Promise.allSettled([load()]);
-          if (!mountedRef.current) return;
-          if (
-            outcome.refreshFailed ||
-            refreshed.some((item) => item.status === "rejected")
-          ) {
-            setRefreshWarning(
-              "Replay succeeded, but the displayed counts could not all be refreshed.",
-            );
-          }
+          return;
         }
+        setFeedback(outcome.message);
+        await load();
         return;
       }
 
@@ -123,15 +111,12 @@ export default function ResolverDeadLetterDialog({
           ? `Resubmitted ${nf.format(succeeded)} of ${nf.format(selectedCount)} messages; ${nf.format(failed)} remain dead-lettered.`
           : `Resubmitted ${nf.format(succeeded)} of ${nf.format(selectedCount)} message(s).`,
       );
-
       const refreshes = await Promise.allSettled([load(), onReplayed()]);
-      if (!mountedRef.current) return;
-      if (refreshes.some((refresh) => refresh.status === "rejected")) {
+      if (mountedRef.current && refreshes.some((r) => r.status === "rejected")) {
         setRefreshWarning("Replay succeeded, but the displayed counts could not all be refreshed.");
       }
     } catch (err: any) {
-      if (!mountedRef.current) return;
-      setError(err?.message ?? "Resolver dead-letter replay failed.");
+      if (mountedRef.current) setError(err?.message ?? "Resolver dead-letter replay failed.");
     } finally {
       if (mountedRef.current) setSubmitting(false);
     }
