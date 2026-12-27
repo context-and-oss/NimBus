@@ -114,6 +114,17 @@ public sealed class OperatorQueries
         => Unwrap(await _events.GetEventDetailsIdAsync(eventId, endpointId).ConfigureAwait(false),
             () => OperatorToolErrors.MessageNotFound(endpointId, eventId));
 
+    /// <summary>The tracked event with its server-selected payload, or null when unavailable.</summary>
+    public async Task<Event?> TryGetEventAsync(string endpointId, string eventId)
+    {
+        var result = await _events.GetEventIdAsync(eventId, endpointId).ConfigureAwait(false);
+        if (result is null)
+            return null;
+        if (result.Value is not null)
+            return result.Value;
+        return result.Result is ObjectResult { StatusCode: null or >= 200 and < 300, Value: Event value } ? value : null;
+    }
+
     /// <summary>Processing attempts of one event on an endpoint, newest first.</summary>
     public async Task<IReadOnlyList<Message>> GetEventHistoryAsync(string endpointId, string eventId)
         => Unwrap(await _events.GetEventDetailsHistoryIdAsync(eventId, endpointId).ConfigureAwait(false),

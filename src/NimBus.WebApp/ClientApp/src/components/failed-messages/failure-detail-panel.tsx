@@ -171,8 +171,8 @@ export default function FailureDetailPanel({
   const fullPage = `/Message/Index/${endpointId}/${eventId}/0?from=failed`;
   const blockedTotal = data?.blocked?.total ?? 0;
   const rawPayload =
-    getResubmitPayload(data?.history) ??
-    event?.messageContent?.eventContent?.eventJson;
+    event?.messageContent?.eventContent?.eventJson ||
+    getResubmitPayload(data?.history);
   const payload = rawPayload ? prettyJson(rawPayload) : undefined;
   const canAct =
     hasWriteAccess &&

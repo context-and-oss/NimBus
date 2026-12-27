@@ -1047,3 +1047,60 @@ describe("MessageListing — comment box", () => {
     expect(audit.auditType).toBeUndefined();
   });
 });
+
+describe("MessageListing — server-chosen payload", () => {
+  beforeEach(() => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    });
+  });
+
+  it("renders the server-chosen payload B even when history only has request A and error B", () => {
+    const event = {
+      eventId: "evt-1",
+      sessionId: "sess-1",
+      lastMessageId: "err-2",
+      endpointId: "ep-1",
+      eventTypeId: "OrderPlaced",
+      resolutionStatus: "Failed",
+      messageContent: {
+        eventContent: {
+          eventTypeId: "OrderPlaced",
+          eventJson: '{"orderId":"o-1","amount":250}',
+        },
+      },
+    } as unknown as api.Event;
+
+    const { container } = render(
+      <MemoryRouter>
+        <MessageListing
+          eventDetails={event}
+          messages={[
+            historyMsg({
+              messageId: "req-1",
+              messageType: api.MessageType.EventRequest,
+              enqueuedTimeUtc: "2026-06-01T10:00:00.000Z",
+              eventContent: '{"orderId":"o-1","amount":100}',
+            }),
+            historyMsg({
+              messageId: "err-2",
+              messageType: api.MessageType.ErrorResponse,
+              enqueuedTimeUtc: "2026-06-01T10:05:05.000Z",
+              eventContent: '{"orderId":"o-1","amount":250}',
+            }),
+          ]}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(container.textContent).toContain('"amount": 250');
+    expect(container.textContent).not.toContain('"amount": 100');
+  });
+});

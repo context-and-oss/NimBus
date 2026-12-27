@@ -94,13 +94,12 @@ export default function EventActions(props: EventActionsProps) {
     setSkipButton(SKIP_IDLE);
   }, [event?.lastMessageId]);
 
-  // The original event payload: the latest payload-carrying request message in
-  // the history, falling back to the event's own payload. For a failed hand-off
-  // the event's own content is the empty terminal ErrorResponse.
+  // The event payload the server chose (matching what Resubmit replays).
+  // Fall back to the loaded history only if event content is absent.
   const resubmitPayload = useMemo(
     () =>
-      getResubmitPayload(props.messages) ??
-      event?.messageContent?.eventContent?.eventJson,
+      event?.messageContent?.eventContent?.eventJson ||
+      getResubmitPayload(props.messages),
     [props.messages, event],
   );
 

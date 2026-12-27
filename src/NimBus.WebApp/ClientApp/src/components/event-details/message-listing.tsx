@@ -288,17 +288,14 @@ export default function MessageListing(props: IMessageListingProps) {
   // A link to one failed attempt (Insights drill-down) names it with ?message=.
   const [searchParams] = useSearchParams();
   const linkedMessageId = searchParams.get("message") ?? undefined;
-  // The original event payload: the latest payload-carrying request message
-  // in the loaded history, falling back to the event's own (server-resolved)
-  // payload. For a failed hand-off the event's own content is the empty
-  // terminal ErrorResponse, so the Payload section must render the request
-  // payload. Memoised so these filter+sort derivations don't recompute on
-  // every render (e.g. a keystroke in the comment box); the value only
-  // changes when the history or event document does.
+  // The event payload the server chose (using the same rule as Resubmit,
+  // masked server-side for callers without PiiReader). Fall back to the
+  // loaded history only when a caller renders without server-populated event
+  // content. Memoised so derivations don't recompute on unrelated renders.
   const resubmitPayload = useMemo(
     () =>
-      getResubmitPayload(props.messages) ??
-      props.eventDetails?.messageContent?.eventContent?.eventJson,
+      props.eventDetails?.messageContent?.eventContent?.eventJson ||
+      getResubmitPayload(props.messages),
     [props.messages, props.eventDetails],
   );
   // A completed hand-off's optional external result details (separate from

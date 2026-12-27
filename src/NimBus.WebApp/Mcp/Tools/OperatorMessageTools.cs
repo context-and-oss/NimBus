@@ -266,9 +266,24 @@ public sealed partial class OperatorMessageTools
 
             if (includePayload)
             {
-                var json = details.OriginatingMessage?.EventContent ?? tracked.MessageContent?.EventContent?.EventJson;
+                string? json;
+                string? payloadEventTypeId;
+                var fullEvent = await _queries.TryGetEventAsync(endpoint, id).ConfigureAwait(false);
+                if (fullEvent is not null)
+                {
+                    if (!found.Owns(fullEvent.EventId))
+                        throw OperatorToolErrors.MessageNotFound(endpoint, id);
+                    json = fullEvent.MessageContent?.EventContent?.EventJson;
+                    payloadEventTypeId = fullEvent.MessageContent?.EventContent?.EventTypeId ?? fullEvent.EventTypeId ?? tracked.EventTypeId;
+                }
+                else
+                {
+                    json = details.OriginatingMessage?.EventContent ?? tracked.MessageContent?.EventContent?.EventJson;
+                    payloadEventTypeId = details.OriginatingMessage?.EventTypeId ?? tracked.EventTypeId;
+                }
+
                 var (text, truncated) = OperatorProjection.Truncate(json, MaxPayloadLength);
-                payload = new PayloadInfo(details.OriginatingMessage?.EventTypeId ?? tracked.EventTypeId, text, truncated);
+                payload = new PayloadInfo(payloadEventTypeId, text, truncated);
                 if (_logger.IsEnabled(LogLevel.Information))
                 {
                     var caller = CallerKey();

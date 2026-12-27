@@ -99,20 +99,19 @@ public partial class EventImplementation
             var result = Mapper.EventFromMessageStoreEvent(unresolvedEvent);
             await EventRowEnrichment.AttachAsync(messageStore, logger, result.EndpointId ?? endpoint, [result]);
 
-            // The Payload shown on the detail page must be the inbound *event
-            // request* — the original EventRequest, or the latest
-            // ResubmissionRequest if the event was resubmitted — never a
-            // ResolutionResponse (which carries the handler's result, e.g. an
-            // imported record id) or a handoff control message. The endpoint
-            // container stores the *last* message's content, which for
-            // completed/settled events is the resolution response, so resolve
-            // the request payload from the full message history instead.
-            var requestJson = await GetLatestEventRequestPayload(id, result.EndpointId ?? endpoint);
-            if (!string.IsNullOrEmpty(requestJson))
+            // The Payload shown on the detail page must match what plain Resubmit
+            // replays — resolved by the same rule (parent request when present,
+            // target's own JSON when a non-handoff response's parent is missing,
+            // otherwise latest request / parked handoff / target). Masking uses the
+            // chosen message's own event type so another message's type can never
+            // mask (or fail to mask) this payload.
+            var payloadSource = await ResolveEventPayloadAsync(unresolvedEvent, result.EndpointId ?? endpoint);
+            if (payloadSource is not null && !string.IsNullOrEmpty(payloadSource.MessageContent?.EventContent?.EventJson))
             {
                 result.MessageContent ??= new ManagementApi.MessageContent();
                 result.MessageContent.EventContent ??= new ManagementApi.EventContent();
-                result.MessageContent.EventContent.EventJson = requestJson;
+                result.MessageContent.EventContent.EventJson = payloadSource.MessageContent.EventContent.EventJson;
+                result.MessageContent.EventContent.EventTypeId = OperatorCommandCoordinator.EventTypeOf(payloadSource);
             }
 
             if (!await authorizationService.CanReadPiiAsync())
@@ -400,38 +399,38 @@ public partial class EventImplementation
         }
     }
 
-    // The detail-page Payload should reflect the event request that was
-    // processed, not whatever the last message on the event happened to carry
-    // (a ResolutionResponse, handoff control message, etc.). Returns the
-    // EventJson of the most recent EventRequest / ResubmissionRequest in the
-    // event's history, or null when none carries event content.
-    //
-    // Only a request recorded under the endpoint being viewed counts: an endpoint chooses the
-    // event id of what it sends to its own topic, so another endpoint's request can share this id
-    // (OperatorCommandCoordinator.IsRecordedUnder).
-    private async Task<string?> GetLatestEventRequestPayload(string eventId, string endpointId)
+    // Resolves the event payload for the detail page through the same rule ResubmitAsync uses,
+    // scoped to the endpoint being viewed. Avoids reading full history when the tracked row is
+    // not subject to parent-aware selection and the single-row lookup or row content already
+    // settles the payload.
+    private async Task<MessageEntity?> ResolveEventPayloadAsync(UnresolvedEvent unresolvedEvent, string endpointId)
     {
         try
         {
-            // Server-side TOP 1 (single-partition on the messages container)
-            // instead of pulling the whole message history and filtering in
-            // memory on every event-detail load.
-            var request = await messageStore.GetLatestEventRequestMessage(eventId);
-            if (request == null || OperatorCommandCoordinator.IsRecordedUnder(request, endpointId))
-                return request?.MessageContent?.EventContent?.EventJson;
+            var target = OperatorCommandCoordinator.MessageEntityFromUnresolvedEvent(unresolvedEvent);
+            if (!OperatorCommandCoordinator.NeedsHistoryForParentAwareSelection(target))
+            {
+                var latest = await messageStore.GetLatestEventRequestMessage(unresolvedEvent.EventId);
+                if (latest is not null && OperatorCommandCoordinator.IsRecordedUnder(latest, endpointId))
+                    return latest;
 
-            // The newest request belongs to another endpoint. Rare, so only now read the history
-            // for this endpoint's own latest EventRequest or ResubmissionRequest.
-            return (await messageStore.GetEventHistory(eventId))
-                .Where(m => OperatorCommandCoordinator.IsRecordedUnder(m, endpointId)
-                    && m.MessageType is NimBus.Core.Messages.MessageType.EventRequest or NimBus.Core.Messages.MessageType.ResubmissionRequest
-                    && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson))
-                .OrderByDescending(m => m.EnqueuedTimeUtc)
-                .FirstOrDefault()?.MessageContent?.EventContent?.EventJson;
+                if (latest is null
+                    && !string.IsNullOrEmpty(target.MessageContent?.EventContent?.EventJson)
+                    && target.MessageType is not (Core.Messages.MessageType.ResolutionResponse
+                        or Core.Messages.MessageType.HandoffCompletedRequest
+                        or Core.Messages.MessageType.HandoffFailedRequest
+                        or Core.Messages.MessageType.SkipRequest))
+                {
+                    return target;
+                }
+            }
+
+            var history = await messageStore.GetEventHistory(unresolvedEvent.EventId);
+            return OperatorCommandCoordinator.ResolvePayloadSource(target, history, endpointId);
         }
         catch (Exception e)
         {
-            LogGetLatestEventRequestPayloadFailedForEventId(logger, e, ForLog(eventId));
+            LogGetLatestEventRequestPayloadFailedForEventId(logger, e, ForLog(unresolvedEvent.EventId));
             return null;
         }
     }

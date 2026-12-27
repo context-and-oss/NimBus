@@ -133,6 +133,106 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
     }
 
     /// <summary>
+    /// Selects the message whose event payload belongs to <paramref name="target"/> under
+    /// <paramref name="endpointId"/>. For an ordinary <see cref="MessageType.ErrorResponse"/>,
+    /// <see cref="MessageType.UnsupportedResponse"/> or <see cref="MessageType.DeferralResponse"/>
+    /// with a real <c>ParentMessageId</c> (neither empty nor <c>self</c>) on an event with no
+    /// hand-off history and not dead-lettered: uses the matching parent request in the same
+    /// endpoint and session when present with event JSON, or <paramref name="target"/>'s own event
+    /// JSON when that parent is absent from history. Every other case keeps the existing request →
+    /// parked hand-off → target fallback.
+    /// </summary>
+    internal static MessageEntity? ResolvePayloadSource(
+        MessageEntity target,
+        IEnumerable<MessageEntity> history,
+        string endpointId)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(history);
+
+        var scoped = history.Where(m => IsRecordedUnder(m, endpointId)).ToList();
+
+        if (UsesParentAwareSelection(target, scoped))
+        {
+            var parentId = target.ParentMessageId!;
+            var matchingParents = scoped
+                .Where(m => string.Equals(m.MessageId, parentId, StringComparison.Ordinal)
+                    && IsSameSession(m, target.SessionId))
+                .ToList();
+
+            if (matchingParents.Count > 0)
+            {
+                var parentRequest = matchingParents.FirstOrDefault(m =>
+                    PayloadCarryingRequestTypes.Contains(m.MessageType)
+                    && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson));
+                if (parentRequest is not null)
+                    return parentRequest;
+            }
+            else if (!string.IsNullOrEmpty(target.MessageContent?.EventContent?.EventJson))
+            {
+                return target;
+            }
+        }
+
+        var latestRequest = LatestRequestMessageWithPayload(scoped, endpointId);
+        if (latestRequest is not null)
+            return latestRequest;
+
+        var parkedPayload = scoped
+            .Where(m => m.MessageType == MessageType.PendingHandoffResponse
+                && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson))
+            .OrderByDescending(m => m.EnqueuedTimeUtc)
+            .FirstOrDefault();
+        if (parkedPayload is not null)
+            return parkedPayload;
+
+        return !string.IsNullOrEmpty(target.MessageContent?.EventContent?.EventJson) ? target : null;
+    }
+
+    internal static bool NeedsHistoryForParentAwareSelection(MessageEntity target)
+    {
+        if (target.MessageType is not (MessageType.ErrorResponse or MessageType.UnsupportedResponse or MessageType.DeferralResponse))
+            return false;
+
+        if (!string.IsNullOrEmpty(target.DeadLetterErrorDescription) || !string.IsNullOrEmpty(target.DeadLetterReason))
+            return false;
+
+        if (string.IsNullOrWhiteSpace(target.ParentMessageId)
+            || string.Equals(target.ParentMessageId, NimBus.Core.Messages.Constants.Self, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return true;
+    }
+
+    private static bool UsesParentAwareSelection(MessageEntity target, IReadOnlyList<MessageEntity> scopedHistory)
+    {
+        if (!NeedsHistoryForParentAwareSelection(target))
+            return false;
+
+        // Any park or hand-off control message in this endpoint's history keeps the existing
+        // hand-off selection path untouched.
+        if (scopedHistory.Any(m => m.MessageType is MessageType.PendingHandoffResponse
+            or MessageType.HandoffCompletedRequest
+            or MessageType.HandoffFailedRequest))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsSameSession(MessageEntity candidate, string? targetSessionId) =>
+        string.IsNullOrEmpty(targetSessionId)
+        || string.Equals(candidate.SessionId, targetSessionId, StringComparison.Ordinal);
+
+    /// <summary>The event type named by <paramref name="message"/> itself, or null when absent.</summary>
+    internal static string? EventTypeOf(MessageEntity? message) =>
+        message is null ? null
+            : !string.IsNullOrWhiteSpace(message.EventTypeId) ? message.EventTypeId
+            : !string.IsNullOrWhiteSpace(message.MessageContent?.EventContent?.EventTypeId) ? message.MessageContent.EventContent.EventTypeId
+            : null;
+
+    /// <summary>
     /// The latest request message recorded under <paramref name="endpointId"/> that still carries
     /// the event payload: the original EventRequest, or a later
     /// Resubmission/Retry/Continuation/ProcessDeferredRequest.
@@ -146,16 +246,15 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
             .FirstOrDefault();
 
     /// <summary>
-    /// The payload <paramref name="target"/> was last sent with: the latest request message in its
-    /// history that carries one, otherwise the target message's own.
+    /// The payload <paramref name="target"/> was last sent with, resolved by
+    /// <see cref="ResolvePayloadSource"/>.
     /// </summary>
     internal static async Task<string?> StoredPayloadAsync(IMessageTrackingStore store, OperatorCommandTarget target)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(target);
         var history = await store.GetEventHistory(target.EventId).ConfigureAwait(false);
-        return LatestRequestMessageWithPayload(history, target.EndpointId)?.MessageContent?.EventContent?.EventJson
-            ?? target.Message.MessageContent?.EventContent?.EventJson;
+        return ResolvePayloadSource(target.Message, history, target.EndpointId)?.MessageContent?.EventContent?.EventJson;
     }
 
     /// <inheritdoc/>
@@ -241,14 +340,12 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
             return message.EventTypeId;
 
         // For a failed hand-off the terminal ErrorResponse carries no event type, so resolve it
-        // from the request history rather than the originating message. Falls back to the
+        // from the chosen payload source rather than the originating message. Falls back to the
         // originating-message lookup, and finally to the terminal message itself.
         var history = await _store.GetEventHistory(target.EventId);
-        var requestMessage = LatestRequestMessageWithPayload(history, target.EndpointId)
+        var source = ResolvePayloadSource(message, history, target.EndpointId)
             ?? await OriginatingMessageOrRowAsync(target);
-        return !string.IsNullOrWhiteSpace(requestMessage.EventTypeId)
-            ? requestMessage.EventTypeId
-            : requestMessage.MessageContent?.EventContent?.EventTypeId!;
+        return EventTypeOf(source)!;
     }
 
     /// <inheritdoc/>
@@ -258,34 +355,17 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         ArgumentNullException.ThrowIfNull(context);
         var message = target.Message;
 
-        // Resubmit must replay the original event payload. For a failed hand-off the latest
-        // message is the terminal ErrorResponse, whose content carries no usable event JSON, so
-        // source the payload (and, when missing, the event type) from the latest REQUEST message
-        // that carries it. A CloudEvent may be stored without native EventContent; the
-        // subscriber's PendingHandoffResponse preserves the validated event JSON it parked.
-        // Only what was recorded under the target endpoint: another endpoint can put a request
-        // with this event id into the history, and its payload must not be the one replayed.
         var history = (await _store.GetEventHistory(target.EventId)).ToList();
-        var latestRequest = LatestRequestMessageWithPayload(history, target.EndpointId);
-        var parkedPayload = history
-            .Where(m => IsRecordedUnder(m, target.EndpointId)
-                && m.MessageType == MessageType.PendingHandoffResponse
-                && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson))
-            .OrderByDescending(m => m.EnqueuedTimeUtc)
-            .FirstOrDefault();
-        var requestMessage = latestRequest ?? parkedPayload ?? message;
+        var payloadSource = ResolvePayloadSource(message, history, target.EndpointId);
 
-        var eventTypeId = message.EventTypeId;
+        var eventTypeId = EventTypeOf(payloadSource) ?? message.EventTypeId;
         if (string.IsNullOrEmpty(eventTypeId))
         {
-            var typeSource = latestRequest ?? parkedPayload
-                ?? await OriginatingMessageOrRowAsync(target);
-            eventTypeId = !string.IsNullOrWhiteSpace(typeSource.EventTypeId)
-                ? typeSource.EventTypeId
-                : typeSource.MessageContent?.EventContent?.EventTypeId!;
+            var typeSource = await OriginatingMessageOrRowAsync(target);
+            eventTypeId = EventTypeOf(typeSource)!;
         }
 
-        var eventJson = requestMessage.MessageContent?.EventContent?.EventJson!;
+        var eventJson = (payloadSource ?? message).MessageContent?.EventContent?.EventJson!;
         return await RunAsync(target, context, MessageAuditType.Resubmit, eventTypeId, Describe(target, context),
             () => context.Journal is { } journal && _managerClient is IManagerCommandClient commands
                 ? commands.Resubmit(message, target.EndpointId, eventTypeId, eventJson, journal.CommandMessageId)
@@ -622,7 +702,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         return MessageEntityFromUnresolvedEvent(hit.Event);
     }
 
-    private static MessageEntity MessageEntityFromUnresolvedEvent(UnresolvedEvent e) => new()
+    internal static MessageEntity MessageEntityFromUnresolvedEvent(UnresolvedEvent e) => new()
     {
         EventId = e.EventId,
         MessageId = e.LastMessageId!,

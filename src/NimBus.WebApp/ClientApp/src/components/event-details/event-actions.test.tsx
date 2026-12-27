@@ -187,4 +187,47 @@ describe("EventActions resubmit editor", () => {
     fireEvent.change(editor, { target: { value: '{\n  "amount": 2\n}' } });
     expect((editor as HTMLTextAreaElement).value).toContain("\n");
   });
+
+  it("prefills the editor with the server-chosen payload B when B's request is missing from history", () => {
+    render(
+      <MemoryRouter>
+        <EventActions
+          eventDetails={
+            new api.Event({
+              eventId: "edit-event",
+              lastMessageId: "err-2",
+              eventTypeId: "Order",
+              resolutionStatus: api.ResolutionStatus.Failed,
+              messageContent: new api.MessageContent({
+                eventContent: new api.EventContent({
+                  eventJson: '{"amount":250}',
+                }),
+              }),
+            })
+          }
+          eventTypes={[new api.EventType({ id: "Order" })]}
+          messages={[
+            new api.Message({
+              messageId: "req-1",
+              messageType: api.MessageType.EventRequest,
+              eventContent: '{"amount":100}',
+            }),
+            new api.Message({
+              messageId: "err-2",
+              messageType: api.MessageType.ErrorResponse,
+              eventContent: '{"amount":250}',
+            }),
+          ]}
+          resubmitEvent={vi.fn()}
+          skipEvent={vi.fn()}
+          resubmitEventWithChanges={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Resubmit with changes" }),
+    );
+    const editor = screen.getByRole("textbox", { name: "Modified event:" });
+    expect((editor as HTMLTextAreaElement).value).toBe('{\n  "amount": 250\n}');
+  });
 });

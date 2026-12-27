@@ -351,3 +351,40 @@ it("edits and resubmits in the drawer without leaving the page and notifies pare
   ).toBe(true);
   expect(props.onClose).not.toHaveBeenCalled();
 });
+
+it("shows and prefills the server-chosen payload B in the drawer when B's request is missing from history", async () => {
+  mocks.event.mockResolvedValue(
+    new api.Event({
+      ...failed,
+      lastMessageId: "err-2",
+      messageContent: new api.MessageContent({
+        errorContent: new api.ErrorContent({ errorText: "failed on B" }),
+        eventContent: new api.EventContent({ eventJson: '{"LeadId":"B"}' }),
+      }),
+    }),
+  );
+  mocks.history.mockResolvedValue([
+    message(api.MessageType.EventRequest, "2026-09-28T17:58:02.114Z", {
+      messageId: "req-1",
+      eventContent: '{"LeadId":"A"}',
+    }),
+    message(api.MessageType.ErrorResponse, "2026-09-28T18:06:31.000Z", {
+      messageId: "err-2",
+      eventContent: '{"LeadId":"B"}',
+    }),
+  ]);
+
+  renderPanel();
+  await screen.findByRole("region", { name: "Properties" });
+  expect(screen.getByText(/"LeadId": "B"/)).toBeDefined();
+  expect(screen.queryByText(/"LeadId": "A"/)).toBeNull();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /Resubmit with changes/ }),
+  );
+  const dialog = screen.getByRole("dialog");
+  const editor = within(dialog).getByRole("textbox", {
+    name: "Modified event:",
+  });
+  expect((editor as HTMLTextAreaElement).value).toContain('"LeadId": "B"');
+});

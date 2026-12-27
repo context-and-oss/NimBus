@@ -279,6 +279,17 @@ public class OperatorInsightToolsTests
             FailedMessage = new Message { MessageId = lastMessageId, ErrorContent = new MessageErrorContent { ErrorText = "boom" } },
             OriginatingMessage = new Message { MessageId = "original", EventTypeId = "CustomerChanged", EventContent = PayloadJson },
         }));
+        _events.On(nameof(IEventApiController.GetEventIdAsync), _ => Ok(new Event
+        {
+            EventId = eventId,
+            ResolutionStatus = "Failed",
+            LastMessageId = lastMessageId,
+            EventTypeId = "CustomerChanged",
+            MessageContent = new MessageContent
+            {
+                EventContent = new EventContent { EventTypeId = "CustomerChanged", EventJson = PayloadJson },
+            },
+        }));
     }
 
     private static FailureClassification Classification(string endpointId, string eventId, string messageId) => new()
