@@ -222,6 +222,93 @@ public class DeferredEnvelopeEndToEndTests
 
         Assert.AreEqual(0, harness.Session.DeadLetterCalls, "Parking an external CloudEvent missing type must not throw InvalidMessageException on ResponseService.cs:340.");
         Assert.AreEqual(1, harness.ParkedMessages.Count, "External CloudEvent must be parked onto the Deferred subscription.");
+        var parked = harness.ParkedMessages.Single();
+        Assert.IsNull(parked.ContentType, "Invalid CloudEvent must be parked as native without ContentType (6.0.0 behavior).");
+        Assert.IsFalse(parked.ApplicationProperties.Keys.Any(k => k.StartsWith(CloudEventsServiceBusBinding.CanonicalPrefix, StringComparison.Ordinal)),
+            "Invalid CloudEvent must not be re-encoded with cloudEvents:* properties.");
+    }
+
+    [TestMethod]
+    [DataRow(null, "ce-inv-1", "urn:acme:orders", nameof(SampleEnvelopeEvent))]
+    [DataRow("0.3", "ce-inv-2", "urn:acme:orders", nameof(SampleEnvelopeEvent))]
+    [DataRow("1.0", null, "urn:acme:orders", nameof(SampleEnvelopeEvent))]
+    [DataRow("1.0", "ce-inv-3", null, nameof(SampleEnvelopeEvent))]
+    public async Task DeferredInvalidCloudEvent_ParksAsNativeWithoutRepairingSpecVersion(
+        string? specVersion,
+        string? id,
+        string? source,
+        string type)
+    {
+        var harness = new DeferredEnvelopeHarness();
+        await harness.BlockSessionAsync("evt-blocker-inv", "sess-1");
+
+        var wire = new Azure.Messaging.ServiceBus.ServiceBusMessage(
+            new BinaryData(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new SampleEnvelopeEvent { OrderId = "ord-inv" }))))
+        {
+            MessageId = "msg-ce-inv",
+            SessionId = "sess-1",
+            ContentType = "application/json",
+        };
+        wire.ApplicationProperties[UserPropertyName.To.ToString()] = DeferredEnvelopeHarness.EndpointId;
+        wire.ApplicationProperties[UserPropertyName.From.ToString()] = "PublisherEndpoint";
+        wire.ApplicationProperties[UserPropertyName.EventId.ToString()] = "evt-ce-inv";
+        wire.ApplicationProperties[UserPropertyName.EventTypeId.ToString()] = nameof(SampleEnvelopeEvent);
+        wire.ApplicationProperties[UserPropertyName.MessageType.ToString()] = MessageType.EventRequest.ToString();
+        if (specVersion is not null) wire.ApplicationProperties["cloudEvents:specversion"] = specVersion;
+        if (id is not null) wire.ApplicationProperties["cloudEvents:id"] = id;
+        if (source is not null) wire.ApplicationProperties["cloudEvents:source"] = source;
+        wire.ApplicationProperties["cloudEvents:type"] = type;
+
+        await harness.DeliverToSubscriberAsync(wire);
+
+        Assert.AreEqual(0, harness.Session.DeadLetterCalls);
+        var parked = harness.ParkedMessages.Single();
+        Assert.IsNull(parked.ContentType, "Invalid CloudEvent must park as native (6.0.0 behavior).");
+        Assert.IsFalse(parked.ApplicationProperties.Keys.Any(k => k.StartsWith(CloudEventsServiceBusBinding.CanonicalPrefix, StringComparison.Ordinal)),
+            "Invalid CloudEvent must not emit cloudEvents:* properties or repair a missing specversion to 1.0.");
+    }
+
+    [TestMethod]
+    public async Task DeferredValidStructuredCloudEvent_WithNonJsonStringData_PreservesEnvelopeWithoutThrowing()
+    {
+        var harness = new DeferredEnvelopeHarness();
+        await harness.BlockSessionAsync("evt-blocker-str-data", "sess-1");
+
+        var rawEnvelope = JsonConvert.SerializeObject(new
+        {
+            specversion = "1.0",
+            id = "ce-str-data-1",
+            source = "urn:acme:orders",
+            type = nameof(SampleEnvelopeEvent),
+            datacontenttype = "text/plain",
+            data = "plain non-json payload",
+        });
+        var wire = new Azure.Messaging.ServiceBus.ServiceBusMessage(new BinaryData(Encoding.UTF8.GetBytes(rawEnvelope)))
+        {
+            MessageId = "msg-ce-str-data-1",
+            SessionId = "sess-1",
+            ContentType = CloudEventsServiceBusBinding.StructuredContentType,
+        };
+        wire.ApplicationProperties[UserPropertyName.To.ToString()] = DeferredEnvelopeHarness.EndpointId;
+        wire.ApplicationProperties[UserPropertyName.From.ToString()] = "PublisherEndpoint";
+        wire.ApplicationProperties[UserPropertyName.EventId.ToString()] = "evt-ce-str-data-1";
+        wire.ApplicationProperties[UserPropertyName.EventTypeId.ToString()] = nameof(SampleEnvelopeEvent);
+        wire.ApplicationProperties[UserPropertyName.MessageType.ToString()] = MessageType.EventRequest.ToString();
+
+        await harness.DeliverToSubscriberAsync(wire);
+        await harness.SkipBlockerAsync("evt-blocker-str-data", "sess-1");
+
+        var replayed = await harness.DrainDeferredAsync("sess-1");
+        Assert.AreEqual(1, replayed.Count);
+        Assert.AreEqual("text/plain", replayed.Single().ContentType);
+
+        await harness.DeliverToSubscriberAsync(replayed.Single());
+
+        var replayedCe = harness.CapturedContexts.Single().CloudEvent;
+        Assert.IsNotNull(replayedCe);
+        Assert.AreEqual("ce-str-data-1", replayedCe.Id);
+        Assert.AreEqual("text/plain", replayedCe.DataContentType);
+        Assert.AreEqual("plain non-json payload", replayedCe.Data);
     }
 
     private sealed class SampleEnvelopeEvent : Event

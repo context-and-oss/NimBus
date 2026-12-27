@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
+using NimBus.Core.CloudEvents;
 using NimBus.Core.Diagnostics;
 using NimBus.Core.Events;
 using NimBus.Core.Inbox;
@@ -313,6 +314,7 @@ public class ResponseService : IResponseService
     public async Task SendToDeferredSubscription(IMessageContext messageContext, int deferralSequence, CancellationToken cancellationToken = default)
     {
         var from = messageContext.GetFromOrDefault();
+        var cloudEvent = messageContext.GetCloudEvent();
         IMessage deferredMessage = new Message()
         {
             To = Constants.DeferredSubscriptionName,
@@ -337,9 +339,13 @@ public class ResponseService : IResponseService
             InboxMessageId = messageContext.GetSourceMessageIdOrDefault(),
             ReplyTo = messageContext.ReplyTo,
             ReplyToSessionId = messageContext.ReplyToSessionId,
+            RoutingKey = messageContext.RoutingKey,
+            CloudEvent = IsValidCloudEvent(cloudEvent)
+                ? new CloudEventPublishContext(cloudEvent!, CloudEventContentMode.Binary)
+                : null,
         };
 
-        var endpoint = messageContext.To;
+        var endpoint = messageContext.GetEndpointIdOrDefault();
         using var activity = NimBusActivitySources.DeferredProcessor.StartActivity(
             "NimBus.DeferredProcessor.Park", ActivityKind.Internal);
         if (activity is not null)
@@ -368,6 +374,13 @@ public class ResponseService : IResponseService
             throw;
         }
     }
+
+    private static bool IsValidCloudEvent(CloudEvent? cloudEvent) =>
+        cloudEvent is not null
+        && !string.IsNullOrEmpty(cloudEvent.Id)
+        && !string.IsNullOrEmpty(cloudEvent.Source)
+        && !string.IsNullOrEmpty(cloudEvent.Type)
+        && string.Equals(cloudEvent.SpecVersion, CloudEvent.CloudEventsSpecVersion, StringComparison.Ordinal);
 
     private static KeyValuePair<string, object?>[] BuildEndpointTag(string? endpoint)
     {

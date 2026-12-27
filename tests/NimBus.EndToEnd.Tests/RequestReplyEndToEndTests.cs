@@ -383,6 +383,8 @@ public sealed class RequestReplyEndToEndTests
 
         var replayed = await harness.DrainDeferredAsync("acc-1");
         Assert.AreEqual(1, replayed.Count);
+        Assert.AreEqual("ExternalReplyTopic", replayed.Single().ReplyTo, "ReplyTo must survive replay before verifying the ordinary handler ignores it.");
+        Assert.AreEqual("external-reply-session", replayed.Single().ReplyToSessionId, "ReplyToSessionId must survive replay before verifying the ordinary handler ignores it.");
 
         await harness.DeliverToSubscriberAsync(replayed.Single());
 
@@ -525,8 +527,16 @@ public sealed class RequestReplyEndToEndTests
                 MessageType = MessageType.SkipRequest,
                 MessageContent = new MessageContent(),
             });
+            var triggersBefore = _topicSender.Sent.Count(IsProcessDeferredTrigger);
             await DeliverToSubscriberAsync(skip);
+            var newTriggers = _topicSender.Sent.Where(IsProcessDeferredTrigger).Skip(triggersBefore).ToList();
+            Assert.AreEqual(1, newTriggers.Count, "Skipping a blocker with deferred messages must emit ProcessDeferredRequest.");
+            Assert.AreEqual(sessionId, newTriggers.Single().SessionId, "ProcessDeferredRequest must target the skipped blocker's session.");
         }
+
+        private static bool IsProcessDeferredTrigger(Azure.Messaging.ServiceBus.ServiceBusMessage message) =>
+            message.ApplicationProperties.TryGetValue(UserPropertyName.MessageType.ToString(), out var mt)
+            && string.Equals(mt?.ToString(), MessageType.ProcessDeferredRequest.ToString(), StringComparison.Ordinal);
 
         public async Task DeliverToSubscriberAsync(Azure.Messaging.ServiceBus.ServiceBusMessage outgoing)
         {
