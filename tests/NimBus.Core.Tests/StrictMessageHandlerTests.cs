@@ -2924,7 +2924,16 @@ public partial class StrictMessageHandlerTests
         public Task SendRetryResponse(IMessageContext mc, int delay, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-retry", ct); RetryCalls++; LastRetryDelayMinutes = delay; return Task.CompletedTask; }
         public Task SendUnsupportedResponse(IMessageContext mc, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-unsupported", ct); UnsupportedCalls++; return Task.CompletedTask; }
         public Task SendToDeferredSubscription(IMessageContext mc, int seq, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-deferred-forward", ct); SendToDeferredSubscriptionCalls++; return Task.CompletedTask; }
-        public Task SendProcessDeferredRequest(IMessageContext mc, CancellationToken ct = default) { _trace?.Record($"{GetTraceName(mc)}.response-process-deferred", ct); ProcessDeferredCalls++; return Task.CompletedTask; }
+        public Exception? ThrowOnProcessDeferred { get; set; }
+        public Action? OnProcessDeferred { get; set; }
+
+        public Task SendProcessDeferredRequest(IMessageContext mc, CancellationToken ct = default)
+        {
+            _trace?.Record($"{GetTraceName(mc)}.response-process-deferred", ct);
+            ProcessDeferredCalls++;
+            OnProcessDeferred?.Invoke();
+            return ThrowOnProcessDeferred is not null ? Task.FromException(ThrowOnProcessDeferred) : Task.CompletedTask;
+        }
         public Task SendPendingHandoffResponse(IMessageContext mc, HandoffMetadata handoff, CancellationToken ct = default)
         {
             _trace?.Record($"{GetTraceName(mc)}.response-pending-handoff", ct);
