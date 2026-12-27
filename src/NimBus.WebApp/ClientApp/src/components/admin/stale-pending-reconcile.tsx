@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import * as api from "api-client";
 import { Badge, type BadgeVariant } from "components/ui/badge";
 import { Button } from "components/ui/button";
@@ -143,6 +143,12 @@ export function StalePendingReconcileCard({
   const [loading, setLoading] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const previewSeq = useRef(0);
+
+  function invalidatePreview() {
+    previewSeq.current += 1;
+    setPreview(null); setResult(null); setError(null); setLoading(false); setShowConfirm(false);
+  }
 
   const endpointId = selected[0] ?? "";
   const rows = preview?.rows ?? [];
@@ -172,18 +178,23 @@ export function StalePendingReconcileCard({
   }
 
   async function runPreview() {
-    if (!endpointId) return;
+    if (!endpointId || executing) return;
+    const seq = ++previewSeq.current;
+    setShowConfirm(false);
     setLoading(true);
     setError(null);
     setResult(null);
     try {
       const client = new api.Client(api.CookieAuth());
-      setPreview(await client.postAdminStalePendingPreview(endpointId, buildRequest()));
+      const next = await client.postAdminStalePendingPreview(endpointId, buildRequest());
+      if (seq !== previewSeq.current) return;
+      setPreview(next);
     } catch (caught) {
+      if (seq !== previewSeq.current) return;
       setPreview(null);
       setError(describeError(caught));
     } finally {
-      setLoading(false);
+      if (seq === previewSeq.current) setLoading(false);
     }
   }
 
@@ -193,7 +204,8 @@ export function StalePendingReconcileCard({
    * round would only meet the same rows again.
    */
   async function runRepair() {
-    if (!endpointId) return;
+    if (!endpointId || !preview || loading || executing) return;
+    previewSeq.current += 1;
     setShowConfirm(false);
     setExecuting(true);
     setError(null);
@@ -270,11 +282,10 @@ export function StalePendingReconcileCard({
               <Combobox
                 options={endpoints}
                 value={selected}
+                disabled={executing}
                 onChange={(v) => {
                   setSelected(v);
-                  setPreview(null);
-                  setResult(null);
-                  setError(null);
+                  invalidatePreview();
                 }}
                 placeholder="Select endpoint..."
                 multiple={false}
@@ -287,7 +298,11 @@ export function StalePendingReconcileCard({
               <Input
                 type="datetime-local"
                 value={cutoff}
-                onChange={(e) => setCutoff(e.target.value)}
+                disabled={executing}
+                onChange={(e) => {
+                  setCutoff(e.target.value);
+                  invalidatePreview();
+                }}
               />
             </div>
             <div>
@@ -302,7 +317,7 @@ export function StalePendingReconcileCard({
             </div>
             <Button
               onClick={runPreview}
-              disabled={!endpointId || loading}
+              disabled={!endpointId || loading || executing}
               isLoading={loading}
               variant="outline"
             >
@@ -333,7 +348,7 @@ export function StalePendingReconcileCard({
                 <Button
                   colorScheme="red"
                   size="sm"
-                  disabled={repairable === 0 || executing}
+                  disabled={repairable === 0 || executing || loading}
                   isLoading={executing}
                   onClick={() => setShowConfirm(true)}
                 >
