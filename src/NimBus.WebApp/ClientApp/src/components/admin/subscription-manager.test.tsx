@@ -819,4 +819,62 @@ describe("SubscriptionManager with the topic chosen by the page", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(mocks.postAdminServicebusSubscriptionPurge).not.toHaveBeenCalled();
   });
+
+  it("applies 11-second auto-refresh topics responses instead of discarding every slow poll", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.getAdminServicebusTopics.mockResolvedValueOnce([
+        topic("orders", { isKnownToPlatform: true }),
+      ]);
+      mocks.getAdminServicebusSubscriptions.mockResolvedValue([
+        subscription("Deferred", { activeMessageCount: 5 }),
+      ]);
+
+      render(<SubscriptionManager topic="orders" onTopicChange={vi.fn()} />);
+
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Select Deferred and verify Purge is initially enabled.
+      fireEvent.click(screen.getByRole("button", { name: "Deferred" }));
+      expect(
+        (screen.getByRole("button", { name: "Purge" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+
+      // Subsequent topics polls take 11 seconds (longer than the 10-second auto-refresh interval)
+      // and report that "orders" is now external.
+      mocks.getAdminServicebusTopics.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(
+              () => resolve([topic("orders", { isKnownToPlatform: false })]),
+              11_000,
+            );
+          }),
+      );
+
+      fireEvent.click(
+        screen.getByRole("checkbox", {
+          name: "Auto-refresh counts every 10 seconds",
+        }),
+      );
+
+      // At 10s poll #1 starts; at 20s poll #2 starts; at 21s poll #1 answers (while poll #2 is in flight).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(21_000);
+      });
+
+      // Poll #1 must be applied so Purge is disabled and the external-topic banner appears.
+      expect(
+        (screen.getByRole("button", { name: "Purge" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(screen.getByRole("button", { name: "Delete topic" })).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

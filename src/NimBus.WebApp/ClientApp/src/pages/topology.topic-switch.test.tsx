@@ -755,4 +755,44 @@ describe("Topology topic switching safety", () => {
     }) as HTMLButtonElement;
     expect(inspectOther.disabled).toBe(false);
   });
+
+  it("keeps the deletion result visible after returning to All topics when deleting the open external topic", async () => {
+    const externalTopic = new api.ServiceBusTopicOverview({
+      name: "legacy-topic",
+      status: "Active",
+      isKnownToPlatform: false,
+      isSystemTopic: false,
+      subscriptionCount: 1,
+      activeMessageCount: 0,
+      deadLetterMessageCount: 0,
+      transferMessageCount: 0,
+      transferDeadLetterMessageCount: 0,
+      scheduledMessageCount: 0,
+      sizeInBytes: 0,
+    });
+    mocks.getAdminServicebusTopics.mockResolvedValue([
+      externalTopic,
+      topicOverview("topic-b"),
+    ]);
+
+    renderTopology(["/Topology?topic=legacy-topic"]);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Delete topic" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Delete topic" });
+    fireEvent.change(within(dialog).getByPlaceholderText("legacy-topic"), {
+      target: { value: "legacy-topic" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete topic permanently" }),
+    );
+
+    // Wait until navigation back to All topics has settled; deletion result naming legacy-topic must still be visible.
+    await screen.findByRole("combobox", {
+      name: "Filter topics by platform membership",
+    });
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("legacy-topic");
+    expect(status.textContent).toContain("Deleted legacy-topic.");
+  });
 });

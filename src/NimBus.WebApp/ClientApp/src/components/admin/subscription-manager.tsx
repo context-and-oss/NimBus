@@ -224,6 +224,7 @@ export default function SubscriptionManager({
   const selectedTopicRef = useRef<string | null>(null);
   const topicsRef = useRef<api.ServiceBusTopicOverview[]>([]);
   const topicsRequestId = useRef(0);
+  const topicsLandedId = useRef(0);
   const subsRequestId = useRef(0);
 
   useEffect(() => {
@@ -243,16 +244,17 @@ export default function SubscriptionManager({
     const requestId = ++topicsRequestId.current;
     try {
       const next = await client.getAdminServicebusTopics();
-      if (!mountedRef.current || requestId !== topicsRequestId.current) return;
+      if (!mountedRef.current || requestId <= topicsLandedId.current) return;
+      topicsLandedId.current = requestId;
       topicsRef.current = next;
       setTopics(next);
       topicsLoaded.current?.(next);
       setTopicsError(null);
     } catch (err: any) {
-      if (!mountedRef.current || requestId !== topicsRequestId.current) return;
+      if (!mountedRef.current || requestId <= topicsLandedId.current) return;
       setTopicsError(err?.message ?? "Failed to load Service Bus topics");
     } finally {
-      if (mountedRef.current && requestId === topicsRequestId.current) {
+      if (mountedRef.current && requestId >= topicsLandedId.current) {
         setLoadingTopics(false);
       }
     }
@@ -383,7 +385,6 @@ export default function SubscriptionManager({
     setLoadingSubs(false);
     setSubsError(null);
     setSelectedSub(null);
-    setFeedback(null);
     setPending(null);
     setAcknowledgeUnknown(false);
     setReplaySubscription(null);
