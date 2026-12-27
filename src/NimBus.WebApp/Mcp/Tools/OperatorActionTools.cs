@@ -260,7 +260,7 @@ public sealed partial class OperatorActionTools
 
     /// <summary>Runs a prepared resubmit.</summary>
     [McpServerTool(Name = "nimbus_resubmit_message", Title = "Resubmit a NimBus message", ReadOnly = false, Idempotent = true, Destructive = false, OpenWorld = true, UseStructuredContent = true)]
-    [Description("Resubmits the message an actionToken from nimbus_prepare_action describes, replaying its latest stored payload to its endpoint. Runs only while the message is still in the state you previewed. Repeating the same idempotencyKey returns the same operation and sends nothing again. Requires the nimbus.resubmit scope (workloads: the Nimbus.Workload.Resubmit app role, within the budget and per-message cap in nimbus_get_capabilities) and the Contributor role. The result says the command was sent, not that it succeeded: poll nimbus_get_operation with the operationId to see the outcome.")]
+    [Description("Resubmits the message an actionToken from nimbus_prepare_action describes, replaying its latest stored payload to its endpoint. Runs only while the message is still in the state you previewed. Repeating the same idempotencyKey with matching arguments returns the existing operation and sends nothing again (batch retries still need a valid batch actionToken). Requires the nimbus.resubmit scope (workloads: the Nimbus.Workload.Resubmit app role, within the budget and per-message cap in nimbus_get_capabilities) and the Contributor role. The result says the command was sent, not that it succeeded: poll nimbus_get_operation with the operationId to see the outcome.")]
     public Task<OperatorActionResult> ResubmitMessageAsync(
         [Description("actionToken from nimbus_prepare_action with action resubmit.")] string actionToken,
         [Description("A new GUID for this request, recorded in the audit log.")] string idempotencyKey,
@@ -269,7 +269,7 @@ public sealed partial class OperatorActionTools
 
     /// <summary>Runs a prepared skip.</summary>
     [McpServerTool(Name = "nimbus_skip_message", Title = "Skip a NimBus message", ReadOnly = false, Idempotent = true, Destructive = true, OpenWorld = true, UseStructuredContent = true)]
-    [Description("Skips the message an actionToken from nimbus_prepare_action describes: it is never processed, and later messages waiting in its session may be released. Runs only while the message is still in the state you previewed. Repeating the same idempotencyKey returns the same operation and sends nothing again. Requires the delegated nimbus.skip scope and the Contributor role; workloads can never skip. Confirm with the user first. Poll nimbus_get_operation with the operationId to see the outcome.")]
+    [Description("Skips the message an actionToken from nimbus_prepare_action describes: it is never processed, and later messages waiting in its session may be released. Runs only while the message is still in the state you previewed. Repeating the same idempotencyKey with matching arguments returns the existing operation and sends nothing again. Requires the delegated nimbus.skip scope and the Contributor role; workloads can never skip. Confirm with the user first. Poll nimbus_get_operation with the operationId to see the outcome.")]
     public Task<OperatorActionResult> SkipMessageAsync(
         [Description("actionToken from nimbus_prepare_action with action skip.")] string actionToken,
         [Description("A new GUID for this request, recorded in the audit log.")] string idempotencyKey,
@@ -290,9 +290,7 @@ public sealed partial class OperatorActionTools
         var (_, tenant, _) = OperatorActionTokens.Identify(User());
         var operation = await _journal.GetAsync(operationId.Trim()).ConfigureAwait(false);
         // No lookup across tenants, and an unreadable endpoint answers like a missing operation.
-        if (operation is null || !string.Equals(operation.TenantId, tenant ?? string.Empty, StringComparison.Ordinal)
-            || _catalog.IsHidden(operation.EndpointId)
-            || !await _authorization.HasRoleAsync(NimBus.WebApp.Services.AccessRole.Reader, operation.EndpointId).ConfigureAwait(false))
+        if (operation is null || !await CanReadOperationAsync(operation, tenant).ConfigureAwait(false))
         {
             throw OperatorToolErrors.InvalidArgument($"No operation '{operationId.Trim()}' that you can read.");
         }
@@ -540,9 +538,13 @@ public sealed partial class OperatorActionTools
         var operationId = OperatorOperationJournal.OperationIdFor(tenant, caller, context.IdempotencyKey!);
 
         // An exact retry is recognized before an expired preview or a changed
-        // message is refused. It returns the operation and runs nothing again.
-        if (_journal.IsAvailable && await _journal.GetAsync(operationId).ConfigureAwait(false) is { } earlier)
-            return await ReplayAsync(earlier, action).ConfigureAwait(false);
+        // message is refused. An unreadable stored operation is treated as absent so the
+        // ordinary path refuses it with the same answer as an unknown key.
+        if (_journal.IsAvailable && await _journal.GetAsync(operationId).ConfigureAwait(false) is { } earlier
+            && await CanReadOperationAsync(earlier, tenant).ConfigureAwait(false))
+        {
+            return await ReplayAsync(earlier, action, kind, actionToken, context.Reason!, caller, tenant, client).ConfigureAwait(false);
+        }
 
         var grant = ReadGrant(kind, actionToken, caller, tenant, client);
         if (grant.Members is { } batch)
@@ -575,7 +577,11 @@ public sealed partial class OperatorActionTools
 
             // The same key raced in from a concurrent request.
             if (!created.Created)
-                return await ReplayAsync(created.Operation, action).ConfigureAwait(false);
+            {
+                if (!await CanReadOperationAsync(created.Operation, tenant).ConfigureAwait(false))
+                    throw OperatorToolErrors.StaleMessage($"Message '{grant.EventId}' changed since you prepared the action.");
+                return await ReplayAsync(created.Operation, action, kind, actionToken, context.Reason!, caller, tenant, client, grant).ConfigureAwait(false);
+            }
 
             operation = created.Operation;
             if (operation.IsWorkload)
@@ -639,8 +645,7 @@ public sealed partial class OperatorActionTools
             var operationId = OperatorOperationJournal.OperationIdFor(tenant, caller, context.IdempotencyKey + "|" + member.EventId);
             if (await _journal.GetAsync(operationId).ConfigureAwait(false) is { } earlier)
             {
-                var replayed = await _journal.ReconcileAsync(earlier, repair: false).ConfigureAwait(false);
-                items.Add(new ReportItem(member.EventId, replayed.Status.ToString(), "Already run with this idempotencyKey.", replayed.OperationId));
+                items.Add(await ReplayBatchMemberAsync(earlier, endpoint, member, context.Reason!, tenant, client, reconcile: true).ConfigureAwait(false));
                 continue;
             }
 
@@ -672,7 +677,7 @@ public sealed partial class OperatorActionTools
             var operation = created.Operation;
             if (!created.Created)
             {
-                items.Add(new ReportItem(member.EventId, operation.Status.ToString(), "Already run with this idempotencyKey.", operation.OperationId));
+                items.Add(await ReplayBatchMemberAsync(operation, endpoint, member, context.Reason!, tenant, client, reconcile: false).ConfigureAwait(false));
                 continue;
             }
 
@@ -748,10 +753,49 @@ public sealed partial class OperatorActionTools
         }
     }
 
-    private async Task<OperatorActionResult> ReplayAsync(OperatorOperation operation, OperatorOperationAction action)
+    private async Task<bool> CanReadOperationAsync(OperatorOperation operation, string? tenant)
+        => string.Equals(operation.TenantId ?? string.Empty, tenant ?? string.Empty, StringComparison.Ordinal)
+           && NimBus.WebApp.Services.EndpointVisibility.IsListed(operation.EndpointId, _catalog.Environment)
+           && !_catalog.IsHidden(operation.EndpointId)
+           && await _authorization.HasRoleFreshAsync(NimBus.WebApp.Services.AccessRole.Reader, operation.EndpointId).ConfigureAwait(false);
+
+    private async Task<ReportItem> ReplayBatchMemberAsync(OperatorOperation existing, string endpoint, OperatorBatchMember member,
+        string reason, string? tenant, string? client, bool reconcile)
+    {
+        if (!await CanReadOperationAsync(existing, tenant).ConfigureAwait(false))
+            return new ReportItem(member.EventId, "StaleMessage", "Changed since you prepared the action.");
+        if (existing.Action != OperatorOperationAction.Resubmit
+            || !string.Equals(existing.EndpointId, endpoint, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(existing.EventId, member.EventId, StringComparison.Ordinal)
+            || !string.Equals(existing.MessageVersion, member.MessageVersion, StringComparison.Ordinal)
+            || !string.Equals(existing.Reason, reason, StringComparison.Ordinal)
+            || !string.Equals(existing.ClientId ?? string.Empty, client ?? string.Empty, StringComparison.Ordinal))
+            return new ReportItem(member.EventId, "InvalidArgument", "idempotencyKey was already used with different arguments; use a new GUID.");
+
+        var current = reconcile ? await _journal.ReconcileAsync(existing, repair: false).ConfigureAwait(false) : existing;
+        return new ReportItem(member.EventId, current.Status.ToString(), "Already run with this idempotencyKey.", current.OperationId);
+    }
+
+    private async Task<OperatorActionResult> ReplayAsync(OperatorOperation operation, OperatorOperationAction action,
+        OperatorAction kind, string actionToken, string reason, string caller, string? tenant, string? client,
+        OperatorActionGrant? resolvedGrant = null)
     {
         if (operation.Action != action)
             throw OperatorToolErrors.InvalidArgument($"idempotencyKey was already used for a {OperatorActionAccess.NameOf(operation.Action)}; use a new GUID.");
+        if (!string.Equals(operation.ClientId ?? string.Empty, client ?? string.Empty, StringComparison.Ordinal)
+            || !string.Equals(operation.Reason, reason, StringComparison.Ordinal))
+            throw OperatorToolErrors.InvalidArgument("idempotencyKey was already used with different arguments; use a new GUID.");
+        var grant = resolvedGrant ?? (_tokens.TryRead(actionToken, out var parsed) ? parsed : null);
+        if (grant is not null
+            && (grant.Members is not null || !string.Equals(grant.Action, OperatorActionAccess.NameOf(kind), StringComparison.Ordinal)
+                || !string.Equals(grant.Caller, caller, StringComparison.Ordinal)
+                || !string.Equals(grant.TenantId ?? string.Empty, tenant ?? string.Empty, StringComparison.Ordinal)
+                || !string.Equals(grant.ClientId ?? string.Empty, client ?? string.Empty, StringComparison.Ordinal)
+                || !string.Equals(grant.Environment, _catalog.Environment, StringComparison.Ordinal)
+                || !string.Equals(grant.EndpointId, operation.EndpointId, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(grant.EventId, operation.EventId, StringComparison.Ordinal)
+                || !string.Equals(grant.MessageVersion, operation.MessageVersion, StringComparison.Ordinal)))
+            throw OperatorToolErrors.InvalidArgument("idempotencyKey was already used for another message; use a new GUID.");
 
         operation = await _journal.ReconcileAsync(operation, repair: false).ConfigureAwait(false);
         if (operation.Status == OperatorOperationStatus.Refused)

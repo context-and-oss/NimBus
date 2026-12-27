@@ -241,9 +241,12 @@ Every resubmit, skip and resubmit with changes over MCP is an operation, stored 
 `/id`, item TTL on), or the in-memory store. Operations are kept for 30 days.
 
 - **The same idempotency key never runs twice.** The operation id is derived from the caller and
-  the key. Retrying with the same key returns the existing operation (`replayed: true`) and sends
-  nothing, even after the action token expired or the message changed. A key used for a resubmit
-  cannot be reused for a skip.
+  the key. Retrying a single-message command with the same key and matching arguments (action,
+  client, reason, and target when the token is still valid) returns the existing operation
+  (`replayed: true`) and sends nothing, even after the action token expired or the message changed,
+  as long as the caller still has read access to the endpoint. Reusing a key with different
+  arguments is refused with `[InvalidArgument]`, and a key used for a resubmit cannot be reused for
+  a skip.
 - **The outcome comes from the Resolver.** The command is published with the operation id as its
   Service Bus message id. When the Resolver has stored that message the operation is `Dispatched`,
   and the endpoint's response, whose `ParentMessageId` names it, makes it `Succeeded`
@@ -315,11 +318,14 @@ filed and resubmit them after the fix:
   a repeat changes nothing, not even the report time.
 - **Resubmit by ticket.** `nimbus_prepare_action` with `ticketId` (resubmit only) previews up to 50
   of the messages reported under it that are still failed, and `nimbus_resubmit_message` runs each as
-  its own journaled operation, keyed by the idempotency key and the event id. Stale members are
-  skipped; a workload's budget and cap apply per member. The preview's `remainingFailed` counts the
-  failed messages it leaves: prepare and resubmit again until it is 0. One preview inspects at most
-  the newest 500 reports under the ticket; past that, `remainingComplete` is false and the count is a
-  lower bound.
+  its own journaled operation, keyed by the idempotency key and the event id. Unlike a single-message
+  retry, retrying a batch requires a valid batch action token (an expired batch token answers
+  `[StaleMessage]`; poll `nimbus_get_operation` for earlier member operation ids instead). Stale
+  members and per-member argument conflicts (`InvalidArgument`) stop only that member and are
+  returned in `items` so earlier sent members are never lost; a workload's budget and cap apply per
+  member. The preview's `remainingFailed` counts the failed messages it leaves: prepare and resubmit
+  again until it is 0. One preview inspects at most the newest 500 reports under the ticket; past
+  that, `remainingComplete` is false and the count is a lower bound.
 - **Stack traces.** With `includeStackTrace`, `nimbus_get_failure_evidence` returns the scrubbed
   trace when the adapter stores one and an Owner allows it (see
   [Integration Intelligence](integration-intelligence.md)).
