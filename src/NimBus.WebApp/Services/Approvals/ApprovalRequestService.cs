@@ -230,7 +230,9 @@ public sealed partial class ApprovalRequestService
         }
 
         // Scrubbed against this message's own sensitive values; a text that cannot be checked is refused.
-        var (payload, payloadRefusal) = await OperatorCommandCoordinator.StoredPayloadForReplayAsync(_messages, target).ConfigureAwait(false);
+        var (payload, payloadRefusal, payloadStale) = await OperatorCommandCoordinator.StoredPayloadForReplayAsync(_messages, target).ConfigureAwait(false);
+        if (payloadStale)
+            return ApprovalFilingResult.Refused(ApprovalFilingOutcome.Stale, $"Message '{filing.EventId}' changed since it was read.");
         if (payloadRefusal is not null)
             return ApprovalFilingResult.Refused(ApprovalFilingOutcome.Invalid, payloadRefusal);
         if (ApprovalPayload.Parse(payload) is null)
@@ -551,7 +553,9 @@ public sealed partial class ApprovalRequestService
         if (string.IsNullOrEmpty(eventTypeId) || eventClass is null)
             return ApprovalEdit.Refused("The message's event type is not known to this NimBus, so its fields cannot be corrected here.");
 
-        var (original, payloadRefusal) = await OperatorCommandCoordinator.StoredPayloadForReplayAsync(_messages, target).ConfigureAwait(false);
+        var (original, payloadRefusal, payloadStale) = await OperatorCommandCoordinator.StoredPayloadForReplayAsync(_messages, target).ConfigureAwait(false);
+        if (payloadStale)
+            return ApprovalEdit.Stale();
         if (payloadRefusal is not null)
             return ApprovalEdit.Refused(payloadRefusal);
         if (ApprovalPayload.Parse(original) is not { } payload)
@@ -624,9 +628,10 @@ public sealed partial class ApprovalRequestService
 
     private static string? Bound(string? text) => text is { Length: > 1000 } ? text[..1000] : text;
 
-    private sealed record ApprovalEdit(string? EventTypeId, string? Json, string? ContentHash, IReadOnlyList<string>? ChangedPaths, string? Problem)
+    private sealed record ApprovalEdit(string? EventTypeId, string? Json, string? ContentHash, IReadOnlyList<string>? ChangedPaths, string? Problem, bool IsStale = false)
     {
         public static ApprovalEdit Refused(string problem) => new(null, null, null, null, problem);
+        public static ApprovalEdit Stale() => new(null, null, null, null, null, IsStale: true);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Telling people about approval request {RequestId} failed; it is in the inbox")]

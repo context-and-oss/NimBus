@@ -141,6 +141,28 @@ public sealed class ResubmitIncompleteHistoryGuardTests
     }
 
     [TestMethod]
+    public async Task Raw_unpaired_UTF16_surrogate_falls_back_to_ordinal_text_comparison()
+    {
+        var rawSurrogate = "{\"text\":\"" + '\uD800' + "\"}";
+
+        var diffStore = await SeedAsync(MessageType.ErrorResponse, ResolutionStatus.Failed,
+            rawSurrogate, "{\"text\":\"OK\"}", parentId: "retry-not-stored", includeParent: false);
+        var diffManager = new CapturingManagerClient();
+        var diffResult = await CreateEventImplementation(diffStore, diffManager).PostResubmitEventIdsAsync(EventId, "resp-2");
+        var conflict = diffResult as ConflictObjectResult;
+        Assert.IsNotNull(conflict, $"Expected 409 Conflict, got {diffResult.GetType().Name}.");
+        Assert.AreEqual(OperatorCommandCoordinator.IncompleteHistoryDetail, conflict.Value);
+        Assert.IsNull(diffManager.EventJson);
+
+        var sameStore = await SeedAsync(MessageType.ErrorResponse, ResolutionStatus.Failed,
+            rawSurrogate, rawSurrogate, parentId: "retry-not-stored", includeParent: false);
+        var sameManager = new CapturingManagerClient();
+        var sameResult = await CreateEventImplementation(sameStore, sameManager).PostResubmitEventIdsAsync(EventId, "resp-2");
+        Assert.IsInstanceOfType<OkResult>(sameResult);
+        Assert.AreEqual(rawSurrogate, sameManager.EventJson);
+    }
+
+    [TestMethod]
     public async Task Parent_presence_check_requires_exact_id_and_endpoint_even_when_payloads_differ()
     {
         // 1. Exact parent is present in history under this endpoint, even with a different payload:
@@ -555,6 +577,58 @@ public sealed class ResubmitIncompleteHistoryGuardTests
         Assert.IsNull(manager.EventJson);
     }
 
+    [TestMethod]
+    public async Task Saved_approval_execution_marks_Stale_when_event_is_skipped_during_history_read()
+    {
+        var store = new CountingEventReadStore();
+        await SeedIntoAsync(store, MessageType.ErrorResponse, ResolutionStatus.Failed,
+            PayloadA, PayloadB, parentId: "resub-missing", includeParent: false);
+        var platform = new TestPlatform();
+        var manager = new CapturingManagerClient();
+        var coordinator = CreateCoordinator(store, manager, platform);
+        var service = new ApprovalRequestService(
+            [store], store, store, coordinator,
+            new OperatorOperationJournal([store], store, manager, NullLogger<OperatorOperationJournal>.Instance),
+            platform, new EventJsonMasker(platform), new NoOpAuditLogService(),
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
+            new NoOpApprovalNotifier(), NullLogger<ApprovalRequestService>.Instance);
+
+        var approved = new ApprovalRequest
+        {
+            RequestId = "req-saved-race",
+            EndpointId = Endpoint,
+            EventId = EventId,
+            MessageId = "resp-2",
+            EventTypeId = EventTypeId,
+            State = ApprovalRequestState.Approved,
+            DecidedBy = "reviewer",
+            DecidedAtUtc = DateTime.UtcNow.AddMinutes(-5),
+            ExpiresAtUtc = DateTime.UtcNow.AddHours(1),
+            Fields = [new ApprovalSuspectField { Path = "$.Amount", Reason = "wrong amount" }],
+            Values = [new ApprovalFieldValue { Path = "$.Amount", Value = "250" }],
+        };
+        var created = await store.TryCreateApprovalRequest(approved);
+        Assert.AreEqual(ApprovalRequestCreateOutcome.Created, created.Outcome);
+
+        // Concurrent skip lands while ExecuteAsync -> BuildEditAsync reads event history.
+        store.AfterHistoryRead = async () =>
+        {
+            var skipped = Message("skip-1", MessageType.SkipResponse, "2026-06-01T10:06:00Z", null,
+                Endpoint, CoreConstants.ResolverId, "skip-req-1", "req-1");
+            await store.StoreMessage(skipped);
+            await SeedRowAsync(store, skipped, ResolutionStatus.Skipped);
+        };
+
+        await service.RunDueAsync(checkMessages: false);
+
+        var afterRun = await store.GetApprovalRequest(approved.RequestId);
+        Assert.IsNotNull(afterRun);
+        Assert.AreEqual(ApprovalRequestState.Stale, afterRun.State);
+        Assert.AreEqual("The message changed after the approval; nothing was sent.", afterRun.Detail);
+        Assert.IsNull(afterRun.OperationId);
+        Assert.IsNull(manager.EventJson);
+    }
+
     private static async Task<InMemoryMessageStore> SeedAsync(
         MessageType responseType,
         ResolutionStatus status,
@@ -757,12 +831,23 @@ public sealed class ResubmitIncompleteHistoryGuardTests
     private sealed class CountingEventReadStore : InMemoryMessageStore, IMessageTrackingStore
     {
         public int GetEventCalls { get; private set; }
+        public Func<Task>? AfterHistoryRead { get; set; }
         public void ResetGetEventCalls() => GetEventCalls = 0;
 
         Task<UnresolvedEvent?> IMessageTrackingStore.GetEvent(string endpointId, string eventId)
         {
             GetEventCalls++;
             return base.GetEvent(endpointId, eventId);
+        }
+
+        async Task<IEnumerable<MessageEntity>> IMessageTrackingStore.GetEventHistory(string eventId)
+        {
+            var history = await base.GetEventHistory(eventId);
+            var hook = AfterHistoryRead;
+            AfterHistoryRead = null;
+            if (hook is not null)
+                await hook();
+            return history;
         }
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -162,7 +163,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
     internal const string IncompleteHistoryDetail =
         "The history of this event is not complete yet: the message that failed is not the one that would be sent again. Try again in a moment, or use Resubmit with changes and compare the content with the failed message under Flow first.";
 
-    internal static async Task<(string? Payload, string? Refusal)> StoredPayloadForReplayAsync(
+    internal static async Task<(string? Payload, string? Refusal, bool IsStale)> StoredPayloadForReplayAsync(
         IMessageTrackingStore store, OperatorCommandTarget target)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -170,8 +171,26 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         var history = (await store.GetEventHistory(target.EventId).ConfigureAwait(false)).ToList();
         var payload = LatestRequestMessageWithPayload(history, target.EndpointId)?.MessageContent?.EventContent?.EventJson
             ?? target.Message.MessageContent?.EventContent?.EventJson;
-        return HasIncompleteHistoryMismatch(target.Message, history, target.EndpointId, payload)
-            ? (null, IncompleteHistoryDetail) : (payload, null);
+        if (!HasIncompleteHistoryMismatch(target.Message, history, target.EndpointId, payload))
+            return (payload, null, false);
+        if (!await IsCurrentVersionAsync(store, target).ConfigureAwait(false))
+            return (null, null, true);
+        return (null, IncompleteHistoryDetail, false);
+    }
+
+    internal static async Task<bool> IsCurrentVersionAsync(IMessageTrackingStore store, OperatorCommandTarget target)
+    {
+        UnresolvedEvent? current;
+        try
+        {
+            current = await store.GetEvent(target.EndpointId, target.EventId).ConfigureAwait(false);
+        }
+        catch (EndpointNotFoundException)
+        {
+            current = null;
+        }
+
+        return current is not null && OperatorMessageVersion.From(current) == target.Version;
     }
 
     private static bool HasIncompleteHistoryMismatch(
@@ -197,7 +216,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
             using var docB = JsonDocument.Parse(b);
             return JsonElement.DeepEquals(docA.RootElement, docB.RootElement);
         }
-        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or ArgumentOutOfRangeException)
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or ArgumentException or EncoderFallbackException)
         {
             return false;
         }
@@ -492,17 +511,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
 
         if (preClaimRefusal?.Invoke() is { } refusal)
         {
-            UnresolvedEvent? current;
-            try
-            {
-                current = await _store.GetEvent(target.EndpointId, target.EventId);
-            }
-            catch (EndpointNotFoundException)
-            {
-                current = null;
-            }
-
-            if (current is null || OperatorMessageVersion.From(current) != target.Version)
+            if (!await IsCurrentVersionAsync(_store, target).ConfigureAwait(false))
                 return await NotRunAsync(journal, new(OperatorCommandStatus.Stale));
             return await NotRunAsync(journal, refusal);
         }
