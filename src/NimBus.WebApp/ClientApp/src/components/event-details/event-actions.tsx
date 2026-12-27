@@ -250,7 +250,10 @@ export default function EventActions(props: EventActionsProps) {
         <ResubmitEditor
           key={`${event?.eventId}:${event?.lastMessageId}`}
           payload={resubmitPayload}
-          eventTypeId={event?.eventTypeId}
+          eventTypeId={
+            event?.messageContent?.eventContent?.eventTypeId ||
+            event?.eventTypeId
+          }
           eventTypes={props.eventTypes}
           onClose={() => setEditorOpen(false)}
           onSubmit={resubmitWithChangesClick}

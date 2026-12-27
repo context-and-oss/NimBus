@@ -266,22 +266,15 @@ public sealed partial class OperatorMessageTools
 
             if (includePayload)
             {
-                string? json;
-                string? payloadEventTypeId;
-                var fullEvent = await _queries.TryGetEventAsync(endpoint, id).ConfigureAwait(false);
-                if (fullEvent is not null)
-                {
-                    if (!found.Owns(fullEvent.EventId))
-                        throw OperatorToolErrors.MessageNotFound(endpoint, id);
-                    json = fullEvent.MessageContent?.EventContent?.EventJson;
-                    payloadEventTypeId = fullEvent.MessageContent?.EventContent?.EventTypeId ?? fullEvent.EventTypeId ?? tracked.EventTypeId;
-                }
-                else
-                {
-                    json = details.OriginatingMessage?.EventContent ?? tracked.MessageContent?.EventContent?.EventJson;
-                    payloadEventTypeId = details.OriginatingMessage?.EventTypeId ?? tracked.EventTypeId;
-                }
+                var fullEvent = await _queries.GetEventAsync(endpoint, id).ConfigureAwait(false);
+                if (!found.Owns(fullEvent.EventId))
+                    throw OperatorToolErrors.MessageNotFound(endpoint, id);
 
+                var json = fullEvent.MessageContent?.EventContent?.EventJson;
+                if (string.IsNullOrEmpty(json))
+                    throw OperatorToolErrors.SourceUnavailable($"The payload for message '{id}' on endpoint '{endpoint}' is not available.");
+
+                var payloadEventTypeId = fullEvent.MessageContent?.EventContent?.EventTypeId ?? fullEvent.EventTypeId ?? tracked.EventTypeId;
                 var (text, truncated) = OperatorProjection.Truncate(json, MaxPayloadLength);
                 payload = new PayloadInfo(payloadEventTypeId, text, truncated);
                 if (_logger.IsEnabled(LogLevel.Information))

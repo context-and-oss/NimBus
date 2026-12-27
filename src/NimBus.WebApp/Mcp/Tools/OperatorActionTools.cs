@@ -134,7 +134,7 @@ public sealed partial class OperatorActionTools
 
         var impact = kind == OperatorAction.Skip
             ? $"Skips message '{id}' without processing it. Its history is kept. {Waiting(deferred)}"
-            : $"Sends message '{id}' to endpoint '{endpoint}' again with its latest stored payload. {Waiting(deferred)}";
+            : $"Sends message '{id}' to endpoint '{endpoint}' again with its failed attempt's stored payload. {Waiting(deferred)}";
 
         return new PrepareActionResult(
             _catalog.Environment,
@@ -237,7 +237,7 @@ public sealed partial class OperatorActionTools
             string.Empty,
             members.Count,
             0,
-            $"Sends {members.Count} message(s) reported under ticket '{ticketId}' to endpoint '{endpoint}' again with their latest stored payloads, across {sessions.Count} session(s). Each runs only while it is still in the state previewed and gets its own operation. "
+            $"Sends {members.Count} message(s) reported under ticket '{ticketId}' to endpoint '{endpoint}' again with their failed attempts' stored payloads, across {sessions.Count} session(s). Each runs only while it is still in the state previewed and gets its own operation. "
                 + RemainderText(remaining, remainingComplete),
             token,
             (int)OperatorActionTokens.Lifetime.TotalSeconds,
@@ -260,7 +260,7 @@ public sealed partial class OperatorActionTools
 
     /// <summary>Runs a prepared resubmit.</summary>
     [McpServerTool(Name = "nimbus_resubmit_message", Title = "Resubmit a NimBus message", ReadOnly = false, Idempotent = true, Destructive = false, OpenWorld = true, UseStructuredContent = true)]
-    [Description("Resubmits the message an actionToken from nimbus_prepare_action describes, replaying its latest stored payload to its endpoint. Runs only while the message is still in the state you previewed. Repeating the same idempotencyKey returns the same operation and sends nothing again. Requires the nimbus.resubmit scope (workloads: the Nimbus.Workload.Resubmit app role, within the budget and per-message cap in nimbus_get_capabilities) and the Contributor role. The result says the command was sent, not that it succeeded: poll nimbus_get_operation with the operationId to see the outcome.")]
+    [Description("Resubmits the message an actionToken from nimbus_prepare_action describes, replaying its failed attempt's stored payload to its endpoint. Runs only while the message is still in the state you previewed. Repeating the same idempotencyKey returns the same operation and sends nothing again. Requires the nimbus.resubmit scope (workloads: the Nimbus.Workload.Resubmit app role, within the budget and per-message cap in nimbus_get_capabilities) and the Contributor role. The result says the command was sent, not that it succeeded: poll nimbus_get_operation with the operationId to see the outcome.")]
     public Task<OperatorActionResult> ResubmitMessageAsync(
         [Description("actionToken from nimbus_prepare_action with action resubmit.")] string actionToken,
         [Description("A new GUID for this request, recorded in the audit log.")] string idempotencyKey,

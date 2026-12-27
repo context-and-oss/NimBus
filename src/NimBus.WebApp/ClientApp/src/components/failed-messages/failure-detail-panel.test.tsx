@@ -388,3 +388,36 @@ it("shows and prefills the server-chosen payload B in the drawer when B's reques
   });
   expect((editor as HTMLTextAreaElement).value).toContain('"LeadId": "B"');
 });
+
+it("submits the payload's own event type in the drawer editor when it differs from the row type", async () => {
+  mocks.resubmit.mockResolvedValue(undefined);
+  mocks.event.mockResolvedValue(
+    new api.Event({
+      ...failed,
+      eventTypeId: "OuterRowType",
+      messageContent: new api.MessageContent({
+        errorContent: new api.ErrorContent({ errorText: "boom" }),
+        eventContent: new api.EventContent({
+          eventTypeId: "PayloadSourceType",
+          eventJson: '{"LeadId":"B"}',
+        }),
+      }),
+    }),
+  );
+
+  renderPanel();
+  await screen.findByRole("region", { name: "Properties" });
+  fireEvent.click(
+    screen.getByRole("button", { name: /Resubmit with changes/ }),
+  );
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Resubmit" }));
+
+  await waitFor(() =>
+    expect(mocks.resubmit).toHaveBeenCalledWith(
+      "b5ec63b6",
+      "m-last",
+      expect.objectContaining({ eventTypeId: "PayloadSourceType" }),
+    ),
+  );
+});

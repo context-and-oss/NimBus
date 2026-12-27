@@ -425,7 +425,10 @@ export default function FailureDetailPanel({
       {editorOpen && (
         <ResubmitEditor
           payload={rawPayload}
-          eventTypeId={event?.eventTypeId}
+          eventTypeId={
+            event?.messageContent?.eventContent?.eventTypeId ||
+            event?.eventTypeId
+          }
           eventTypes={eventTypes}
           onClose={() => setEditorOpen(false)}
           onSubmit={resubmitWithChanges}
