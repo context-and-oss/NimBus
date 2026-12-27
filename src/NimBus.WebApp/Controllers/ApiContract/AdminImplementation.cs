@@ -134,12 +134,33 @@ public partial class AdminImplementation : IAdminApiController
     public async Task<ActionResult<TopologyCleanupResult>> PostAdminTopologyRemoveDeprecatedAsync(string endpointName)
     {
         if (!await IsSiteOwnerAsync())
+        {
+            await _auditLogService.LogAuditAsync(MessageAuditType.ManageSubscription, _context,
+                accessDenied: true,
+                endpointId: endpointName,
+                data: JsonConvert.SerializeObject(new { action = "remove-deprecated-topology" }));
             return new ForbidResult();
+        }
 
         if (!EndpointVerificationService.EndpointExists(_platform, endpointName))
             return new NotFoundObjectResult("Endpoint not found");
 
         var result = await _adminService.RemoveDeprecatedTopologyAsync(endpointName);
+        const int maxAuditNames = 20;
+        var deletedSubs = result.DeletedSubscriptions ?? [];
+        var deletedRules = result.DeletedRules ?? [];
+        await _auditLogService.LogAuditAsync(MessageAuditType.ManageSubscription, _context,
+            endpointId: endpointName,
+            data: JsonConvert.SerializeObject(new
+            {
+                action = "remove-deprecated-topology",
+                deletedSubscriptionCount = deletedSubs.Count,
+                deletedRuleCount = deletedRules.Count,
+                errorCount = result.Errors?.Count ?? 0,
+                deletedSubscriptions = deletedSubs.Take(maxAuditNames).ToList(),
+                deletedRules = deletedRules.Take(maxAuditNames).ToList(),
+                namesTruncated = deletedSubs.Count > maxAuditNames || deletedRules.Count > maxAuditNames,
+            }));
         return new OkObjectResult(result);
     }
 
@@ -429,7 +450,13 @@ public partial class AdminImplementation : IAdminApiController
 
     public async Task<ActionResult<SubscriptionActionResult>> DeleteAdminServicebusTopicAsync(string topicName)
     {
-        if (!await IsSiteOwnerAsync()) return new ForbidResult();
+        if (!await IsSiteOwnerAsync())
+        {
+            await _auditLogService.LogAuditAsync(MessageAuditType.ManageSubscription, _context,
+                accessDenied: true,
+                data: JsonConvert.SerializeObject(new { topicName, action = "delete-topic" }));
+            return new ForbidResult();
+        }
         if (IsPlatformTopic(topicName))
             return new BadRequestObjectResult("Platform topics cannot be deleted from this page.");
 
@@ -899,7 +926,14 @@ public partial class AdminImplementation : IAdminApiController
 
     public async Task<ActionResult<BulkOperationResult>> PostAdminSkipAsync(string endpointId, SkipRequest body)
     {
-        if (!await IsSiteOwnerAsync()) return new ForbidResult();
+        if (!await IsSiteOwnerAsync())
+        {
+            await _auditLogService.LogAuditAsync(MessageAuditType.Skip, _context,
+                accessDenied: true,
+                endpointId: endpointId,
+                data: JsonConvert.SerializeObject(new { action = "bulk-skip" }));
+            return new ForbidResult();
+        }
         if (!EndpointVerificationService.EndpointExists(_platform, endpointId)) return new NotFoundObjectResult("Endpoint not found");
         var before = body?.Before;
         if (!AdminStatusValidation.TryNormalizeSkipStatuses(
