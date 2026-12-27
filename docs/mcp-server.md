@@ -993,7 +993,7 @@ Tool errors start with a code in brackets. What to do about each:
 | `[PermissionDenied]` | Your role, scope or the access policy doesn't allow it. Don't retry; ask a site Owner, or sign in again after a scope was added |
 | `[StaleMessage]` | The message changed since it was read, or the action token expired. Nothing was sent. Read it again and confirm again |
 | `[StaleEndpoint]` | The endpoint's ownership changed since it was read. Nothing was written. Read it again with `nimbus_get_endpoint` and confirm again |
-| `[ActionNotAllowed]` | Its state doesn't allow the action, its history is incomplete, or a workload's budget or per-message cap is used up. Retrying with the same `idempotencyKey` repeats the refusal, so a fresh attempt needs a new `idempotencyKey`; otherwise hand it to a person |
+| `[ActionNotAllowed]` | Its state doesn't allow the action, its history is incomplete, or a workload's budget or per-message cap is used up. When the refusal was recorded in the operation journal, retrying with the same `idempotencyKey` repeats it, so a fresh attempt needs a new `idempotencyKey`; otherwise hand it to a person |
 | `[OutcomeUnknown]` | The send may or may not have reached Service Bus. Read the operation; never resend it. A person decides in the Web UI |
 | `[RateLimited]` | Too many changes in the window. Wait and try again |
 | `[AuditUnavailable]` | The audit log couldn't record the action, so nothing was sent. Try again later |

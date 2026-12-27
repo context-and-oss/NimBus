@@ -2,8 +2,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
@@ -110,6 +112,10 @@ public sealed class ResubmitIncompleteHistoryGuardTests
     [DataRow("{\"amount\":1e-30}", "{\"amount\":2e-30}", false)]
     [DataRow("{\"a\":1,\"a\":2}", "{\"a\":2}", false)]
     [DataRow("{\"a\":1,\"a\":2}", "{\"a\":3,\"a\":2}", false)]
+    [DataRow("{\"text\":\"\\uD800\"}", "{\"text\":\"OK\"}", false)]
+    [DataRow("{\"text\":\"\\uD800\"}", "{\"text\":\"\\uD800\"}", true)]
+    [DataRow("{\"amount\":1e9999999999}", "{\"amount\":1}", false)]
+    [DataRow("{\"amount\":1e9999999999}", "{\"amount\":1e9999999999}", true)]
     public async Task Json_value_comparison_handles_numbers_exponents_duplicate_keys_and_key_order(
         string requestJson, string responseJson, bool shouldProceed)
     {
@@ -280,6 +286,70 @@ public sealed class ResubmitIncompleteHistoryGuardTests
 
         Assert.IsInstanceOfType<ForbidResult>(result);
         Assert.IsNull(manager.EventJson);
+    }
+
+    [TestMethod]
+    public async Task Concurrent_change_before_incomplete_history_refusal_returns_Stale_and_ordinary_resubmit_makes_no_extra_read()
+    {
+        // 1. Another operator skips the event between lookup and ResubmitAsync: returns Stale, not incomplete-history Conflict.
+        var raceStore = new CountingEventReadStore();
+        await SeedIntoAsync(raceStore, MessageType.ErrorResponse, ResolutionStatus.Failed,
+            PayloadA, PayloadB, parentId: "resub-missing", includeParent: false);
+        var raceManager = new CapturingManagerClient();
+        var raceCoordinator = CreateCoordinator(raceStore, raceManager);
+
+        var lookup = await raceCoordinator.FindByMessageAsync(EventId, "resp-2");
+        Assert.AreEqual(OperatorCommandStatus.Accepted, lookup.Status);
+
+        var skipped = Message("skip-1", MessageType.SkipResponse, "2026-06-01T10:06:00Z", null,
+            Endpoint, CoreConstants.ResolverId, "skip-req-1", "req-1");
+        await raceStore.StoreMessage(skipped);
+        await SeedRowAsync(raceStore, skipped, ResolutionStatus.Skipped);
+
+        raceStore.ResetGetEventCalls();
+        var raceResult = await raceCoordinator.ResubmitAsync(lookup.Target!, new OperatorCommandContext(OperatorChannel.WebApp));
+        Assert.AreEqual(OperatorCommandStatus.Stale, raceResult.Status);
+        Assert.AreEqual(1, raceStore.GetEventCalls, "One version recheck runs on the way to a refusal.");
+        Assert.IsNull(raceManager.EventJson);
+
+        // 2. Ordinary resubmit (no refusal) makes ZERO extra GetEvent reads.
+        var ordinaryStore = new CountingEventReadStore();
+        await SeedIntoAsync(ordinaryStore, MessageType.ErrorResponse, ResolutionStatus.Failed,
+            PayloadA, PayloadAReformatted, parentId: "retry-not-stored", includeParent: false);
+        var ordinaryManager = new CapturingManagerClient();
+        var ordinaryCoordinator = CreateCoordinator(ordinaryStore, ordinaryManager);
+
+        var ordinaryLookup = await ordinaryCoordinator.FindByMessageAsync(EventId, "resp-2");
+        Assert.AreEqual(OperatorCommandStatus.Accepted, ordinaryLookup.Status);
+
+        ordinaryStore.ResetGetEventCalls();
+        var ordinaryResult = await ordinaryCoordinator.ResubmitAsync(ordinaryLookup.Target!, new OperatorCommandContext(OperatorChannel.WebApp));
+        Assert.AreEqual(OperatorCommandStatus.Accepted, ordinaryResult.Status);
+        Assert.AreEqual(0, ordinaryStore.GetEventCalls, "Ordinary resubmits must not perform an extra GetEvent read.");
+        Assert.AreEqual(PayloadA, ordinaryManager.EventJson);
+    }
+
+    [TestMethod]
+    public void Frontend_incomplete_history_constant_matches_server_detail()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? tsPath = null;
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "src", "NimBus.WebApp", "ClientApp", "src", "functions", "operator-command.functions.ts");
+            if (File.Exists(candidate))
+            {
+                tsPath = candidate;
+                break;
+            }
+            dir = dir.Parent;
+        }
+
+        Assert.IsNotNull(tsPath, "Could not locate operator-command.functions.ts from test output directory.");
+        var source = File.ReadAllText(tsPath);
+        var match = Regex.Match(source, @"export const INCOMPLETE_HISTORY_MESSAGE\s*=\s*""([^""]+)"";");
+        Assert.IsTrue(match.Success, "INCOMPLETE_HISTORY_MESSAGE constant not found in operator-command.functions.ts.");
+        Assert.AreEqual(OperatorCommandCoordinator.IncompleteHistoryDetail, match.Groups[1].Value);
     }
 
     [TestMethod]
@@ -494,6 +564,19 @@ public sealed class ResubmitIncompleteHistoryGuardTests
         bool includeParent)
     {
         var store = new InMemoryMessageStore();
+        await SeedIntoAsync(store, responseType, status, requestJson, responseJson, parentId, includeParent);
+        return store;
+    }
+
+    private static async Task SeedIntoAsync(
+        InMemoryMessageStore store,
+        MessageType responseType,
+        ResolutionStatus status,
+        string requestJson,
+        string? responseJson,
+        string? parentId,
+        bool includeParent)
+    {
         await store.StoreMessage(Message("req-1", MessageType.EventRequest, "2026-06-01T10:00:00Z", requestJson,
             "CrmEndpoint", Endpoint, CoreConstants.Self, CoreConstants.Self));
         if (includeParent && parentId is not null)
@@ -506,7 +589,6 @@ public sealed class ResubmitIncompleteHistoryGuardTests
             Endpoint, CoreConstants.ResolverId, parentId!, "req-1", errorText: "boom");
         await store.StoreMessage(response);
         await SeedRowAsync(store, response, status);
-        return store;
     }
 
     private static async Task SeedRowAsync(InMemoryMessageStore store, MessageEntity terminal, ResolutionStatus status)
@@ -535,6 +617,7 @@ public sealed class ResubmitIncompleteHistoryGuardTests
             ResolutionStatus.DeadLettered => await store.UploadDeadletteredMessage(terminal.EventId, terminal.SessionId!, terminal.EndpointId!, row),
             ResolutionStatus.Unsupported => await store.UploadUnsupportedMessage(terminal.EventId, terminal.SessionId!, terminal.EndpointId!, row),
             ResolutionStatus.Deferred => await store.UploadDeferredMessage(terminal.EventId, terminal.SessionId!, terminal.EndpointId!, row),
+            ResolutionStatus.Skipped => await store.UploadSkippedMessage(terminal.EventId, terminal.SessionId!, terminal.EndpointId!, row),
             _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
         };
         Assert.IsTrue(written);
@@ -669,5 +752,17 @@ public sealed class ResubmitIncompleteHistoryGuardTests
         public Task<CurrentUserAccess> GetCurrentUserAccessAsync() =>
             Task.FromResult(new CurrentUserAccess { SiteRole = contributor ? AccessRole.Owner : AccessRole.Reader, IsPiiReader = true });
         public string? GetCurrentUserName() => "test-user";
+    }
+
+    private sealed class CountingEventReadStore : InMemoryMessageStore, IMessageTrackingStore
+    {
+        public int GetEventCalls { get; private set; }
+        public void ResetGetEventCalls() => GetEventCalls = 0;
+
+        Task<UnresolvedEvent?> IMessageTrackingStore.GetEvent(string endpointId, string eventId)
+        {
+            GetEventCalls++;
+            return base.GetEvent(endpointId, eventId);
+        }
     }
 }

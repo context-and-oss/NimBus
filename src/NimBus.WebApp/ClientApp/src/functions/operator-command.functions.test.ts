@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  INCOMPLETE_HISTORY_MESSAGE,
   STALE_COMMAND_MESSAGE,
   describeCommandError,
   describeDeleteError,
@@ -38,17 +39,31 @@ describe("operator command errors", () => {
     );
   });
 
-  it("shows a specific 409 conflict detail and does not treat it as stale", () => {
-    const detail =
-      "The history of this event is not complete yet: the message that failed is not the one that would be sent again. Try again in a moment, or use Resubmit with changes and compare the content with the failed message under Flow first.";
-    const caught = {
+  it("shows the incomplete-history 409 detail and keeps it retryable, while other 409 details still disable retry", () => {
+    const incomplete = {
       isSwaggerException: true,
       status: 409,
-      result: { title: "Conflict", status: 409, detail },
-      response: JSON.stringify({ title: "Conflict", status: 409, detail }),
+      result: { title: "Conflict", status: 409, detail: INCOMPLETE_HISTORY_MESSAGE },
+      response: JSON.stringify({ title: "Conflict", status: 409, detail: INCOMPLETE_HISTORY_MESSAGE }),
     };
-    expect(isStaleCommand(caught)).toBe(false);
-    expect(describeCommandError(caught, "resubmit")).toBe(detail);
+    expect(isStaleCommand(incomplete)).toBe(false);
+    expect(describeCommandError(incomplete, "resubmit")).toBe(
+      INCOMPLETE_HISTORY_MESSAGE,
+    );
+
+    const otherConflict = {
+      isSwaggerException: true,
+      status: 409,
+      result: {
+        title: "Conflict",
+        status: 409,
+        detail: "A Completed message cannot be resubmitted.",
+      },
+    };
+    expect(isStaleCommand(otherConflict)).toBe(true);
+    expect(describeCommandError(otherConflict, "resubmit")).toBe(
+      "A Completed message cannot be resubmitted.",
+    );
   });
 
   it("explains a 503 as an unavailable audit log", () => {

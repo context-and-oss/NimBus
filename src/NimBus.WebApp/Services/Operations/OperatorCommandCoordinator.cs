@@ -197,7 +197,10 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
             using var docB = JsonDocument.Parse(b);
             return JsonElement.DeepEquals(docA.RootElement, docB.RootElement);
         }
-        catch (System.Text.Json.JsonException) { return false; }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or ArgumentOutOfRangeException)
+        {
+            return false;
+        }
     }
 
     /// <inheritdoc/>
@@ -488,7 +491,21 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         }
 
         if (preClaimRefusal?.Invoke() is { } refusal)
+        {
+            UnresolvedEvent? current;
+            try
+            {
+                current = await _store.GetEvent(target.EndpointId, target.EventId);
+            }
+            catch (EndpointNotFoundException)
+            {
+                current = null;
+            }
+
+            if (current is null || OperatorMessageVersion.From(current) != target.Version)
+                return await NotRunAsync(journal, new(OperatorCommandStatus.Stale));
             return await NotRunAsync(journal, refusal);
+        }
 
         var version = target.Version;
         if (!await _store.TryArchiveUnresolvedEvent(target.EventId, version.SessionId!, target.EndpointId,

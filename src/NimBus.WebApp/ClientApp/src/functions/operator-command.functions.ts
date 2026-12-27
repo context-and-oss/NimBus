@@ -12,6 +12,9 @@ type CommandAction = "resubmit" | "skip";
 export const STALE_COMMAND_MESSAGE =
   "This message changed since it was loaded: it was resubmitted, skipped or failed again. Refresh and try again.";
 
+export const INCOMPLETE_HISTORY_MESSAGE =
+  "The history of this event is not complete yet: the message that failed is not the one that would be sent again. Try again in a moment, or use Resubmit with changes and compare the content with the failed message under Flow first.";
+
 const statusOf = (caught: unknown): number | undefined =>
   (caught as { status?: number } | null)?.status;
 
@@ -41,9 +44,14 @@ export const conflictDetail = (caught: unknown): string | undefined => {
   return text;
 };
 
-/** True when the server refused the command because the message had changed. */
+/**
+ * True when a 409 should close the action buttons until the operator refreshes.
+ * Every 409 disables retry except the incomplete-history conflict, which advises
+ * trying again in a moment.
+ */
 export const isStaleCommand = (caught: unknown): boolean =>
-  statusOf(caught) === 409 && !conflictDetail(caught);
+  statusOf(caught) === 409 &&
+  conflictDetail(caught) !== INCOMPLETE_HISTORY_MESSAGE;
 
 /** A toast-ready explanation of why deleting an event failed. */
 export const describeDeleteError = (caught: unknown): string => {

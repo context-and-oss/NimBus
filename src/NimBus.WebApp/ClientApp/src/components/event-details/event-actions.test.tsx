@@ -174,7 +174,7 @@ describe("EventActions operator commands", () => {
     expect(button.disabled).toBe(false);
   });
 
-  it("disables Resubmit as changed when a 409 is a stale-message conflict", async () => {
+  it("disables Resubmit as changed for stale or other non-incomplete-history 409 conflicts", async () => {
     renderActions(event("Failed"), {
       resubmitEvent: vi.fn().mockRejectedValue({ status: 409 }),
     });
@@ -187,6 +187,32 @@ describe("EventActions operator commands", () => {
       name: "Changed - refresh",
     });
     expect(button.disabled).toBe(true);
+
+    cleanup();
+    const completed409 = {
+      isSwaggerException: true,
+      status: 409,
+      result: {
+        title: "Conflict",
+        status: 409,
+        detail: "A Completed message cannot be resubmitted.",
+      },
+    };
+    renderActions(event("Failed"), {
+      resubmitEvent: vi.fn().mockRejectedValue(completed409),
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Resubmit" }));
+    });
+
+    expect(notifyError).toHaveBeenCalledWith(
+      "A Completed message cannot be resubmitted.",
+    );
+    const closedButton = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Changed - refresh",
+    });
+    expect(closedButton.disabled).toBe(true);
   });
 });
 
