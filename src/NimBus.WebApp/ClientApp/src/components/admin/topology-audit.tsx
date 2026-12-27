@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as api from "api-client";
 import { Inspector, InspectorBlock, InspectorPortal } from "components/workspace/workspace";
 import {
@@ -11,6 +11,7 @@ import {
 import { Button } from "components/ui/button";
 import { Badge } from "components/ui/badge";
 import { Combobox } from "components/ui/combobox";
+import { emitToast } from "components/ui/toast";
 import ConfirmDestructiveAction from "./confirm-destructive-action";
 import OperationProgress from "./operation-progress";
 
@@ -86,6 +87,12 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
     useState<api.TopologyCleanupResult | null>(null);
   const [allAudits, setAllAudits] = useState<EndpointAudit[] | null>(null);
   const [auditingAll, setAuditingAll] = useState(false);
+  const activeEndpoint = selectedEndpoint[0] ?? null;
+  const selectedEndpointRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    selectedEndpointRef.current = controlled ? (endpoint ?? null) : activeEndpoint;
+  }, [controlled, endpoint, activeEndpoint]);
+  useEffect(() => setShowConfirm(false), [activeEndpoint]);
 
   useEffect(() => {
     loadEndpoints();
@@ -225,29 +232,37 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
   }
 
   async function handleRemoveDeprecated() {
-    if (selectedEndpoint.length === 0) return;
+    const target = selectedEndpoint[0];
+    if (!target) return;
     setCleaning(true);
     setShowConfirm(false);
+    const isShown = () => selectedEndpointRef.current?.toLowerCase() === target.toLowerCase();
     try {
       const client = new api.Client(api.CookieAuth());
-      const result = await client.postAdminTopologyRemoveDeprecated(
-        selectedEndpoint[0],
-      );
+      const result = await client.postAdminTopologyRemoveDeprecated(target);
+      if (!isShown()) {
+        const deleted = (result.deletedSubscriptions?.length ?? 0) + (result.deletedRules?.length ?? 0);
+        const errs = result.errors?.length ?? 0;
+        const description = errs > 0 ? `Removed ${deleted} deprecated item(s) with ${errs} error(s).` : `Removed ${deleted} deprecated item(s).`;
+        emitToast({ variant: errs > 0 ? "warning" : "success", title: target, description });
+        return;
+      }
       setCleanupResult(result);
       // Refresh audit without clearing cleanupResult
       setLoading(true);
       try {
         const auditClient = new api.Client(api.CookieAuth());
-        const auditResult = await auditClient.getAdminTopology(
-          selectedEndpoint[0],
-        );
+        const auditResult = await auditClient.getAdminTopology(target);
+        if (!isShown()) return;
         setAudit(auditResult);
-        updateSummaryRow(selectedEndpoint[0], auditResult);
+        updateSummaryRow(target, auditResult);
       } finally {
         setLoading(false);
       }
     } catch (err: any) {
-      setError(err.message ?? "Failed to remove deprecated items");
+      const msg = err.message ?? "Failed to remove deprecated items";
+      if (isShown()) setError(msg);
+      else emitToast({ variant: "error", title: target, description: msg });
     } finally {
       setCleaning(false);
     }
@@ -491,6 +506,7 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
       </InspectorPortal>
 
       <ConfirmDestructiveAction
+        key={activeEndpoint ?? "none"}
         isOpen={showConfirm}
         onClose={() => setShowConfirm(false)}
         onConfirm={handleRemoveDeprecated}
