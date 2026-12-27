@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import moment from "moment";
+import * as api from "api-client";
 import Heartbeat from "./heartbeat";
 
 const mocks = vi.hoisted(() => ({
@@ -227,5 +228,56 @@ describe("Heartbeat page", () => {
 
     await screen.findByText("1/2");
     expect(screen.queryByRole("link", { name: /Configure probing/ })).toBeNull();
+  });
+
+  describe("UTC calendar day labels across time zones", () => {
+    const originalTz = process.env.TZ;
+
+    afterEach(() => {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    });
+
+    it.each([
+      ["west of UTC", "America/Los_Angeles"],
+      ["east of UTC", "Asia/Tokyo"],
+    ])(
+      "labels deserialized UTC days by their UTC calendar date %s (%s)",
+      async (_side, timeZone) => {
+        process.env.TZ = timeZone;
+        const deserializedDay = api.HeartbeatDay.fromJS({
+          dayUtc: "2026-08-16T00:00:00Z",
+          state: "full",
+          expected: 24,
+          received: 24,
+          missed: 0,
+          coverage: 1,
+        });
+        mocks.getHeartbeatPage.mockResolvedValue(
+          page({
+            adapters: [
+              {
+                endpointId: "crm",
+                status: "On",
+                liveness: "alive",
+                uptime: 1,
+                days: [deserializedDay],
+              },
+            ],
+          }),
+        );
+
+        render(
+          <MemoryRouter>
+            <Heartbeat />
+          </MemoryRouter>,
+        );
+
+        const cell = await screen.findByLabelText("16 Aug: full");
+        expect(cell.getAttribute("title")).toBe(
+          "16 Aug: full; 24h observed; 0 missed",
+        );
+      },
+    );
   });
 });
