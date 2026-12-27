@@ -54,7 +54,7 @@ dotnet build tests/NimBus.WebApp.Tests/NimBus.WebApp.Tests.csproj -m:1 -p:RunAna
   on a hosted runner, applies stricter code-style defaults and fails the build with IDE errors.
 - Release promotes **compiler (CS) warnings** to errors, plus **CA1848** (compiled logging via
   `[LoggerMessage]` / `LoggerMessage.Define`) across `src/` via `src/Directory.Build.targets`;
-  other analyzer warnings (CA/S/SA) stay non-fatal. **CS8767** (nullability mismatch on an
+  other analyzer warnings (CA) stay non-fatal. **CS8767** (nullability mismatch on an
   interface implementation) fails Release while Debug stays green.
 - Every project runs the .NET analyzers and `EnforceCodeStyleInBuild`. Don't opt a project
   out; suppress a specific rule where it doesn't fit (see the test-file pragma below).
@@ -93,8 +93,8 @@ dotnet build tests/NimBus.WebApp.Tests/NimBus.WebApp.Tests.csproj -m:1 -p:RunAna
   Newtonsoft attributes alone do not enforce its request contracts.
 - `Microsoft.Extensions.Logging` for logging (ADR-006); features register through
   `services.AddNimBus*()` extension methods.
-- Dependency versions belong in individual `.csproj` files. `Directory.Packages.props`
-  provides shared analyzer references but disables central package version management.
+- Dependency versions belong in individual `.csproj` files (central package management is not
+  used).
 - XML doc comments on public types and members.
 - Never delete public API of a published package outright: mark it `[Obsolete]` with a
   backward-compatible bridge and remove it in the next major (`docs/versioning.md`, which
