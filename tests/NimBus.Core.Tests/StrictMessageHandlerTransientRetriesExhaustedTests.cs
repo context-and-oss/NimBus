@@ -175,6 +175,110 @@ public partial class StrictMessageHandlerTests
     }
 
     [TestMethod]
+    [DataRow(MessageType.RetryRequest)]
+    [DataRow(MessageType.ResubmissionRequest)]
+    public async Task TransientFailure_OnLastDelivery_DrainRequestFails_StillNotifiesResolverAndDeadLettersAndLogsOneError(MessageType messageType)
+    {
+        var trace = new OperationTrace();
+        var logger = new RecordingLogger();
+        var observer = new RecordingLifecycleObserver();
+        var ctx = CreateContext(
+            messageType: messageType,
+            from: messageType == MessageType.ResubmissionRequest ? Constants.ManagerId : "StorefrontEndpoint");
+        ctx.Trace = trace;
+        ctx.DeliveryCount = Constants.ServiceBusMaxDeliveryCount;
+        ctx.IsSessionBlockedByThisResult = true;
+        ctx.HasUnreplayedResult = true;
+        var failure = new TransientException("transient");
+        var drainFailure = new TransientException("drain topic unavailable");
+        var response = new FakeResponseService(trace) { ThrowOnProcessDeferred = drainFailure };
+        var sut = new StrictMessageHandler(
+            new FakeEventContextHandler(trace) { ThrowOnHandle = failure },
+            response,
+            logger,
+            lifecycleNotifier: new MessageLifecycleNotifier([observer]));
+
+        await sut.Handle(ctx);
+
+        Assert.AreEqual(1, ctx.UnblockSessionCalls);
+        Assert.AreEqual(1, response.ProcessDeferredCalls);
+        Assert.AreEqual(1, response.DeadLetterCalls);
+        Assert.AreEqual(TransientRetriesExhausted, response.LastDeadLetterReason);
+        Assert.AreSame(failure, response.LastDeadLetterException);
+        Assert.AreEqual(1, ctx.DeadLetterCalls);
+        Assert.AreEqual(TransientRetriesExhausted, ctx.LastDeadLetterReason);
+        Assert.AreSame(failure, ctx.LastDeadLetterException);
+        Assert.AreEqual(0, ctx.AbandonCalls);
+        Assert.AreEqual(1, observer.DeadLetteredCalls);
+        trace.AssertInOrder(
+            "event-1.handler",
+            "event-1.unblock",
+            "event-1.response-process-deferred",
+            "event-1.response-dead-letter",
+            "event-1.dead-letter");
+
+        var drainErrors = logger.Entries
+            .Where(e => e.Level == LogLevel.Error && ReferenceEquals(e.Exception, drainFailure))
+            .ToList();
+        Assert.HasCount(1, drainErrors);
+        StringAssert.Contains(drainErrors[0].Message, "event-1", StringComparison.Ordinal);
+        StringAssert.Contains(drainErrors[0].Message, "message-1", StringComparison.Ordinal);
+        StringAssert.Contains(drainErrors[0].Message, "session-1", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task TransientFailure_OnLastDelivery_UnblockFails_DoesNotNotifyResolverOrDeadLetter()
+    {
+        var logger = new RecordingLogger();
+        var observer = new RecordingLifecycleObserver();
+        var ctx = CreateContext(messageType: MessageType.RetryRequest);
+        ctx.DeliveryCount = Constants.ServiceBusMaxDeliveryCount;
+        ctx.IsSessionBlockedByThisResult = true;
+        ctx.HasUnreplayedResult = true;
+        var unblockFailure = new TransientException("session lock lost");
+        ctx.ThrowOnUnblockSession = unblockFailure;
+        var response = new FakeResponseService();
+        var sut = new StrictMessageHandler(
+            new FakeEventContextHandler { ThrowOnHandle = new TransientException("transient") },
+            response,
+            logger,
+            lifecycleNotifier: new MessageLifecycleNotifier([observer]));
+
+        await sut.Handle(ctx);
+
+        Assert.AreEqual(1, ctx.UnblockSessionCalls);
+        Assert.AreEqual(0, response.ProcessDeferredCalls);
+        Assert.AreEqual(0, response.DeadLetterCalls);
+        Assert.AreEqual(0, ctx.DeadLetterCalls);
+        Assert.AreEqual(0, ctx.AbandonCalls);
+        Assert.AreEqual(0, observer.DeadLetteredCalls);
+        Assert.IsTrue(logger.Entries.Any(e => e.Level == LogLevel.Error && ReferenceEquals(e.Exception, unblockFailure)));
+    }
+
+    [TestMethod]
+    public async Task TransientFailure_OnLastDelivery_DrainRequestCancelledByCaller_RethrowsWithoutDeadLetter()
+    {
+        using var cts = new CancellationTokenSource();
+        var ctx = CreateContext(messageType: MessageType.RetryRequest);
+        ctx.DeliveryCount = Constants.ServiceBusMaxDeliveryCount;
+        ctx.IsSessionBlockedByThisResult = true;
+        ctx.HasUnreplayedResult = true;
+        var response = new FakeResponseService
+        {
+            OnProcessDeferred = () => cts.Cancel(),
+            ThrowOnProcessDeferred = new OperationCanceledException(cts.Token),
+        };
+        var sut = CreateHandler(new FakeEventContextHandler { ThrowOnHandle = new TransientException("transient") }, response);
+
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => sut.Handle(ctx, cts.Token));
+
+        Assert.AreEqual(1, ctx.UnblockSessionCalls);
+        Assert.AreEqual(1, response.ProcessDeferredCalls);
+        Assert.AreEqual(0, response.DeadLetterCalls);
+        Assert.AreEqual(0, ctx.DeadLetterCalls);
+    }
+
+    [TestMethod]
     public async Task TransientFailure_OnLastDelivery_SessionNotBlockedByThis_DoesNotUnblock()
     {
         var ctx = CreateContext(messageType: MessageType.EventRequest);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ToastProvider } from "components/ui";
 import {
@@ -27,7 +27,20 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-const endpoints = [{ value: "ErpEndpoint", label: "ErpEndpoint" }];
+const endpoints = [
+  { value: "ErpEndpoint", label: "ErpEndpoint" },
+  { value: "CrmEndpoint", label: "CrmEndpoint" },
+];
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 async function renderCard() {
   render(
@@ -211,5 +224,187 @@ describe("StalePendingReconcileCard", () => {
     expect(
       await screen.findByText("The cut-off must be at least 15 minutes in the past."),
     ).toBeTruthy();
+  }, 10_000);
+
+  it("invalidates the preview when the cut-off changes and keeps Repair off until a new Preview", async () => {
+    previewMock
+      .mockResolvedValueOnce(previewWith(["Repairable"]))
+      .mockResolvedValueOnce(previewWith(["Repairable", "Repairable"]));
+    const { container } = render(
+      <ToastProvider>
+        <StalePendingReconcileCard endpoints={endpoints} initialEndpoint="ErpEndpoint" />
+      </ToastProvider>,
+    );
+
+    const cutoffInput = container.querySelector('input[type="datetime-local"]') as HTMLInputElement;
+    fireEvent.change(cutoffInput, { target: { value: "2026-09-01T10:00" } });
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByRole("button", { name: "Repair 1 rows" })).toBeTruthy();
+
+    // Widening the cut-off invalidates the previous preview so Repair cannot run for more rows.
+    fireEvent.change(cutoffInput, { target: { value: "2026-09-01T11:00" } });
+    expect(screen.queryByRole("button", { name: /Repair/ })).toBeNull();
+    expect(reconcileMock).not.toHaveBeenCalled();
+
+    // A fresh Preview re-enables Repair with the updated count.
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByRole("button", { name: "Repair 2 rows" })).toBeTruthy();
+  }, 10_000);
+
+  it("ignores a late preview response after the cut-off or endpoint changes", async () => {
+    const first = deferred<ReturnType<typeof previewWith>>();
+    const second = deferred<ReturnType<typeof previewWith>>();
+    previewMock
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { container } = render(
+      <ToastProvider>
+        <StalePendingReconcileCard endpoints={endpoints} initialEndpoint="ErpEndpoint" />
+      </ToastProvider>,
+    );
+
+    const cutoffInput = container.querySelector('input[type="datetime-local"]') as HTMLInputElement;
+    fireEvent.change(cutoffInput, { target: { value: "2026-09-01T10:00" } });
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+
+    // Edit cut-off before the first preview resolves.
+    fireEvent.change(cutoffInput, { target: { value: "2026-09-01T11:00" } });
+
+    await act(async () => {
+      first.resolve(previewWith(["Repairable"]));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole("button", { name: /Repair/ })).toBeNull();
+
+    // Start a second preview, then switch endpoints before it resolves.
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await userEvent.click(screen.getByPlaceholderText("ErpEndpoint"));
+    await userEvent.click(screen.getByText("CrmEndpoint"));
+
+    await act(async () => {
+      second.resolve(previewWith(["Repairable"]));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole("button", { name: /Repair/ })).toBeNull();
+  }, 10_000);
+
+  it("keeps the finished repair result readable until the user changes an input", async () => {
+    previewMock
+      .mockResolvedValueOnce(previewWith(["Repairable"]))
+      .mockResolvedValueOnce(previewWith([]));
+    reconcileMock.mockResolvedValue({
+      processed: 1,
+      succeeded: 1,
+      failed: 0,
+      skipped: 0,
+      errors: [],
+    });
+    const { container } = render(
+      <ToastProvider>
+        <StalePendingReconcileCard endpoints={endpoints} initialEndpoint="ErpEndpoint" />
+      </ToastProvider>,
+    );
+
+    const cutoffInput = container.querySelector('input[type="datetime-local"]') as HTMLInputElement;
+    fireEvent.change(cutoffInput, { target: { value: "2026-09-01T10:00" } });
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Repair 1 rows" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await userEvent.type(dialog.getByPlaceholderText("ErpEndpoint"), "ErpEndpoint");
+    await userEvent.click(dialog.getByRole("button", { name: "Repair 1 rows" }));
+
+    expect(await screen.findByText("1/1")).toBeTruthy();
+    expect(screen.getByText("1 batch")).toBeTruthy();
+    await waitFor(() => expect(previewMock).toHaveBeenCalledTimes(2));
+    // Result remains visible after post-repair refresh completes.
+    expect(screen.getByText("1/1")).toBeTruthy();
+    expect(screen.getByText("1 batch")).toBeTruthy();
+
+    // Changing the cut-off clears the stale preview and previous result.
+    fireEvent.change(cutoffInput, { target: { value: "2026-09-01T11:00" } });
+    expect(screen.queryByText("1/1")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Repair/ })).toBeNull();
+  }, 15_000);
+
+  it("resets typed confirmation text when invalidation closes the dialog", async () => {
+    previewMock
+      .mockResolvedValueOnce(previewWith(["Repairable"]))
+      .mockResolvedValueOnce(previewWith(["Repairable", "Repairable"]));
+    const { container } = render(
+      <ToastProvider>
+        <StalePendingReconcileCard endpoints={endpoints} initialEndpoint="ErpEndpoint" />
+      </ToastProvider>,
+    );
+
+    const cutoffInput = container.querySelector('input[type="datetime-local"]') as HTMLInputElement;
+    fireEvent.change(cutoffInput, { target: { value: "2026-09-01T10:00" } });
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Repair 1 rows" }));
+
+    const dialog = within(screen.getByRole("dialog"));
+    await userEvent.type(dialog.getByPlaceholderText("ErpEndpoint"), "ErpEndpoint");
+    expect(
+      (dialog.getByRole("button", { name: "Repair 1 rows" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    // Widening the cut-off while the dialog is open closes it and invalidates the preview.
+    fireEvent.change(cutoffInput, { target: { value: "2026-09-01T11:00" } });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Previewing again and reopening Repair starts with an empty input and disabled confirm button.
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Repair 2 rows" }));
+    const reopened = within(screen.getByRole("dialog"));
+    expect((reopened.getByPlaceholderText("ErpEndpoint") as HTMLInputElement).value).toBe("");
+    expect(
+      (reopened.getByRole("button", { name: "Repair 2 rows" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  }, 15_000);
+
+  it("does not clear loading or show an error when an older preview rejects after a newer preview starts", async () => {
+    const first = deferred<ReturnType<typeof previewWith>>();
+    const second = deferred<ReturnType<typeof previewWith>>();
+    previewMock
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { container } = render(
+      <ToastProvider>
+        <StalePendingReconcileCard endpoints={endpoints} initialEndpoint="ErpEndpoint" />
+      </ToastProvider>,
+    );
+
+    const cutoffInput = container.querySelector('input[type="datetime-local"]') as HTMLInputElement;
+    fireEvent.change(cutoffInput, { target: { value: "2026-09-01T10:00" } });
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+
+    // Edit cut-off and start a second preview before the first rejects.
+    fireEvent.change(cutoffInput, { target: { value: "2026-09-01T11:00" } });
+    await userEvent.click(screen.getByRole("button", { name: "Preview" }));
+
+    const previewButton = screen.getByRole("button", { name: "Preview" }) as HTMLButtonElement;
+    expect(previewButton.disabled).toBe(true);
+
+    await act(async () => {
+      first.reject({ status: 500, message: "Old preview failed" });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // The second preview is still loading, and the stale error must not appear.
+    expect(previewButton.disabled).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await act(async () => {
+      second.resolve(previewWith(["Repairable", "Repairable"]));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(previewButton.disabled).toBe(false);
+    expect(await screen.findByRole("button", { name: "Repair 2 rows" })).toBeTruthy();
   }, 10_000);
 });

@@ -592,12 +592,18 @@ public partial class AdminService
     // An event that blocks its session (a failure, or a pending hand-off) is kept: deleting it
     // would leave the session blocked by an event no one can see, with nothing left to skip
     // (#288). It has to be skipped first, which releases the session; then it can go as Skipped.
+    // Pending and Deferred rows use guarded TryArchiveUnresolvedEvent so a row that transitions
+    // to Failed or Pending+Handoff between query and delete is kept rather than hidden (never
+    // followed by unconditional RemoveMessage, which could hide a row revived in between).
+    // External providers that do not implement TryArchiveUnresolvedEvent fall back to RemoveMessage
+    // only on NotSupportedException.
     public async Task<BulkOperationResult> DeleteByStatusAsync(string endpointId, List<string> statuses)
     {
         statuses = AdminStatusValidation.NormalizeDeleteStatuses(statuses);
         int succeeded = 0;
         int failed = 0;
         int kept = 0;
+        int changed = 0;
         var errors = new List<string>();
         string? continuationToken = string.Empty;
 
@@ -617,6 +623,23 @@ public partial class AdminService
 
                 try
                 {
+                    if (ev.ResolutionStatus is MessageStore.ResolutionStatus.Pending or MessageStore.ResolutionStatus.Deferred)
+                    {
+                        try
+                        {
+                            if (await _messageStore.TryArchiveUnresolvedEvent(
+                                    ev.EventId, ev.SessionId!, endpointId, ev.ResolutionStatus, ev.LastMessageId, ev.UpdatedAt))
+                                succeeded++;
+                            else
+                                changed++;
+                            continue;
+                        }
+                        catch (NotSupportedException)
+                        {
+                            // External provider without conditional archive: fall back to RemoveMessage below.
+                        }
+                    }
+
                     bool removed = await _messageStore.RemoveMessage(ev.EventId, ev.SessionId!, endpointId);
                     if (removed) succeeded++;
                     else { failed++; errors.Add($"{ev.EventId}: remove returned false"); }
@@ -639,7 +662,12 @@ public partial class AdminService
                 "(Operations → Skip messages), then delete them as Skipped.");
         }
 
-        return new BulkOperationResult { Processed = succeeded + failed, Succeeded = succeeded, Failed = failed, Errors = errors };
+        if (changed > 0)
+        {
+            errors.Add($"{changed} {(changed == 1 ? "event was" : "events were")} changed or no longer available while deleting; look again");
+        }
+
+        return new BulkOperationResult { Processed = succeeded + failed + changed, Succeeded = succeeded, Failed = failed, Errors = errors };
     }
 
     // Counted by the store: the built-in providers count on the server instead of returning the

@@ -243,7 +243,7 @@ export default function Heartbeat() {
                                 {(adapter.days ?? []).map((day) => {
                                   const state = normalizeDayState(day.state);
                                   const label =
-                                    day.dayUtc?.format("DD MMM") ??
+                                    day.dayUtc?.clone().utc().format("DD MMM") ??
                                     "unknown day";
                                   return (
                                     <span

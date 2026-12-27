@@ -139,6 +139,26 @@ describe("formatBucketLabel", () => {
       /^\d{2}:\d{2}$/,
     );
   });
+
+  describe("UTC calendar day labels across time zones", () => {
+    const originalTz = process.env.TZ;
+
+    afterEach(() => {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    });
+
+    it.each([
+      ["west of UTC", "America/Los_Angeles"],
+      ["east of UTC", "Asia/Tokyo"],
+    ])(
+      "keeps the UTC calendar day %s (%s)",
+      (_side, timeZone) => {
+        process.env.TZ = timeZone;
+        expect(formatBucketLabel("2026-08-16", "day")).toBe("16/08");
+      },
+    );
+  });
 });
 
 describe("buildBucketGrid", () => {
