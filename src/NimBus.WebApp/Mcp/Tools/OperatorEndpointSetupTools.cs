@@ -302,18 +302,7 @@ public sealed class OperatorEndpointSetupTools
         var subscriptions = await _subscriptionStore.GetSubscriptionsOnEndpoint(endpoint).ConfigureAwait(false);
         var subscription = subscriptions.FirstOrDefault(s => string.Equals(s.Id, trimmedId, StringComparison.Ordinal));
         if (subscription is null)
-        {
-            foreach (var other in _platform.Endpoints)
-            {
-                if (string.Equals(other.Id, endpoint, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                var otherSubs = await _subscriptionStore.GetSubscriptionsOnEndpoint(other.Id).ConfigureAwait(false);
-                if (otherSubs.Any(s => string.Equals(s.Id, trimmedId, StringComparison.Ordinal)))
-                    throw OperatorToolErrors.PermissionDenied($"Subscription '{trimmedId}' does not belong to endpoint '{endpoint}'.");
-            }
-
             return new UnsubscribeEndpointAlertsResult(trimmedId, Removed: false);
-        }
 
         var clientId = McpCaller.From(http.User, _runtime.Mode).ClientId;
         if (!await _authorization.HasRoleAsync(AccessRole.Owner).ConfigureAwait(false))
