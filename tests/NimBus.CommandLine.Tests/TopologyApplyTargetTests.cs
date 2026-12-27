@@ -162,6 +162,63 @@ public sealed class TopologyApplyTargetTests
     }
 
     [TestMethod]
+    public async Task ResourceGroup_WithInvalidStorageProvider_FailsBeforeTouchingAzureOrServiceBus()
+    {
+        var harness = new TestHarness();
+        harness.ConfigureResourceGroupLookup("rg-acme-dev", RgConnectionString);
+
+        var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => harness.ExecuteAsync(
+                "topology", "apply",
+                "--solution-id", "acme",
+                "--environment", "dev",
+                "--resource-group", "rg-acme-dev",
+                "--storage-provider", "sqlsever",
+                "--recreate-subscription", "Resolver/Resolver"));
+
+        Assert.Contains("sqlsever", error.Message, StringComparison.Ordinal);
+        AssertNothingContacted(harness);
+    }
+
+    [TestMethod]
+    public async Task ResourceGroup_WithInvalidStorageProvider_FailsBeforeLoadingAssembly()
+    {
+        var harness = new TestHarness();
+        harness.ConfigureResourceGroupLookup("rg-acme-dev", RgConnectionString);
+
+        var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => harness.ExecuteAsync(
+                "topology", "apply",
+                "--solution-id", "acme",
+                "--environment", "dev",
+                "--resource-group", "rg-acme-dev",
+                "--assembly", "nonexistent-catalog.dll",
+                "--storage-provider", "sqlsever"));
+
+        Assert.Contains("sqlsever", error.Message, StringComparison.Ordinal);
+        AssertNothingContacted(harness);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ConnectionString_WithUnknownStorageProvider_RemainsIgnored(bool useOption)
+    {
+        var harness = useOption
+            ? new TestHarness()
+            : new TestHarness(envConnectionString: ShellConnectionString);
+
+        string[] args = useOption
+            ? ["topology", "apply", "--sb-connection-string", OptionConnectionString, "--storage-provider", "sqlsever"]
+            : ["topology", "apply", "--storage-provider", "sqlsever"];
+
+        var exitCode = await harness.ExecuteAsync(args);
+
+        Assert.AreEqual(0, exitCode);
+        Assert.IsEmpty(harness.AzureCli.Commands);
+    }
+
+    [TestMethod]
     public async Task OptionNextToEnvVar_UsesOptionAndNamesOptionAsSource()
     {
         var harness = new TestHarness(envConnectionString: ShellConnectionString);
