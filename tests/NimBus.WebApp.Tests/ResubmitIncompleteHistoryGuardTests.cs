@@ -104,6 +104,89 @@ public sealed class ResubmitIncompleteHistoryGuardTests
     }
 
     [TestMethod]
+    [DataRow("{\"amount\":1}", "{\"amount\":1.0}", true)]
+    [DataRow("{\"amount\":1e30}", "{\n  \"amount\": 1e30\n}", true)]
+    [DataRow("{\"a\":1,\"b\":2}", "{\"b\":2,\"a\":1}", true)]
+    [DataRow("{\"amount\":1e-30}", "{\"amount\":2e-30}", false)]
+    [DataRow("{\"a\":1,\"a\":2}", "{\"a\":2}", false)]
+    [DataRow("{\"a\":1,\"a\":2}", "{\"a\":3,\"a\":2}", false)]
+    public async Task Json_value_comparison_handles_numbers_exponents_duplicate_keys_and_key_order(
+        string requestJson, string responseJson, bool shouldProceed)
+    {
+        var store = await SeedAsync(MessageType.ErrorResponse, ResolutionStatus.Failed,
+            requestJson, responseJson, parentId: "retry-not-stored", includeParent: false);
+        var manager = new CapturingManagerClient();
+        var sut = CreateEventImplementation(store, manager);
+
+        var result = await sut.PostResubmitEventIdsAsync(EventId, "resp-2");
+
+        if (shouldProceed)
+        {
+            Assert.IsInstanceOfType<OkResult>(result);
+            Assert.AreEqual(requestJson, manager.EventJson);
+        }
+        else
+        {
+            var conflict = result as ConflictObjectResult;
+            Assert.IsNotNull(conflict, $"Expected 409 Conflict, got {result.GetType().Name}.");
+            Assert.AreEqual(OperatorCommandCoordinator.IncompleteHistoryDetail, conflict.Value);
+            Assert.IsNull(manager.EventJson);
+        }
+    }
+
+    [TestMethod]
+    public async Task Parent_presence_check_requires_exact_id_and_endpoint_even_when_payloads_differ()
+    {
+        // 1. Exact parent is present in history under this endpoint, even with a different payload:
+        //    proves the guard does not stop when the parent is actually recorded.
+        var presentStore = new InMemoryMessageStore();
+        await presentStore.StoreMessage(Message("req-1", MessageType.EventRequest, "2026-06-01T10:00:00Z", PayloadA,
+            "CrmEndpoint", Endpoint, CoreConstants.Self, CoreConstants.Self));
+        await presentStore.StoreMessage(Message("resub-1", MessageType.ResubmissionRequest, "2026-06-01T10:05:00Z", PayloadA,
+            CoreConstants.ManagerId, Endpoint, "err-1", "req-1"));
+        var presentResp = Message("resp-2", MessageType.ErrorResponse, "2026-06-01T10:05:05Z", PayloadB,
+            Endpoint, CoreConstants.ResolverId, "resub-1", "req-1", errorText: "boom");
+        await presentStore.StoreMessage(presentResp);
+        await SeedRowAsync(presentStore, presentResp, ResolutionStatus.Failed);
+        var presentManager = new CapturingManagerClient();
+        Assert.IsInstanceOfType<OkResult>(
+            await CreateEventImplementation(presentStore, presentManager).PostResubmitEventIdsAsync(EventId, "resp-2"));
+        Assert.AreEqual(PayloadA, presentManager.EventJson);
+
+        // 2. Parent id exists in history only with different casing: Ordinal mismatch -> stops.
+        var casingStore = new InMemoryMessageStore();
+        await casingStore.StoreMessage(Message("req-1", MessageType.EventRequest, "2026-06-01T10:00:00Z", PayloadA,
+            "CrmEndpoint", Endpoint, CoreConstants.Self, CoreConstants.Self));
+        await casingStore.StoreMessage(Message("RESUB-1", MessageType.ResubmissionRequest, "2026-06-01T10:05:00Z", PayloadA,
+            CoreConstants.ManagerId, Endpoint, "err-1", "req-1"));
+        var casingResp = Message("resp-2", MessageType.ErrorResponse, "2026-06-01T10:05:05Z", PayloadB,
+            Endpoint, CoreConstants.ResolverId, "resub-1", "req-1", errorText: "boom");
+        await casingStore.StoreMessage(casingResp);
+        await SeedRowAsync(casingStore, casingResp, ResolutionStatus.Failed);
+        var casingManager = new CapturingManagerClient();
+        var casingResult = await CreateEventImplementation(casingStore, casingManager).PostResubmitEventIdsAsync(EventId, "resp-2");
+        Assert.IsInstanceOfType<ConflictObjectResult>(casingResult);
+        Assert.IsNull(casingManager.EventJson);
+
+        // 3. Parent id exists in history only under another endpoint -> stops.
+        var otherEpStore = new InMemoryMessageStore();
+        await otherEpStore.StoreMessage(Message("req-1", MessageType.EventRequest, "2026-06-01T10:00:00Z", PayloadA,
+            "CrmEndpoint", Endpoint, CoreConstants.Self, CoreConstants.Self));
+        var otherEpParent = Message("resub-1", MessageType.ResubmissionRequest, "2026-06-01T10:05:00Z", PayloadB,
+            CoreConstants.ManagerId, "OtherEndpoint", "err-1", "req-1");
+        otherEpParent.EndpointId = "OtherEndpoint";
+        await otherEpStore.StoreMessage(otherEpParent);
+        var otherEpResp = Message("resp-2", MessageType.ErrorResponse, "2026-06-01T10:05:05Z", PayloadB,
+            Endpoint, CoreConstants.ResolverId, "resub-1", "req-1", errorText: "boom");
+        await otherEpStore.StoreMessage(otherEpResp);
+        await SeedRowAsync(otherEpStore, otherEpResp, ResolutionStatus.Failed);
+        var otherEpManager = new CapturingManagerClient();
+        var otherEpResult = await CreateEventImplementation(otherEpStore, otherEpManager).PostResubmitEventIdsAsync(EventId, "resp-2");
+        Assert.IsInstanceOfType<ConflictObjectResult>(otherEpResult);
+        Assert.IsNull(otherEpManager.EventJson);
+    }
+
+    [TestMethod]
     public async Task Unreadable_JSON_stops_only_when_texts_differ()
     {
         var sameText = await SeedAsync(MessageType.ErrorResponse, ResolutionStatus.Failed,
@@ -271,6 +354,45 @@ public sealed class ResubmitIncompleteHistoryGuardTests
     }
 
     [TestMethod]
+    public async Task Mcp_ticket_resubmit_returns_Refused_matching_operation_journal_when_history_is_incomplete()
+    {
+        var store = await SeedAsync(MessageType.ErrorResponse, ResolutionStatus.Failed,
+            PayloadA, PayloadB, parentId: "resub-missing", includeParent: false);
+        await store.SetEventReport(Endpoint, EventId, true, "tester", "OPS-42");
+
+        var manager = new CapturingManagerClient();
+        await using var host = await StartMcpHostAsync(store, manager);
+        await using var client = await host.CreateClientAsync();
+
+        var prepared = await client.CallToolAsync("nimbus_prepare_action", new Dictionary<string, object?>
+        {
+            ["action"] = "resubmit",
+            ["endpointId"] = Endpoint,
+            ["ticketId"] = "OPS-42",
+        });
+        Assert.IsFalse(prepared.IsError == true);
+        var token = JsonSerializer.SerializeToElement(prepared.StructuredContent).GetProperty("actionToken").GetString()!;
+
+        var executed = await client.CallToolAsync("nimbus_resubmit_message", new Dictionary<string, object?>
+        {
+            ["actionToken"] = token,
+            ["idempotencyKey"] = Guid.NewGuid().ToString(),
+            ["reason"] = "Retry ticket",
+        });
+        Assert.IsFalse(executed.IsError == true);
+        var item = JsonSerializer.SerializeToElement(executed.StructuredContent).GetProperty("items")[0];
+        Assert.AreEqual("Refused", item.GetProperty("status").GetString());
+        Assert.AreEqual(OperatorCommandCoordinator.IncompleteHistoryDetail, item.GetProperty("detail").GetString());
+        var opId = item.GetProperty("operationId").GetString()!;
+
+        var op = await store.GetOperatorOperation(opId);
+        Assert.IsNotNull(op);
+        Assert.AreEqual(OperatorOperationStatus.Refused, op.Status);
+        Assert.IsNull(manager.EventJson);
+        Assert.IsNotNull(await store.GetEvent(Endpoint, EventId));
+    }
+
+    [TestMethod]
     public async Task Approval_filing_stops_with_the_same_sentence_when_history_is_incomplete()
     {
         var store = await SeedAsync(MessageType.ErrorResponse, ResolutionStatus.Failed,
@@ -318,6 +440,48 @@ public sealed class ResubmitIncompleteHistoryGuardTests
 
         Assert.AreEqual(ApprovalDecisionOutcome.Invalid, decided.Outcome);
         Assert.AreEqual(OperatorCommandCoordinator.IncompleteHistoryDetail, decided.Detail);
+        Assert.IsNull(manager.EventJson);
+    }
+
+    [TestMethod]
+    public async Task Saved_approval_execution_stops_and_marks_failed_when_history_is_incomplete()
+    {
+        var store = await SeedAsync(MessageType.ErrorResponse, ResolutionStatus.Failed,
+            PayloadA, PayloadB, parentId: "resub-missing", includeParent: false);
+        var platform = new TestPlatform();
+        var manager = new CapturingManagerClient();
+        var coordinator = CreateCoordinator(store, manager, platform);
+        var service = new ApprovalRequestService(
+            [store], store, store, coordinator,
+            new OperatorOperationJournal([store], store, manager, NullLogger<OperatorOperationJournal>.Instance),
+            platform, new EventJsonMasker(platform), new NoOpAuditLogService(),
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
+            new NoOpApprovalNotifier(), NullLogger<ApprovalRequestService>.Instance);
+
+        var approved = new ApprovalRequest
+        {
+            RequestId = "req-saved-approved",
+            EndpointId = Endpoint,
+            EventId = EventId,
+            MessageId = "resp-2",
+            EventTypeId = EventTypeId,
+            State = ApprovalRequestState.Approved,
+            DecidedBy = "reviewer",
+            DecidedAtUtc = DateTime.UtcNow.AddMinutes(-5),
+            ExpiresAtUtc = DateTime.UtcNow.AddHours(1),
+            Fields = [new ApprovalSuspectField { Path = "$.Amount", Reason = "wrong amount" }],
+            Values = [new ApprovalFieldValue { Path = "$.Amount", Value = "250" }],
+        };
+        var created = await store.TryCreateApprovalRequest(approved);
+        Assert.AreEqual(ApprovalRequestCreateOutcome.Created, created.Outcome);
+
+        await service.RunDueAsync(checkMessages: false);
+
+        var afterRun = await store.GetApprovalRequest(approved.RequestId);
+        Assert.IsNotNull(afterRun);
+        Assert.AreEqual(ApprovalRequestState.Failed, afterRun.State);
+        Assert.AreEqual(OperatorCommandCoordinator.IncompleteHistoryDetail, afterRun.Detail);
+        Assert.IsNull(afterRun.OperationId);
         Assert.IsNull(manager.EventJson);
     }
 

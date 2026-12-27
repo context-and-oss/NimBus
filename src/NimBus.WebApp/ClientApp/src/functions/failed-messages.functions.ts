@@ -1,5 +1,6 @@
 import moment from "moment";
 import * as api from "api-client";
+import { conflictDetail } from "functions/operator-command.functions";
 import { canContributeTo } from "hooks/use-access";
 import { customRangeError } from "functions/time-range.functions";
 
@@ -606,6 +607,7 @@ export async function runWithConcurrency<T, R>(
 
 export interface CommandErrorSummary {
   stale: number;
+  conflicts: { detail: string; count: number }[];
   forbidden: number;
   auditUnavailable: number;
   other: number;
@@ -617,16 +619,27 @@ export function summarizeCommandErrors(
 ): CommandErrorSummary {
   const summary: CommandErrorSummary = {
     stale: 0,
+    conflicts: [],
     forbidden: 0,
     auditUnavailable: 0,
     other: 0,
   };
+  const conflictCounts = new Map<string, number>();
   for (const r of rejected) {
     const status = (r.reason as { status?: number } | null)?.status;
-    if (status === 409) summary.stale++;
-    else if (status === 403) summary.forbidden++;
+    if (status === 409) {
+      const detail = conflictDetail(r.reason);
+      if (detail) {
+        conflictCounts.set(detail, (conflictCounts.get(detail) ?? 0) + 1);
+      } else {
+        summary.stale++;
+      }
+    } else if (status === 403) summary.forbidden++;
     else if (status === 503) summary.auditUnavailable++;
     else summary.other++;
+  }
+  for (const [detail, count] of conflictCounts) {
+    summary.conflicts.push({ detail, count });
   }
   return summary;
 }

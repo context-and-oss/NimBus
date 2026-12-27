@@ -1,14 +1,13 @@
 using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using NimBus.Core;
 using NimBus.Core.Messages;
 using NimBus.Manager;
@@ -161,7 +160,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
     }
 
     internal const string IncompleteHistoryDetail =
-        "The history of this event is not complete yet: the message that failed is not the one that would be sent again. Try again in a moment, or use Resubmit with changes and check the content.";
+        "The history of this event is not complete yet: the message that failed is not the one that would be sent again. Try again in a moment, or use Resubmit with changes and compare the content with the failed message under Flow first.";
 
     internal static async Task<(string? Payload, string? Refusal)> StoredPayloadForReplayAsync(
         IMessageTrackingStore store, OperatorCommandTarget target)
@@ -194,15 +193,11 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         if (string.Equals(a, b, StringComparison.Ordinal)) return true;
         try
         {
-            static JToken Parse(string s)
-            {
-                using var r = new JsonTextReader(new StringReader(s)) { DateParseHandling = DateParseHandling.None, FloatParseHandling = FloatParseHandling.Decimal };
-                var t = JToken.Load(r);
-                return r.Read() ? throw new JsonReaderException("Trailing content.") : t;
-            }
-            return JToken.DeepEquals(Parse(a), Parse(b));
+            using var docA = JsonDocument.Parse(a);
+            using var docB = JsonDocument.Parse(b);
+            return JsonElement.DeepEquals(docA.RootElement, docB.RootElement);
         }
-        catch (JsonException) { return false; }
+        catch (System.Text.Json.JsonException) { return false; }
     }
 
     /// <inheritdoc/>
@@ -333,14 +328,13 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         }
 
         var eventJson = requestMessage.MessageContent?.EventContent?.EventJson!;
-        var preClaimRefusal = HasIncompleteHistoryMismatch(message, history, target.EndpointId, eventJson)
-            ? new OperatorCommandResult(OperatorCommandStatus.Conflict, IncompleteHistoryDetail)
-            : null;
         return await RunAsync(target, context, MessageAuditType.Resubmit, eventTypeId, Describe(target, context),
             () => context.Journal is { } journal && _managerClient is IManagerCommandClient commands
                 ? commands.Resubmit(message, target.EndpointId, eventTypeId, eventJson, journal.CommandMessageId)
                 : _managerClient.Resubmit(message, target.EndpointId, eventTypeId, eventJson),
-            preClaimRefusal);
+            () => HasIncompleteHistoryMismatch(message, history, target.EndpointId, eventJson)
+                ? new OperatorCommandResult(OperatorCommandStatus.Conflict, IncompleteHistoryDetail)
+                : null);
     }
 
     /// <inheritdoc/>
@@ -476,7 +470,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         string? eventTypeId,
         string auditData,
         Func<Task> publish,
-        OperatorCommandResult? preClaimRefusal = null)
+        Func<OperatorCommandResult?>? preClaimRefusal = null)
     {
         var journal = context.Journal;
         // A command decided earlier may run without a request, from the
@@ -493,8 +487,8 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
             return await NotRunAsync(journal, new(OperatorCommandStatus.Forbidden));
         }
 
-        if (preClaimRefusal is not null)
-            return await NotRunAsync(journal, preClaimRefusal);
+        if (preClaimRefusal?.Invoke() is { } refusal)
+            return await NotRunAsync(journal, refusal);
 
         var version = target.Version;
         if (!await _store.TryArchiveUnresolvedEvent(target.EventId, version.SessionId!, target.EndpointId,

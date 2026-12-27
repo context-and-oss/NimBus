@@ -684,7 +684,8 @@ public sealed partial class OperatorActionTools
                 var memberContext = context with { Journal = _journal.Track(operation) };
                 var result = await _commands.ResubmitAsync(target, memberContext).ConfigureAwait(false);
                 var current = OperatorOperationJournal.CurrentOf(memberContext.Journal!);
-                items.Add(new ReportItem(member.EventId, result.Status == OperatorCommandStatus.Accepted ? current.Status.ToString() : result.Status.ToString(),
+                items.Add(new ReportItem(member.EventId,
+                    result.Status is OperatorCommandStatus.Accepted or OperatorCommandStatus.Conflict ? current.Status.ToString() : result.Status.ToString(),
                     result.Detail, current.OperationId));
             }
             catch (ModelContextProtocol.McpException ex)

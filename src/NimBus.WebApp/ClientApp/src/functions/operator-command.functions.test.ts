@@ -26,6 +26,29 @@ describe("operator command errors", () => {
     const caught = { status: 409, message: "Conflict" };
     expect(isStaleCommand(caught)).toBe(true);
     expect(describeCommandError(caught, "resubmit")).toBe(STALE_COMMAND_MESSAGE);
+
+    const staleProblem = {
+      isSwaggerException: true,
+      status: 409,
+      result: { title: "Conflict", status: 409, detail: STALE_COMMAND_MESSAGE },
+    };
+    expect(isStaleCommand(staleProblem)).toBe(true);
+    expect(describeCommandError(staleProblem, "resubmit")).toBe(
+      STALE_COMMAND_MESSAGE,
+    );
+  });
+
+  it("shows a specific 409 conflict detail and does not treat it as stale", () => {
+    const detail =
+      "The history of this event is not complete yet: the message that failed is not the one that would be sent again. Try again in a moment, or use Resubmit with changes and compare the content with the failed message under Flow first.";
+    const caught = {
+      isSwaggerException: true,
+      status: 409,
+      result: { title: "Conflict", status: 409, detail },
+      response: JSON.stringify({ title: "Conflict", status: 409, detail }),
+    };
+    expect(isStaleCommand(caught)).toBe(false);
+    expect(describeCommandError(caught, "resubmit")).toBe(detail);
   });
 
   it("explains a 503 as an unavailable audit log", () => {

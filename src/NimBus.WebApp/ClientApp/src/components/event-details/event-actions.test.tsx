@@ -150,6 +150,44 @@ describe("EventActions operator commands", () => {
     expect(disabled("Skip")).toBe(false);
     expect(disabled("Delete")).toBe(false);
   });
+
+  it("shows the incomplete-history 409 detail and keeps Resubmit available for retry", async () => {
+    const detail =
+      "The history of this event is not complete yet: the message that failed is not the one that would be sent again. Try again in a moment, or use Resubmit with changes and compare the content with the failed message under Flow first.";
+    const incompleteHistory = {
+      isSwaggerException: true,
+      status: 409,
+      result: { title: "Conflict", status: 409, detail },
+    };
+    renderActions(event("Failed"), {
+      resubmitEvent: vi.fn().mockRejectedValue(incompleteHistory),
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Resubmit" }));
+    });
+
+    expect(notifyError).toHaveBeenCalledWith(detail);
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Resubmit failed",
+    });
+    expect(button.disabled).toBe(false);
+  });
+
+  it("disables Resubmit as changed when a 409 is a stale-message conflict", async () => {
+    renderActions(event("Failed"), {
+      resubmitEvent: vi.fn().mockRejectedValue({ status: 409 }),
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Resubmit" }));
+    });
+
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Changed - refresh",
+    });
+    expect(button.disabled).toBe(true);
+  });
 });
 
 describe("EventActions resubmit editor", () => {
