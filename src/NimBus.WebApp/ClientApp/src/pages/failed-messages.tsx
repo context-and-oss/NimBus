@@ -623,7 +623,7 @@ export default function FailedMessages() {
           });
         }
 
-        const { stale, forbidden, auditUnavailable, other } =
+        const { stale, conflicts, forbidden, auditUnavailable, other } =
           summarizeCommandErrors(rejected);
         const done = results.length - rejected.length;
         const past = action === "Resubmit" ? "resubmitted" : "skipped";
@@ -634,6 +634,12 @@ export default function FailedMessages() {
         if (stale > 0)
           notifyError(
             `${stale} message${stale === 1 ? " had" : "s had"} changed since the list loaded and ${stale === 1 ? "was" : "were"} not ${past}.`,
+          );
+        for (const { detail, count } of conflicts)
+          notifyError(
+            results.length === 1 && count === 1
+              ? detail
+              : `${count} message${count === 1 ? " was" : "s were"} not ${past}: ${detail}`,
           );
         if (forbidden > 0)
           notifyError(

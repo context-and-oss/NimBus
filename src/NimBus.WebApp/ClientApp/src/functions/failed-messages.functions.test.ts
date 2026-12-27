@@ -552,8 +552,12 @@ describe("runWithConcurrency", () => {
 
 describe("summarizeCommandErrors", () => {
   it("buckets 409, 403, 503 and other failures", () => {
+    const detail =
+      "The history of this event is not complete yet: the message that failed is not the one that would be sent again. Try again in a moment, or use Resubmit with changes and compare the content with the failed message under Flow first.";
     const rejected: PromiseRejectedResult[] = [
       { status: "rejected", reason: { status: 409 } },
+      { status: "rejected", reason: { status: 409, result: { detail } } },
+      { status: "rejected", reason: { status: 409, result: { detail } } },
       { status: "rejected", reason: { status: 403 } },
       { status: "rejected", reason: { status: 403 } },
       { status: "rejected", reason: { status: 503 } },
@@ -561,6 +565,7 @@ describe("summarizeCommandErrors", () => {
     ];
     expect(summarizeCommandErrors(rejected)).toEqual({
       stale: 1,
+      conflicts: [{ detail, count: 2 }],
       forbidden: 2,
       auditUnavailable: 1,
       other: 1,

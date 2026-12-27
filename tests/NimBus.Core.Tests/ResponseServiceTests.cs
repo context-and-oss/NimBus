@@ -82,6 +82,24 @@ public class ResponseServiceTests
     }
 
     [TestMethod]
+    [DataRow("RequesterEndpoint", "reply-session-1")]
+    [DataRow(null, null)]
+    public async Task SendToDeferredSubscription_CopiesReplyToAndReplyToSessionId(string? replyTo, string? replyToSessionId)
+    {
+        var sender = new RecordingSender();
+        var sut = new ResponseService(sender);
+        var ctx = CreateContext();
+        ctx.ReplyTo = replyTo;
+        ctx.ReplyToSessionId = replyToSessionId;
+
+        await sut.SendToDeferredSubscription(ctx, deferralSequence: 0);
+
+        var msg = sender.SentMessages.Single();
+        Assert.AreEqual(replyTo, msg.ReplyTo);
+        Assert.AreEqual(replyToSessionId, msg.ReplyToSessionId);
+    }
+
+    [TestMethod]
     public async Task SendResolutionResponse_DeferredMarkerAsFrom_IsNotRecordedAsTheOriginator()
     {
         // A From-less request that was parked replays with the "Deferred" marker as From.
@@ -771,6 +789,8 @@ public class ResponseServiceTests
         public string OriginalSessionId { get; set; } = string.Empty;
         public int? DeferralSequence { get; set; }
         public string? InboxMessageId { get; set; }
+        public string? ReplyTo { get; set; }
+        public string? ReplyToSessionId { get; set; }
         public DateTime EnqueuedTimeUtc { get; set; }
         private string _from = string.Empty;
 

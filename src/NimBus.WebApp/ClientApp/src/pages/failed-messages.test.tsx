@@ -1819,4 +1819,42 @@ describe("Failed messages page", () => {
       ),
     );
   });
+
+  it("shows the incomplete-history 409 detail on single and bulk resubmit", async () => {
+    const detail =
+      "The history of this event is not complete yet: the message that failed is not the one that would be sent again. Try again in a moment, or use Resubmit with changes and compare the content with the failed message under Flow first.";
+    const incomplete409 = {
+      isSwaggerException: true,
+      status: 409,
+      result: { title: "Conflict", status: 409, detail },
+    };
+
+    mocks.resubmit.mockRejectedValueOnce(incomplete409);
+    renderPage();
+    await waitFor(() => expect(listItems()).toHaveLength(3));
+
+    fireEvent.click(
+      within(listItems()[0]).getByRole("button", { name: "Resubmit" }),
+    );
+    expect(await screen.findByText(detail)).toBeDefined();
+
+    // Bulk resubmit of 2 failures where 1 hits incomplete history reports the count and detail.
+    mocks.resubmit
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(incomplete409);
+
+    cleanup();
+    renderPage("/Failed?display=table");
+    await waitFor(() => expect(captured.rows?.length).toBe(3));
+
+    act(() => {
+      captured.headActions![0].onClick([captured.rows![0], captured.rows![1]]);
+    });
+    const dialog = screen.getByRole("dialog", { name: "Confirm resubmit" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Resubmit 2" }));
+
+    expect(
+      await screen.findByText(`1 message was not resubmitted: ${detail}`),
+    ).toBeDefined();
+  });
 });

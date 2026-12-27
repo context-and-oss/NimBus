@@ -31,6 +31,7 @@ vi.mock("recharts", () => ({
     <span
       data-testid="x-axis"
       data-sample-tick={tickFormatter?.("2026-08-10T14")}
+      data-day-tick={tickFormatter?.("2026-08-16")}
     />
   ),
   YAxis: () => null,
@@ -123,5 +124,36 @@ describe("ActivityChart", () => {
     expect(
       screen.getByTestId("x-axis").getAttribute("data-sample-tick"),
     ).toMatch(/^\d{2}\/\d{2} \d{2}:00$/);
+  });
+
+  describe("UTC calendar day labels across time zones", () => {
+    const originalTz = process.env.TZ;
+
+    afterEach(() => {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    });
+
+    it.each([
+      ["west of UTC", "America/Los_Angeles"],
+      ["east of UTC", "Asia/Tokyo"],
+    ])(
+      "keeps the UTC calendar day for day buckets %s (%s)",
+      (_side, timeZone) => {
+        process.env.TZ = timeZone;
+        render(
+          <ActivityChart
+            bucketSize="day"
+            dataPoints={[
+              { timestamp: "2026-08-16", published: 5, handled: 5, failed: 0 },
+            ]}
+          />,
+        );
+
+        expect(
+          screen.getByTestId("x-axis").getAttribute("data-day-tick"),
+        ).toBe("16/08");
+      },
+    );
   });
 });
