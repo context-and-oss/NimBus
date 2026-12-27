@@ -510,20 +510,18 @@ internal sealed class ProjectScaffolder
     private static bool CanNameEndpoints(string nimbusVersion)
     {
         var span = nimbusVersion.AsSpan().TrimStart();
-        var bracketed = span.Length > 0 && span[0] is '[' or '(';
-        if (bracketed)
+        if (span.Length > 0 && span[0] is '[' or '(')
         {
             span = span[1..].TrimStart();
+            if (span.Length > 0 && span[0] == ',')
+            {
+                return false;
+            }
         }
 
         var end = span.IndexOfAnyExceptInRange('0', '9');
         var majorDigits = end >= 0 ? span[..end] : span;
-        if (!int.TryParse(majorDigits, CultureInfo.InvariantCulture, out var major))
-        {
-            return !bracketed;
-        }
-
-        return major >= 6;
+        return !int.TryParse(majorDigits, CultureInfo.InvariantCulture, out var major) || major >= 6;
     }
 
     private static string BuildAspireConfig(string name) => $$"""
