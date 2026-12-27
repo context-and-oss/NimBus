@@ -279,6 +279,116 @@ public sealed class RequestReplyEndToEndTests
         Assert.AreEqual(0, harness.ReplyDispatcher.SentReplies.Count);
     }
 
+    [TestMethod]
+    public async Task DeferredRequest_SecondDeferral_PreservesReplyAddress()
+    {
+        var handler = new ApprovingHandler();
+        var harness = new DeferredRequestHarness(() => handler);
+
+        // 1. First block + first deferral.
+        await harness.BlockSessionWithFailedEventAsync("evt-blocker-1", "acc-1");
+        var request = CreateWireRequest("evt-req-redefer", "msg-req-redefer", "acc-1", "corr-redefer", "RequesterEndpoint", "reply-session-redefer");
+        await harness.DeliverToSubscriberAsync(request);
+        await harness.SkipBlockingEventAsync("evt-blocker-1", "acc-1");
+
+        var firstReplay = await harness.DrainDeferredAsync("acc-1");
+        Assert.AreEqual(1, firstReplay.Count);
+
+        // 2. A second event blocks the session before the replay executes -> replay parks a second time.
+        await harness.BlockSessionWithFailedEventAsync("evt-blocker-2", "acc-1");
+        await harness.DeliverToSubscriberAsync(firstReplay.Single());
+        Assert.AreEqual(0, handler.Invocations, "Re-deferred request must not execute while second blocker holds the session.");
+
+        // 3. Second blocker skipped -> second drain replays the re-parked copy with its original reply address.
+        await harness.SkipBlockingEventAsync("evt-blocker-2", "acc-1");
+        var secondReplay = await harness.DrainDeferredAsync("acc-1");
+        Assert.AreEqual(1, secondReplay.Count);
+
+        await harness.DeliverToSubscriberAsync(secondReplay.Single());
+
+        Assert.AreEqual(1, handler.Invocations);
+        Assert.AreEqual(1, harness.ReplyDispatcher.SentReplies.Count);
+        var reply = harness.ReplyDispatcher.SentReplies.Single();
+        Assert.AreEqual("RequesterEndpoint", reply.ReplyTo);
+        Assert.AreEqual("reply-session-redefer", reply.ReplySessionId);
+        Assert.AreEqual("corr-redefer", reply.CorrelationId);
+        Assert.IsFalse(reply.IsError);
+    }
+
+    [TestMethod]
+    public async Task DeferredRequests_TwoInSameSessionWithDifferentReplySessions_EachRepliesToOwnCaller()
+    {
+        var handler = new ApprovingHandler();
+        var harness = new DeferredRequestHarness(() => handler);
+
+        await harness.BlockSessionWithFailedEventAsync("evt-blocker-two", "acc-1");
+        var req1 = CreateWireRequest("evt-req-1", "msg-req-1", "acc-1", "corr-1", "RequesterA", "reply-session-A");
+        var req2 = CreateWireRequest("evt-req-2", "msg-req-2", "acc-1", "corr-2", "RequesterB", "reply-session-B");
+        await harness.DeliverToSubscriberAsync(req1);
+        await harness.DeliverToSubscriberAsync(req2);
+        await harness.SkipBlockingEventAsync("evt-blocker-two", "acc-1");
+
+        var replayed = await harness.DrainDeferredAsync("acc-1");
+        Assert.AreEqual(2, replayed.Count);
+
+        foreach (var msg in replayed)
+            await harness.DeliverToSubscriberAsync(msg);
+
+        Assert.AreEqual(2, handler.Invocations);
+        Assert.AreEqual(2, harness.ReplyDispatcher.SentReplies.Count);
+
+        Assert.AreEqual("RequesterA", harness.ReplyDispatcher.SentReplies[0].ReplyTo);
+        Assert.AreEqual("reply-session-A", harness.ReplyDispatcher.SentReplies[0].ReplySessionId);
+        Assert.AreEqual("corr-1", harness.ReplyDispatcher.SentReplies[0].CorrelationId);
+
+        Assert.AreEqual("RequesterB", harness.ReplyDispatcher.SentReplies[1].ReplyTo);
+        Assert.AreEqual("reply-session-B", harness.ReplyDispatcher.SentReplies[1].ReplySessionId);
+        Assert.AreEqual("corr-2", harness.ReplyDispatcher.SentReplies[1].CorrelationId);
+    }
+
+    [TestMethod]
+    public async Task DeferredForeignEvent_WithReplyToHandledByOrdinaryEventHandler_SendsNoReply()
+    {
+        var ordinaryHandler = new CountingOrdinaryEventHandler();
+        var harness = new DeferredRequestHarness(() => new ApprovingHandler(), () => ordinaryHandler);
+
+        await harness.BlockSessionWithFailedEventAsync("evt-blocker-foreign", "acc-1");
+        var foreignEvent = MessageHelper.ToServiceBusMessage(new Message
+        {
+            MessageId = "msg-foreign-1",
+            EventId = "evt-foreign-1",
+            SessionId = "acc-1",
+            CorrelationId = "corr-foreign-1",
+            To = DeferredRequestHarness.EndpointId,
+            From = "ExternalSystem",
+            OriginatingFrom = "ExternalSystem",
+            OriginatingMessageId = Constants.Self,
+            ParentMessageId = Constants.Self,
+            EventTypeId = nameof(OrdinaryForeignEvent),
+            MessageType = MessageType.EventRequest,
+            ReplyTo = "ExternalReplyTopic",
+            ReplyToSessionId = "external-reply-session",
+            MessageContent = new MessageContent
+            {
+                EventContent = new EventContent
+                {
+                    EventTypeId = nameof(OrdinaryForeignEvent),
+                    EventJson = JsonConvert.SerializeObject(new OrdinaryForeignEvent { AccountId = "acc-1" }),
+                },
+            },
+        });
+        await harness.DeliverToSubscriberAsync(foreignEvent);
+        await harness.SkipBlockingEventAsync("evt-blocker-foreign", "acc-1");
+
+        var replayed = await harness.DrainDeferredAsync("acc-1");
+        Assert.AreEqual(1, replayed.Count);
+
+        await harness.DeliverToSubscriberAsync(replayed.Single());
+
+        Assert.AreEqual(1, ordinaryHandler.Invocations, "Ordinary event handler must execute once on replay.");
+        Assert.AreEqual(0, harness.ReplyDispatcher.SentReplies.Count, "Ordinary event handler must not send a reply even when ReplyTo is present.");
+    }
+
     private static Azure.Messaging.ServiceBus.ServiceBusMessage CreateWireRequest(
         string eventId,
         string messageId,
@@ -319,6 +429,22 @@ public sealed class RequestReplyEndToEndTests
         public string AccountId { get; set; } = "acc-1";
     }
 
+    private sealed class OrdinaryForeignEvent : Event
+    {
+        public string AccountId { get; set; } = "acc-1";
+    }
+
+    private sealed class CountingOrdinaryEventHandler : IEventHandler<OrdinaryForeignEvent>
+    {
+        public int Invocations { get; private set; }
+
+        public Task Handle(OrdinaryForeignEvent message, IEventHandlerContext context, CancellationToken cancellationToken = default)
+        {
+            Invocations++;
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class AlwaysFailingBlockerHandler : IEventHandler<BlockingEvent>
     {
         public Task Handle(BlockingEvent message, IEventHandlerContext context, CancellationToken cancellationToken = default)
@@ -331,6 +457,7 @@ public sealed class RequestReplyEndToEndTests
 
         private readonly StrictMessageHandler _subscriber;
         private readonly CapturingServiceBusSender _topicSender = new();
+        private int _drainedParkedCount;
 
         public SnapshotServiceBusSession Session { get; } = new();
         public InMemoryReplyDispatcher ReplyDispatcher { get; } = new();
@@ -339,10 +466,14 @@ public sealed class RequestReplyEndToEndTests
                 m.ApplicationProperties.TryGetValue(UserPropertyName.To.ToString(), out var to)
                 && string.Equals(to?.ToString(), Constants.DeferredSubscriptionName, StringComparison.Ordinal)).ToList();
 
-        public DeferredRequestHarness(Func<IRequestHandler<CreditCheckRequest, CreditCheckResult>> requestHandlerFactory)
+        public DeferredRequestHarness(
+            Func<IRequestHandler<CreditCheckRequest, CreditCheckResult>> requestHandlerFactory,
+            Func<IEventHandler<OrdinaryForeignEvent>>? ordinaryEventHandlerFactory = null)
         {
             var provider = new EventHandlerProvider();
             provider.RegisterHandler(() => new AlwaysFailingBlockerHandler());
+            if (ordinaryEventHandlerFactory is not null)
+                provider.RegisterHandler(ordinaryEventHandlerFactory);
             provider.RegisterHandler(
                 nameof(CreditCheckRequest),
                 () => new RequestJsonHandler<CreditCheckRequest, CreditCheckResult>(requestHandlerFactory(), ReplyDispatcher));
@@ -402,7 +533,9 @@ public sealed class RequestReplyEndToEndTests
 
         public async Task<IReadOnlyList<Azure.Messaging.ServiceBus.ServiceBusMessage>> DrainDeferredAsync(string sessionId)
         {
-            var parkedBatch = ParkedMessages.Select(ToReceivedMessage).ToList();
+            var allParked = ParkedMessages;
+            var parkedBatch = allParked.Skip(_drainedParkedCount).Select(ToReceivedMessage).ToList();
+            _drainedParkedCount = allParked.Count;
             var client = new DeferredReplayServiceBusClient(parkedBatch);
             await using var processor = new DeferredMessageProcessor(client);
             await processor.ProcessDeferredMessagesAsync(sessionId, EndpointId);
