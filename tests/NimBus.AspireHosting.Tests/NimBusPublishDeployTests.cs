@@ -13,6 +13,7 @@ using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Azure;
 using Aspire.Hosting.Pipelines;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -501,6 +502,240 @@ public sealed class NimBusPublishDeployTests
     }
 
     [TestMethod]
+    public async Task ExecutePlatformDeployAsync_StopsBeforeNbSetup_WhenResourceGroupRecordsDifferentPostfix()
+    {
+        var builder = AppModel.CreatePublishBuilder("5.14.0", environment: "Development");
+        builder.Configuration["Azure:ResourceGroup"] = "rg-acme-dev";
+        var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType);
+        var runner = new FakeCliRunner(exitCode: 0);
+        nimbus.Resource.CliRunner = runner;
+        nimbus.Resource.ResourceGroupTagReader = new FakeTagReader(
+            ResourceGroupTagReadResult.FromTags(new Dictionary<string, string>
+            {
+                ["nimbus-resource-name-postfix"] = "blue",
+            }));
+
+        using var app = builder.Build();
+        var (stepContext, _) = CreateStepContext(builder, app.Services);
+
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            NimBusDeploymentPipeline.ExecutePlatformDeployAsync(nimbus.Resource, stepContext));
+
+        Assert.IsEmpty(runner.Invocations, "nb setup must not run when the modeled namespace disagrees with the recorded deployment.");
+        StringAssert.Contains(ex.Message, "sb-acme-dev", StringComparison.Ordinal);
+        StringAssert.Contains(ex.Message, "sb-acme-dev-blue", StringComparison.Ordinal);
+        StringAssert.Contains(ex.Message, "ResourceNamePostfix", StringComparison.Ordinal);
+        StringAssert.Contains(ex.Message, "blue", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task ExecutePlatformDeployAsync_StopsBeforeNbSetup_WhenResourceGroupRecordsDifferentNamespaceTag()
+    {
+        var builder = AppModel.CreatePublishBuilder("5.14.0", environment: "Development");
+        builder.Configuration["Azure:ResourceGroup"] = "rg-acme-dev";
+        var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType);
+        var runner = new FakeCliRunner(exitCode: 0);
+        nimbus.Resource.CliRunner = runner;
+        nimbus.Resource.ResourceGroupTagReader = new FakeTagReader(
+            ResourceGroupTagReadResult.FromTags(new Dictionary<string, string>
+            {
+                ["nimbus-resource-name-postfix"] = "blue",
+                ["nimbus-service-bus-namespace"] = "sb-legacy-custom",
+            }));
+
+        using var app = builder.Build();
+        var (stepContext, _) = CreateStepContext(builder, app.Services);
+
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            NimBusDeploymentPipeline.ExecutePlatformDeployAsync(nimbus.Resource, stepContext));
+
+        Assert.IsEmpty(runner.Invocations);
+        StringAssert.Contains(ex.Message, "sb-acme-dev", StringComparison.Ordinal);
+        StringAssert.Contains(ex.Message, "sb-legacy-custom", StringComparison.Ordinal);
+        StringAssert.Contains(ex.Message, "ServiceBusNamespaceName", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task ExecutePlatformDeployAsync_ProceedsWhenRecordedNamespaceMatchesIgnoringCase()
+    {
+        var builder = AppModel.CreatePublishBuilder("5.14.0", environment: "Development");
+        builder.Configuration["Azure:ResourceGroup"] = "rg-acme-dev";
+        var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType)
+            .WithAzureDeployment(o => o.ResourceNamePostfix = "blue");
+        var runner = new FakeCliRunner(exitCode: 0);
+        nimbus.Resource.CliRunner = runner;
+        nimbus.Resource.ResourceGroupTagReader = new FakeTagReader(
+            ResourceGroupTagReadResult.FromTags(new Dictionary<string, string>
+            {
+                ["NIMBUS-RESOURCE-NAME-POSTFIX"] = "BLUE",
+            }));
+
+        using var app = builder.Build();
+        var logger = new RecordingLogger();
+        var (stepContext, _) = CreateStepContext(builder, app.Services, logger);
+
+        await NimBusDeploymentPipeline.ExecutePlatformDeployAsync(nimbus.Resource, stepContext);
+
+        Assert.AreEqual(1, runner.Invocations.Count);
+        Assert.IsEmpty(logger.Warnings);
+    }
+
+    [TestMethod]
+    public async Task ExecutePlatformDeployAsync_ProceedsWhenExplicitServiceBusNamespaceOverridesRecordedTags()
+    {
+        var builder = AppModel.CreatePublishBuilder("5.14.0", environment: "Development");
+        builder.Configuration["Azure:ResourceGroup"] = "rg-acme-dev";
+        var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType)
+            .WithAzureDeployment(o => o.ServiceBusNamespaceName = "sb-explicit-new");
+        var runner = new FakeCliRunner(exitCode: 0);
+        nimbus.Resource.CliRunner = runner;
+        var reader = new FakeTagReader(
+            ResourceGroupTagReadResult.FromTags(new Dictionary<string, string>
+            {
+                ["nimbus-resource-name-postfix"] = "blue",
+                ["nimbus-service-bus-namespace"] = "sb-older",
+            }));
+        nimbus.Resource.ResourceGroupTagReader = reader;
+
+        using var app = builder.Build();
+        var (stepContext, _) = CreateStepContext(builder, app.Services);
+
+        await NimBusDeploymentPipeline.ExecutePlatformDeployAsync(nimbus.Resource, stepContext);
+
+        Assert.AreEqual(1, runner.Invocations.Count);
+        Assert.AreEqual(0, reader.CallCount, "Explicit ServiceBusNamespaceName wins over recorded tags, so no preflight read is needed.");
+    }
+
+    [TestMethod]
+    public async Task ExecutePlatformDeployAsync_ProceedsWhenCustomServiceBusResourceIsAttached()
+    {
+        var builder = AppModel.CreatePublishBuilder("5.14.0", environment: "Development");
+        builder.Configuration["Azure:ResourceGroup"] = "rg-acme-dev";
+        var customSb = builder.AddConnectionString("custom-sb");
+        var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType)
+            .WithServiceBus(customSb);
+        var runner = new FakeCliRunner(exitCode: 0);
+        nimbus.Resource.CliRunner = runner;
+        var reader = new FakeTagReader(
+            ResourceGroupTagReadResult.FromTags(new Dictionary<string, string>
+            {
+                ["nimbus-resource-name-postfix"] = "blue",
+            }));
+        nimbus.Resource.ResourceGroupTagReader = reader;
+
+        using var app = builder.Build();
+        var (stepContext, _) = CreateStepContext(builder, app.Services);
+
+        await NimBusDeploymentPipeline.ExecutePlatformDeployAsync(nimbus.Resource, stepContext);
+
+        Assert.AreEqual(1, runner.Invocations.Count);
+        Assert.AreEqual(0, reader.CallCount);
+    }
+
+    [TestMethod]
+    public async Task ExecutePlatformDeployAsync_ProceedsWithoutWarning_WhenResourceGroupOrTagsAreAbsent()
+    {
+        foreach (var result in new[]
+                 {
+                     ResourceGroupTagReadResult.NotFound,
+                     ResourceGroupTagReadResult.FromTags(new Dictionary<string, string>()),
+                     ResourceGroupTagReadResult.FromTags(new Dictionary<string, string> { ["env"] = "dev" }),
+                 })
+        {
+            var builder = AppModel.CreatePublishBuilder("5.14.0", environment: "Development");
+            builder.Configuration["Azure:ResourceGroup"] = "rg-acme-dev";
+            var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType);
+            var runner = new FakeCliRunner(exitCode: 0);
+            nimbus.Resource.CliRunner = runner;
+            nimbus.Resource.ResourceGroupTagReader = new FakeTagReader(result);
+
+            using var app = builder.Build();
+            var logger = new RecordingLogger();
+            var (stepContext, _) = CreateStepContext(builder, app.Services, logger);
+
+            await NimBusDeploymentPipeline.ExecutePlatformDeployAsync(nimbus.Resource, stepContext);
+
+            Assert.AreEqual(1, runner.Invocations.Count);
+            Assert.IsEmpty(logger.Warnings);
+        }
+    }
+
+    [TestMethod]
+    public async Task ExecutePlatformDeployAsync_LogsOneWarningAndProceeds_WhenTagsCannotBeReadOrAreInvalid()
+    {
+        var readers = new IResourceGroupTagReader[]
+        {
+            new FakeTagReader(ResourceGroupTagReadResult.Unavailable("Azure CLI ('az') was not found on PATH.")),
+            new FakeTagReader(ResourceGroupTagReadResult.Unavailable("Timed out reading resource group tags.")),
+            new FakeTagReader(new InvalidOperationException("AuthorizationFailed")),
+            new FakeTagReader(ResourceGroupTagReadResult.FromTags(new Dictionary<string, string> { ["nimbus-resource-name-postfix"] = "bad_tag!" })),
+        };
+
+        foreach (var reader in readers)
+        {
+            var builder = AppModel.CreatePublishBuilder("5.14.0", environment: "Development");
+            builder.Configuration["Azure:ResourceGroup"] = "rg-acme-dev";
+            var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType);
+            var runner = new FakeCliRunner(exitCode: 0);
+            nimbus.Resource.CliRunner = runner;
+            nimbus.Resource.ResourceGroupTagReader = reader;
+
+            using var app = builder.Build();
+            var logger = new RecordingLogger();
+            var (stepContext, _) = CreateStepContext(builder, app.Services, logger);
+
+            await NimBusDeploymentPipeline.ExecutePlatformDeployAsync(nimbus.Resource, stepContext);
+
+            Assert.AreEqual(1, runner.Invocations.Count);
+            Assert.AreEqual(1, logger.Warnings.Count, "Every read-error / invalid-tag case must log exactly one warning and continue.");
+            Assert.IsFalse(logger.Warnings[0].Contains("AuthorizationFailed", StringComparison.Ordinal), "Raw exception text must not be echoed into the warning.");
+        }
+    }
+
+    [TestMethod]
+    public async Task ExecutePlatformDeployAsync_StopsBeforeNbSetup_WhenExplicitPostfixDiffersFromRecordedTag()
+    {
+        var builder = AppModel.CreatePublishBuilder("5.14.0", environment: "Development");
+        builder.Configuration["Azure:ResourceGroup"] = "rg-acme-dev";
+        var nimbus = builder.AddNimBus("nimbus", PlatformAssembly, PlatformType)
+            .WithAzureDeployment(o => o.ResourceNamePostfix = "green");
+        var runner = new FakeCliRunner(exitCode: 0);
+        nimbus.Resource.CliRunner = runner;
+        nimbus.Resource.ResourceGroupTagReader = new FakeTagReader(
+            ResourceGroupTagReadResult.FromTags(new Dictionary<string, string>
+            {
+                ["nimbus-resource-name-postfix"] = "blue",
+            }));
+
+        using var app = builder.Build();
+        var (stepContext, _) = CreateStepContext(builder, app.Services);
+
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            NimBusDeploymentPipeline.ExecutePlatformDeployAsync(nimbus.Resource, stepContext));
+
+        Assert.IsEmpty(runner.Invocations);
+        StringAssert.Contains(ex.Message, "sb-acme-dev-green", StringComparison.Ordinal);
+        StringAssert.Contains(ex.Message, "sb-acme-dev-blue", StringComparison.Ordinal);
+        StringAssert.Contains(ex.Message, "ResourceNamePostfix", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void AzCliResourceGroupTagReader_ParseTagsJson_HandlesNullEmptyValidAndInvalidJson()
+    {
+        Assert.IsNull(AzCliResourceGroupTagReader.ParseTagsJson("").Tags);
+        Assert.IsNull(AzCliResourceGroupTagReader.ParseTagsJson("null").Tags);
+        Assert.IsNull(AzCliResourceGroupTagReader.ParseTagsJson("{}").Tags);
+
+        var valid = AzCliResourceGroupTagReader.ParseTagsJson("""{"nimbus-resource-name-postfix":"blue"}""");
+        Assert.IsNull(valid.Warning);
+        Assert.AreEqual("blue", valid.Tags!["NIMBUS-RESOURCE-NAME-POSTFIX"]);
+
+        var invalid = AzCliResourceGroupTagReader.ParseTagsJson("{not-json");
+        Assert.IsNull(invalid.Tags);
+        Assert.IsNotNull(invalid.Warning);
+    }
+
+    [TestMethod]
     [DataRow("Acme.Orders.Contracts.OrdersPlatform", "nimbus", "acme")]
     [DataRow("CrmErpDemo.Contracts.CrmErpPlatformConfiguration", "nimbus", "crmerpdemo")]
     [DataRow("OrdersPlatform", "nimbus", "orders")]
@@ -524,18 +759,55 @@ public sealed class NimBusPublishDeployTests
 
     private static (PipelineStepContext Context, FakeReportingStep ReportingStep) CreateStepContext(
         IDistributedApplicationBuilder builder,
-        IServiceProvider services)
+        IServiceProvider services,
+        ILogger? logger = null)
     {
         var model = new DistributedApplicationModel(builder.Resources);
         var executionContext = new DistributedApplicationExecutionContext(DistributedApplicationOperation.Publish);
         var reportingStep = new FakeReportingStep();
-        var pipelineContext = new PipelineContext(model, executionContext, services, NullLogger.Instance, CancellationToken.None);
+        var pipelineContext = new PipelineContext(model, executionContext, services, logger ?? NullLogger.Instance, CancellationToken.None);
         var stepContext = new PipelineStepContext
         {
             PipelineContext = pipelineContext,
             ReportingStep = reportingStep,
         };
         return (stepContext, reportingStep);
+    }
+
+    private sealed class FakeTagReader : IResourceGroupTagReader
+    {
+        private readonly ResourceGroupTagReadResult? _result;
+        private readonly Exception? _exception;
+
+        public FakeTagReader(ResourceGroupTagReadResult result) => _result = result;
+
+        public FakeTagReader(Exception exception) => _exception = exception;
+
+        public int CallCount { get; private set; }
+
+        public Task<ResourceGroupTagReadResult> ReadTagsAsync(string resourceGroup, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            if (_exception is not null)
+                return Task.FromException<ResourceGroupTagReadResult>(_exception);
+
+            return Task.FromResult(_result!);
+        }
+    }
+
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+                Warnings.Add(formatter(state, exception));
+        }
     }
 
     private sealed class FakeCliRunner(int exitCode, string[]? stdout = null, string[]? stderr = null) : INimBusCliRunner

@@ -112,6 +112,12 @@ public sealed class NimBusResource : Resource
     /// <summary>Optional test hook overriding how the deployment pipeline step invokes <c>nb setup</c>.</summary>
     internal INimBusCliRunner? CliRunner { get; set; }
 
+    /// <summary>Optional test hook overriding how the deployment pipeline reads resource group tags.</summary>
+    internal IResourceGroupTagReader? ResourceGroupTagReader { get; set; }
+
+    internal bool OwnsDefaultServiceBus =>
+        AzureServiceBus is { } azureServiceBus && DefaultServiceBusResources.Contains(azureServiceBus.Resource);
+
     /// <summary>
     /// Service Bus annotations attached to publish-mode endpoints, so a subsequent <c>WithServiceBus</c>
     /// swap can replace them cleanly.

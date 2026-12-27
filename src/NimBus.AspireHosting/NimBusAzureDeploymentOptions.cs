@@ -336,6 +336,9 @@ public sealed partial class NimBusAzureDeploymentOptions
     internal bool ResolveEffectiveCreateNetwork(NimBusStoreProvider effectiveStorageProvider) =>
         CreateNetwork ?? (effectiveStorageProvider == NimBusStoreProvider.SqlServer);
 
+    internal bool HasExplicitServiceBusNamespace(IConfiguration configuration) =>
+        FirstNonWhiteSpace(ServiceBusNamespaceName, configuration[$"{ConfigurationPrefix}:ServiceBusNamespaceName"]) is not null;
+
     internal string ResolveEffectiveServiceBusNamespace(
         IConfiguration configuration,
         string platformType,

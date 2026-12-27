@@ -2,7 +2,10 @@
 #pragma warning disable ASPIREPIPELINES002
 #pragma warning disable ASPIREPIPELINES003
 
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Azure;
@@ -13,6 +16,143 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace NimBus.AspireHosting;
+
+/// <summary>Result of reading resource group tags before invoking <c>nb setup</c>.</summary>
+internal sealed record ResourceGroupTagReadResult(
+    IReadOnlyDictionary<string, string>? Tags,
+    string? Warning = null)
+{
+    internal static ResourceGroupTagReadResult NotFound { get; } = new((IReadOnlyDictionary<string, string>?)null);
+
+    internal static ResourceGroupTagReadResult FromTags(IReadOnlyDictionary<string, string> tags) => new(tags);
+
+    internal static ResourceGroupTagReadResult Unavailable(string warning) => new(null, warning);
+}
+
+/// <summary>Reads Azure resource group tags so the deployment step can detect namespace mismatches before running <c>nb setup</c>.</summary>
+internal interface IResourceGroupTagReader
+{
+    Task<ResourceGroupTagReadResult> ReadTagsAsync(string resourceGroup, CancellationToken cancellationToken);
+}
+
+internal sealed class AzCliResourceGroupTagReader : IResourceGroupTagReader
+{
+    internal static readonly AzCliResourceGroupTagReader Shared = new();
+    private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(15);
+
+    public async Task<ResourceGroupTagReadResult> ReadTagsAsync(string resourceGroup, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(resourceGroup)
+            || resourceGroup.Any(static ch => ch is '\r' or '\n' || (OperatingSystem.IsWindows() && "\"&|<>^%!".Contains(ch, StringComparison.Ordinal))))
+        {
+            return ResourceGroupTagReadResult.Unavailable("Resource group name contains unsupported characters.");
+        }
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = OperatingSystem.IsWindows() ? "az.cmd" : "az",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var arg in new[] { "group", "show", "--name", resourceGroup, "--query", "tags", "-o", "json" })
+            startInfo.ArgumentList.Add(arg);
+
+        using var process = new Process { StartInfo = startInfo };
+        var stdout = new StringBuilder();
+        var stderr = new StringBuilder();
+        process.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is not null) stdout.AppendLine(e.Data);
+        };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not null) stderr.AppendLine(e.Data);
+        };
+
+        try
+        {
+            if (!process.Start())
+                return ResourceGroupTagReadResult.Unavailable("Could not start Azure CLI to read resource group tags.");
+        }
+        catch (Exception ex) when (ex is Win32Exception or FileNotFoundException)
+        {
+            return ResourceGroupTagReadResult.Unavailable("Azure CLI ('az') was not found on PATH.");
+        }
+
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(ReadTimeout);
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            TryKillProcess(process);
+            return ResourceGroupTagReadResult.Unavailable("Timed out reading resource group tags.");
+        }
+        catch (OperationCanceledException)
+        {
+            TryKillProcess(process);
+            throw;
+        }
+
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            if (stderr.ToString().Contains("ResourceGroupNotFound", StringComparison.OrdinalIgnoreCase))
+                return ResourceGroupTagReadResult.NotFound;
+
+            return ResourceGroupTagReadResult.Unavailable($"Azure CLI exited with code {process.ExitCode}.");
+        }
+
+        return ParseTagsJson(stdout.ToString());
+    }
+
+    internal static ResourceGroupTagReadResult ParseTagsJson(string json)
+    {
+        var trimmed = json.Trim();
+        if (trimmed.Length == 0 || string.Equals(trimmed, "null", StringComparison.OrdinalIgnoreCase))
+            return ResourceGroupTagReadResult.NotFound;
+
+        try
+        {
+            var raw = JsonSerializer.Deserialize<Dictionary<string, string?>>(trimmed);
+            if (raw is null || raw.Count == 0)
+                return ResourceGroupTagReadResult.NotFound;
+
+            var tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in raw)
+            {
+                if (value is not null)
+                    tags[key] = value;
+            }
+
+            return ResourceGroupTagReadResult.FromTags(tags);
+        }
+        catch (JsonException)
+        {
+            return ResourceGroupTagReadResult.Unavailable("Resource group tags could not be parsed as JSON.");
+        }
+    }
+
+    private static void TryKillProcess(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+            // Best-effort cleanup on timeout or cancellation.
+        }
+    }
+}
 
 /// <summary>Executes an external CLI process for the NimBus deployment pipeline step.</summary>
 internal interface INimBusCliRunner
@@ -220,6 +360,8 @@ internal static partial class NimBusDeploymentPipeline
             location,
             identityPassword);
 
+        await VerifyRecordedNamespaceAsync(resource, options, configuration, invocation, context.Logger, ct).ConfigureAwait(false);
+
         var deployTask = await context.ReportingStep.CreateTaskAsync(
             $"Deploying NimBus platform ({invocation.SolutionId}-{invocation.Environment})",
             ct).ConfigureAwait(false);
@@ -334,6 +476,89 @@ internal static partial class NimBusDeploymentPipeline
             return null;
         }
     }
+
+    private const string PostfixTag = "nimbus-resource-name-postfix";
+    private const string ServiceBusNamespaceTag = "nimbus-service-bus-namespace";
+
+    private static async Task VerifyRecordedNamespaceAsync(
+        NimBusResource resource,
+        NimBusAzureDeploymentOptions options,
+        IConfiguration configuration,
+        NimBusSetupInvocation invocation,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        if (!resource.OwnsDefaultServiceBus || options.HasExplicitServiceBusNamespace(configuration))
+            return;
+
+        var tagReader = resource.ResourceGroupTagReader
+            ?? (resource.CliRunner is null ? AzCliResourceGroupTagReader.Shared : null);
+        if (tagReader is null)
+            return;
+
+        ResourceGroupTagReadResult readResult;
+        try
+        {
+            readResult = await tagReader.ReadTagsAsync(invocation.ResourceGroup, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogTagReadSkipped(logger, invocation.ResourceGroup, "Could not read resource group tags before deployment.");
+            return;
+        }
+
+        if (readResult.Warning is { } warning)
+        {
+            LogTagReadSkipped(logger, invocation.ResourceGroup, warning);
+            return;
+        }
+
+        if (readResult.Tags is null || readResult.Tags.Count == 0)
+            return;
+
+        var tags = new Dictionary<string, string>(readResult.Tags, StringComparer.OrdinalIgnoreCase);
+        string? recordedNamespace = null;
+        string? optionHint = null;
+
+        if (tags.TryGetValue(ServiceBusNamespaceTag, out var rawNamespace) && !string.IsNullOrWhiteSpace(rawNamespace))
+        {
+            recordedNamespace = rawNamespace.Trim();
+            optionHint = $"WithAzureDeployment(o => o.ServiceBusNamespaceName = \"{recordedNamespace}\") or configuration '{NimBusAzureDeploymentOptions.ConfigurationPrefix}:ServiceBusNamespaceName'";
+        }
+        else if (tags.TryGetValue(PostfixTag, out var rawPostfix) && !string.IsNullOrWhiteSpace(rawPostfix))
+        {
+            string? recordedPostfix;
+            try
+            {
+                recordedPostfix = NimBusAzureDeploymentOptions.NormalizePostfix(rawPostfix);
+            }
+            catch (InvalidOperationException)
+            {
+                LogTagReadSkipped(logger, invocation.ResourceGroup, "The recorded resource-name postfix tag is invalid.");
+                return;
+            }
+
+            if (recordedPostfix is not null)
+            {
+                recordedNamespace = NimBusAzureDeploymentOptions.BuildServiceBusNamespace(invocation.SolutionId, invocation.Environment, recordedPostfix);
+                optionHint = $"WithAzureDeployment(o => o.ResourceNamePostfix = \"{recordedPostfix}\") or configuration '{NimBusAzureDeploymentOptions.ConfigurationPrefix}:ResourceNamePostfix'";
+            }
+        }
+
+        if (recordedNamespace is null || string.Equals(recordedNamespace, invocation.ServiceBusNamespace, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        throw new InvalidOperationException(
+            $"Resource group '{invocation.ResourceGroup}' already records NimBus Service Bus namespace '{recordedNamespace}', " +
+            $"but Aspire modeled '{invocation.ServiceBusNamespace}'. " +
+            "Stopping before running 'nb setup' so Aspire does not bind endpoints to a different namespace. " +
+            $"Set {optionHint} and deploy again.");
+    }
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Skipping Service Bus namespace preflight check for resource group '{ResourceGroup}': {Reason} Continuing deployment.")]
+    private static partial void LogTagReadSkipped(ILogger logger, string resourceGroup, string reason);
 
     [LoggerMessage(
         Level = LogLevel.Information,
