@@ -67,7 +67,7 @@ export default function ResubmitEditor({
         <div className="mb-4">
           <div className="mb-2 text-sm font-medium">Original event:</div>
           <pre className="max-h-96 overflow-auto rounded-sm bg-muted p-4 font-mono text-sm">
-            {original || "The stored payload is not available."}
+            {original}
           </pre>
         </div>
         <div className="mb-4">
@@ -120,10 +120,7 @@ export default function ResubmitEditor({
         <Button variant="outline" onClick={onClose} disabled={busy}>
           Close
         </Button>
-        <Button
-          onClick={() => void submit()}
-          disabled={busy || stale || !content.trim()}
-        >
+        <Button onClick={() => void submit()} disabled={busy || stale}>
           {busy ? "Resubmitting..." : "Resubmit"}
         </Button>
       </ModalFooter>

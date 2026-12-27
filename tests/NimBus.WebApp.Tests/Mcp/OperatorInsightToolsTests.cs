@@ -277,19 +277,7 @@ public class OperatorInsightToolsTests
         _events.On(nameof(IEventApiController.GetEventDetailsIdAsync), _ => Ok(new EventDetails
         {
             FailedMessage = new Message { MessageId = lastMessageId, ErrorContent = new MessageErrorContent { ErrorText = "boom" } },
-            // Distinct from GetEventIdAsync so returning the originating payload fails the test.
-            OriginatingMessage = new Message { MessageId = "original", EventTypeId = "CustomerChanged", EventContent = "{\"originating\":\"stale\"}" },
-        }));
-        _events.On(nameof(IEventApiController.GetEventIdAsync), _ => Ok(new Event
-        {
-            EventId = eventId,
-            ResolutionStatus = "Failed",
-            LastMessageId = lastMessageId,
-            EventTypeId = "CustomerChanged",
-            MessageContent = new MessageContent
-            {
-                EventContent = new EventContent { EventTypeId = "CustomerChanged", EventJson = PayloadJson },
-            },
+            OriginatingMessage = new Message { MessageId = "original", EventTypeId = "CustomerChanged", EventContent = PayloadJson },
         }));
     }
 

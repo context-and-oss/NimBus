@@ -90,24 +90,4 @@ describe("ResubmitEditor", () => {
         .disabled,
     ).toBe(true);
   });
-
-  it("refuses to submit an empty payload when no stored payload is available", () => {
-    const onSubmit = vi.fn();
-    render(
-      <ResubmitEditor
-        eventTypeId="Order"
-        eventTypes={[]}
-        payload={undefined}
-        onClose={vi.fn()}
-        onSubmit={onSubmit}
-      />,
-    );
-    expect(screen.getByText("The stored payload is not available.")).toBeDefined();
-    const submit = screen.getByRole("button", {
-      name: "Resubmit",
-    }) as HTMLButtonElement;
-    expect(submit.disabled).toBe(true);
-    fireEvent.click(submit);
-    expect(onSubmit).not.toHaveBeenCalled();
-  });
 });

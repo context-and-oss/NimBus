@@ -7,10 +7,8 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using NimBus.Core;
 using NimBus.Core.Messages;
-using NimBus.Core.Messages.PII;
 using NimBus.Manager;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
@@ -135,101 +133,6 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
     }
 
     /// <summary>
-    /// Selects the message whose event payload belongs to <paramref name="target"/> under
-    /// <paramref name="endpointId"/>. Uses the parent-aware path only for an ordinary
-    /// (non-dead-lettered, non-CloudEvents, non-handoff) failure/unsupported/deferral response
-    /// with a real parent id, usable JSON, and an unambiguous event type; everything else keeps
-    /// the request → parked hand-off → target rule unchanged.
-    /// </summary>
-    internal static MessageEntity ResolvePayloadSource(
-        MessageEntity target, IEnumerable<MessageEntity> history, string endpointId, UnresolvedEvent? row = null)
-    {
-        ArgumentNullException.ThrowIfNull(target);
-        ArgumentNullException.ThrowIfNull(history);
-
-        var all = history as IReadOnlyList<MessageEntity> ?? history.ToList();
-        var scoped = all.Where(m => IsRecordedUnder(m, endpointId)).ToList();
-
-        if (TryResolveParentAwareSource(target, row, all, scoped, endpointId) is { } parentAware)
-            return parentAware;
-
-        return LatestRequestMessageWithPayload(scoped, endpointId)
-            ?? scoped.Where(m => m.MessageType == MessageType.PendingHandoffResponse
-                    && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson))
-                .OrderByDescending(m => m.EnqueuedTimeUtc)
-                .FirstOrDefault()
-            ?? target;
-    }
-
-    private static MessageEntity? TryResolveParentAwareSource(
-        MessageEntity target, UnresolvedEvent? row, IReadOnlyList<MessageEntity> all,
-        IReadOnlyList<MessageEntity> scoped, string endpointId)
-    {
-        if (target.MessageType is not (MessageType.ErrorResponse or MessageType.UnsupportedResponse or MessageType.DeferralResponse)
-            || string.IsNullOrWhiteSpace(target.ParentMessageId)
-            || string.Equals(target.ParentMessageId, NimBus.Core.Messages.Constants.Self, StringComparison.OrdinalIgnoreCase)
-            || string.IsNullOrEmpty(target.EventId) || string.IsNullOrEmpty(target.SessionId)
-            || string.IsNullOrEmpty(target.EndpointId)
-            || !string.Equals(target.EndpointId, endpointId, StringComparison.OrdinalIgnoreCase)
-            || HasDeadLetterOrCloudEvents(target, row)
-            || !IsUsableEventJson(target.MessageContent?.EventContent?.EventJson)
-            || !TryGetUnambiguousEventType(target, requireHeader: true, out var targetType)
-            || scoped.Any(m => m.MessageType is MessageType.PendingHandoffResponse
-                or MessageType.HandoffCompletedRequest or MessageType.HandoffFailedRequest))
-            return null;
-
-        var byParentId = all.Where(m => string.Equals(m.MessageId, target.ParentMessageId, StringComparison.Ordinal)).ToList();
-        if (byParentId.Count == 0)
-            return target;
-
-        return byParentId.FirstOrDefault(m =>
-            string.Equals(m.EventId, target.EventId, StringComparison.Ordinal)
-            && !string.IsNullOrEmpty(m.EndpointId)
-            && string.Equals(m.EndpointId, endpointId, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(m.SessionId, target.SessionId, StringComparison.Ordinal)
-            && PayloadCarryingRequestTypes.Contains(m.MessageType)
-            && IsUsableEventJson(m.MessageContent?.EventContent?.EventJson)
-            && TryGetUnambiguousEventType(m, requireHeader: false, out var parentType)
-            && string.Equals(parentType, targetType, StringComparison.Ordinal));
-    }
-
-    private static bool HasDeadLetterOrCloudEvents(MessageEntity m, UnresolvedEvent? row) =>
-        m.DeadLetterReason is not null || m.DeadLetterErrorDescription is not null
-        || m.CloudEventId is not null || m.CloudEventSource is not null
-        || m.CloudEventType is not null || m.CloudEventSubject is not null
-        || (row is not null && (row.DeadLetterReason is not null || row.DeadLetterErrorDescription is not null
-            || row.CloudEventId is not null || row.CloudEventSource is not null
-            || row.CloudEventType is not null || row.CloudEventSubject is not null));
-
-    internal static bool TryGetUnambiguousEventType(MessageEntity message, bool requireHeader, out string eventTypeId)
-    {
-        var header = string.IsNullOrWhiteSpace(message.EventTypeId) ? null : message.EventTypeId;
-        var body = string.IsNullOrWhiteSpace(message.MessageContent?.EventContent?.EventTypeId)
-            ? null : message.MessageContent.EventContent.EventTypeId;
-        if ((requireHeader && header is null)
-            || (header is not null && body is not null && !string.Equals(header, body, StringComparison.Ordinal)))
-        {
-            eventTypeId = string.Empty;
-            return false;
-        }
-        eventTypeId = header ?? body ?? string.Empty;
-        return eventTypeId.Length > 0;
-    }
-
-    private static bool IsUsableEventJson(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json)
-            || json.Contains(EventJsonMasker.UnknownTypeMarker, StringComparison.Ordinal)
-            || json.Contains(EventJsonMasker.InvalidJsonMarker, StringComparison.Ordinal)
-            || json.Contains(ErrorTextScrubber.UnverifiedMarker, StringComparison.Ordinal)
-            || json.Contains(ErasureRules.AuditTruncationSuffix, StringComparison.Ordinal)
-            || json.Contains("...[TRUNCATED]...", StringComparison.Ordinal))
-            return false;
-        try { return JObject.Parse(json).Property(EventJsonMasker.PiiMaskedMarker, StringComparison.Ordinal) is null; }
-        catch (Exception) { return false; }
-    }
-
-    /// <summary>
     /// The latest request message recorded under <paramref name="endpointId"/> that still carries
     /// the event payload: the original EventRequest, or a later
     /// Resubmission/Retry/Continuation/ProcessDeferredRequest.
@@ -243,15 +146,16 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
             .FirstOrDefault();
 
     /// <summary>
-    /// The payload <paramref name="target"/> was last sent with, resolved by
-    /// <see cref="ResolvePayloadSource"/>.
+    /// The payload <paramref name="target"/> was last sent with: the latest request message in its
+    /// history that carries one, otherwise the target message's own.
     /// </summary>
     internal static async Task<string?> StoredPayloadAsync(IMessageTrackingStore store, OperatorCommandTarget target)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(target);
         var history = await store.GetEventHistory(target.EventId).ConfigureAwait(false);
-        return ResolvePayloadSource(target.Message, history, target.EndpointId, target.Row).MessageContent?.EventContent?.EventJson;
+        return LatestRequestMessageWithPayload(history, target.EndpointId)?.MessageContent?.EventContent?.EventJson
+            ?? target.Message.MessageContent?.EventContent?.EventJson;
     }
 
     /// <inheritdoc/>
@@ -354,21 +258,34 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         ArgumentNullException.ThrowIfNull(context);
         var message = target.Message;
 
+        // Resubmit must replay the original event payload. For a failed hand-off the latest
+        // message is the terminal ErrorResponse, whose content carries no usable event JSON, so
+        // source the payload (and, when missing, the event type) from the latest REQUEST message
+        // that carries it. A CloudEvent may be stored without native EventContent; the
+        // subscriber's PendingHandoffResponse preserves the validated event JSON it parked.
+        // Only what was recorded under the target endpoint: another endpoint can put a request
+        // with this event id into the history, and its payload must not be the one replayed.
         var history = (await _store.GetEventHistory(target.EventId)).ToList();
-        var payloadSource = ResolvePayloadSource(message, history, target.EndpointId, target.Row);
+        var latestRequest = LatestRequestMessageWithPayload(history, target.EndpointId);
+        var parkedPayload = history
+            .Where(m => IsRecordedUnder(m, target.EndpointId)
+                && m.MessageType == MessageType.PendingHandoffResponse
+                && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson))
+            .OrderByDescending(m => m.EnqueuedTimeUtc)
+            .FirstOrDefault();
+        var requestMessage = latestRequest ?? parkedPayload ?? message;
 
         var eventTypeId = message.EventTypeId;
         if (string.IsNullOrEmpty(eventTypeId))
         {
-            var typeSource = ReferenceEquals(payloadSource, message)
-                ? await OriginatingMessageOrRowAsync(target)
-                : payloadSource;
+            var typeSource = latestRequest ?? parkedPayload
+                ?? await OriginatingMessageOrRowAsync(target);
             eventTypeId = !string.IsNullOrWhiteSpace(typeSource.EventTypeId)
                 ? typeSource.EventTypeId
                 : typeSource.MessageContent?.EventContent?.EventTypeId!;
         }
 
-        var eventJson = payloadSource.MessageContent?.EventContent?.EventJson!;
+        var eventJson = requestMessage.MessageContent?.EventContent?.EventJson!;
         return await RunAsync(target, context, MessageAuditType.Resubmit, eventTypeId, Describe(target, context),
             () => context.Journal is { } journal && _managerClient is IManagerCommandClient commands
                 ? commands.Resubmit(message, target.EndpointId, eventTypeId, eventJson, journal.CommandMessageId)
@@ -705,7 +622,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         return MessageEntityFromUnresolvedEvent(hit.Event);
     }
 
-    internal static MessageEntity MessageEntityFromUnresolvedEvent(UnresolvedEvent e) => new()
+    private static MessageEntity MessageEntityFromUnresolvedEvent(UnresolvedEvent e) => new()
     {
         EventId = e.EventId,
         MessageId = e.LastMessageId!,
@@ -728,10 +645,6 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         DeadLetterErrorDescription = e.DeadLetterErrorDescription!,
         QueueTimeMs = e.QueueTimeMs,
         ProcessingTimeMs = e.ProcessingTimeMs,
-        CloudEventId = e.CloudEventId,
-        CloudEventSource = e.CloudEventSource,
-        CloudEventType = e.CloudEventType,
-        CloudEventSubject = e.CloudEventSubject,
     };
 
     // Generic external-ticket reference: a sane cross-tool subset (Jira keys, ServiceNow INC

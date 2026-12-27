@@ -99,57 +99,24 @@ public partial class EventImplementation
             var result = Mapper.EventFromMessageStoreEvent(unresolvedEvent);
             await EventRowEnrichment.AttachAsync(messageStore, logger, result.EndpointId ?? endpoint, [result]);
 
-            var effectiveEndpoint = result.EndpointId ?? endpoint;
-            var failClosedMasking = false;
-            string? selectedType = null;
-
-            if (OperatorCommandCoordinator.IsActionable(unresolvedEvent, OperatorChannel.WebApp))
+            // The Payload shown on the detail page must be the inbound *event
+            // request* — the original EventRequest, or the latest
+            // ResubmissionRequest if the event was resubmitted — never a
+            // ResolutionResponse (which carries the handler's result, e.g. an
+            // imported record id) or a handoff control message. The endpoint
+            // container stores the *last* message's content, which for
+            // completed/settled events is the resolution response, so resolve
+            // the request payload from the full message history instead.
+            var requestJson = await GetLatestEventRequestPayload(id, result.EndpointId ?? endpoint);
+            if (!string.IsNullOrEmpty(requestJson))
             {
-                var source = await ResolveActionablePayloadAsync(unresolvedEvent, effectiveEndpoint);
-                var selectedJson = source?.MessageContent?.EventContent?.EventJson;
-                if (!string.IsNullOrEmpty(selectedJson))
-                {
-                    result.MessageContent ??= new ManagementApi.MessageContent();
-                    result.MessageContent.EventContent ??= new ManagementApi.EventContent();
-                    result.MessageContent.EventContent.EventJson = selectedJson;
-
-                    var bodyType = string.IsNullOrWhiteSpace(source!.MessageContent?.EventContent?.EventTypeId)
-                        ? null : source.MessageContent.EventContent.EventTypeId;
-                    var headerType = string.IsNullOrWhiteSpace(source.EventTypeId) ? null : source.EventTypeId;
-                    selectedType = bodyType ?? headerType;
-                    result.MessageContent.EventContent.EventTypeId = selectedType;
-
-                    // If the chosen message's type and the row's type differ or either is missing,
-                    // treat the type as unknown when masking for callers without PiiReader.
-                    failClosedMasking = !(OperatorCommandCoordinator.TryGetUnambiguousEventType(source, requireHeader: false, out var sourceType)
-                        && !string.IsNullOrWhiteSpace(result.EventTypeId)
-                        && string.Equals(sourceType, result.EventTypeId, StringComparison.OrdinalIgnoreCase));
-                }
-                else if (result.MessageContent?.EventContent is not null)
-                {
-                    // Selection failed or found no payload: show nothing rather than a terminal guess.
-                    result.MessageContent.EventContent.EventJson = null;
-                }
-            }
-            else
-            {
-                var requestJson = await GetLatestEventRequestPayload(id, effectiveEndpoint);
-                if (!string.IsNullOrEmpty(requestJson))
-                {
-                    result.MessageContent ??= new ManagementApi.MessageContent();
-                    result.MessageContent.EventContent ??= new ManagementApi.EventContent();
-                    result.MessageContent.EventContent.EventJson = requestJson;
-                }
+                result.MessageContent ??= new ManagementApi.MessageContent();
+                result.MessageContent.EventContent ??= new ManagementApi.EventContent();
+                result.MessageContent.EventContent.EventJson = requestJson;
             }
 
             if (!await authorizationService.CanReadPiiAsync())
-            {
-                if (failClosedMasking && result.MessageContent?.EventContent is not null)
-                    result.MessageContent.EventContent.EventTypeId = null;
                 await payloadRedaction.RedactAsync([result], messageStore);
-                if (failClosedMasking && result.MessageContent?.EventContent is not null)
-                    result.MessageContent.EventContent.EventTypeId = selectedType;
-            }
 
             return result;
         }
@@ -430,25 +397,6 @@ public partial class EventImplementation
         catch (EndpointNotFoundException)
         {
             return new NotFoundObjectResult($"Endpoint container '{endpointId}' not found in database");
-        }
-    }
-
-    private async Task<MessageEntity?> ResolveActionablePayloadAsync(UnresolvedEvent unresolvedEvent, string endpointId)
-    {
-        try
-        {
-            var history = (await messageStore.GetEventHistory(unresolvedEvent.EventId)).ToList();
-            var target = history.FirstOrDefault(m =>
-                    string.Equals(m.MessageId, unresolvedEvent.LastMessageId, StringComparison.Ordinal)
-                    && string.Equals(m.EventId, unresolvedEvent.EventId, StringComparison.Ordinal)
-                    && OperatorCommandCoordinator.IsRecordedUnder(m, endpointId))
-                ?? OperatorCommandCoordinator.MessageEntityFromUnresolvedEvent(unresolvedEvent);
-            return OperatorCommandCoordinator.ResolvePayloadSource(target, history, endpointId, unresolvedEvent);
-        }
-        catch (Exception e)
-        {
-            LogGetLatestEventRequestPayloadFailedForEventId(logger, e, ForLog(unresolvedEvent.EventId));
-            return null;
         }
     }
 

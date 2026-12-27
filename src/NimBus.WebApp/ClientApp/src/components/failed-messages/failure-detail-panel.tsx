@@ -171,8 +171,8 @@ export default function FailureDetailPanel({
   const fullPage = `/Message/Index/${endpointId}/${eventId}/0?from=failed`;
   const blockedTotal = data?.blocked?.total ?? 0;
   const rawPayload =
-    event?.messageContent?.eventContent?.eventJson ||
-    getResubmitPayload(data?.history);
+    getResubmitPayload(data?.history) ??
+    event?.messageContent?.eventContent?.eventJson;
   const payload = rawPayload ? prettyJson(rawPayload) : undefined;
   const canAct =
     hasWriteAccess &&
@@ -425,10 +425,7 @@ export default function FailureDetailPanel({
       {editorOpen && (
         <ResubmitEditor
           payload={rawPayload}
-          eventTypeId={
-            event?.messageContent?.eventContent?.eventTypeId ||
-            event?.eventTypeId
-          }
+          eventTypeId={event?.eventTypeId}
           eventTypes={eventTypes}
           onClose={() => setEditorOpen(false)}
           onSubmit={resubmitWithChanges}

@@ -266,17 +266,9 @@ public sealed partial class OperatorMessageTools
 
             if (includePayload)
             {
-                var fullEvent = await _queries.GetEventAsync(endpoint, id).ConfigureAwait(false);
-                if (!found.Owns(fullEvent.EventId))
-                    throw OperatorToolErrors.MessageNotFound(endpoint, id);
-
-                var json = fullEvent.MessageContent?.EventContent?.EventJson;
-                if (string.IsNullOrEmpty(json))
-                    throw OperatorToolErrors.SourceUnavailable($"The payload for message '{id}' on endpoint '{endpoint}' is not available.");
-
-                var payloadEventTypeId = fullEvent.MessageContent?.EventContent?.EventTypeId ?? fullEvent.EventTypeId ?? tracked.EventTypeId;
+                var json = details.OriginatingMessage?.EventContent ?? tracked.MessageContent?.EventContent?.EventJson;
                 var (text, truncated) = OperatorProjection.Truncate(json, MaxPayloadLength);
-                payload = new PayloadInfo(payloadEventTypeId, text, truncated);
+                payload = new PayloadInfo(details.OriginatingMessage?.EventTypeId ?? tracked.EventTypeId, text, truncated);
                 if (_logger.IsEnabled(LogLevel.Information))
                 {
                     var caller = CallerKey();

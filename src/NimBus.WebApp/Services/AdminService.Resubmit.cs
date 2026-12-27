@@ -187,9 +187,19 @@ public partial class AdminService
         };
     }
 
-    // Whether ResubmitAsync has a payload to replay for the target, using the shared rule.
-    private async Task<bool> HasReplayablePayloadAsync(OperatorCommandTarget target) =>
-        !string.IsNullOrEmpty(await OperatorCommandCoordinator.StoredPayloadAsync(_messageStore, target));
+    // Whether ResubmitAsync has a payload to replay for the target: the latest request message
+    // with event JSON, otherwise the latest PendingHandoffResponse with event JSON, otherwise the
+    // target message's own. Only messages recorded under the target endpoint count.
+    private async Task<bool> HasReplayablePayloadAsync(OperatorCommandTarget target)
+    {
+        if (!string.IsNullOrEmpty(await OperatorCommandCoordinator.StoredPayloadAsync(_messageStore, target)))
+            return true;
+
+        var history = await _messageStore.GetEventHistory(target.EventId);
+        return history.Any(m => OperatorCommandCoordinator.IsRecordedUnder(m, target.EndpointId)
+            && m.MessageType == NimBus.Core.Messages.MessageType.PendingHandoffResponse
+            && !string.IsNullOrEmpty(m.MessageContent?.EventContent?.EventJson));
+    }
 
     private static string DescribeResubmitRefusal(OperatorCommandResult result) => result.Detail ?? result.Status switch
     {
