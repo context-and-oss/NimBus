@@ -133,8 +133,12 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
         // Delivery 2: recovers and unblocks + sends ResolutionResponse, then crashes during CompleteAsync
         // (after sending the resolution, before settling the broker delivery).
         harness.Session.CompleteException = new ServiceBusException("lock lost on complete", ServiceBusFailureReason.SessionLockLost);
-        await harness.DeliverScheduledRetryToSubscriber(scheduledRetry, "retry-1");
+        var secondDelivery = await harness.DeliverScheduledRetryToSubscriber(scheduledRetry, "retry-1");
         harness.Session.CompleteException = null;
+
+        Assert.AreEqual(1, harness.Session.CompleteAttempts, "Second delivery must have attempted broker completion.");
+        Assert.IsFalse(secondDelivery.WasCompleted, "Second delivery must not have completed after SessionLockLost.");
+        Assert.IsTrue(secondDelivery.WasAbandoned, "Second delivery must be abandoned after SessionLockLost on CompleteAsync.");
 
         var recoveredResolution = harness.Sender.DequeueSingle(MessageType.ResolutionResponse);
         await harness.DeliverFromEndpointToResolver(recoveredResolution, "retry-recovered-rsp-1");
@@ -159,6 +163,95 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
         Assert.AreEqual(2, harness.HandlerCalls, "Handler must still have run only once after the initial failure.");
         Assert.IsTrue(thirdDelivery.WasCompleted);
         Assert.AreEqual(ResolutionStatus.Completed, (await harness.Store.GetEvent(Endpoint, EventId))!.ResolutionStatus);
+    }
+
+    [TestMethod]
+    public async Task Recovered_retry_resolution_arriving_after_operator_skip_keeps_event_Skipped()
+    {
+        var attempt = 0;
+        var harness = CreateHarness(_ =>
+        {
+            attempt++;
+            if (attempt == 1)
+                throw new InvalidOperationException("transient downstream outage");
+            return Task.CompletedTask;
+        });
+
+        // 1. Initial failure blocks the session and schedules RetryRequest.
+        var eventRequest = CreateEventRequest("req-1");
+        await harness.DeliverToResolver(eventRequest, PublisherEndpoint, "req-1");
+        await harness.DeliverToSubscriber(eventRequest, "req-1");
+
+        var errorResponse = harness.Sender.DequeueSingle(MessageType.ErrorResponse);
+        var scheduledRetry = harness.Sender.DequeueSingle(MessageType.RetryRequest);
+        await harness.DeliverFromEndpointToResolver(errorResponse, "err-rsp-1");
+        Assert.AreEqual(ResolutionStatus.Failed, (await harness.Store.GetEvent(Endpoint, EventId))!.ResolutionStatus);
+
+        // 2. First delivery of retry-1 succeeds, records its inbox receipt, and crashes before UnblockSession.
+        harness.Session.SetStateException = new ServiceBusException("lock lost", ServiceBusFailureReason.SessionLockLost);
+        await harness.DeliverScheduledRetryToSubscriber(scheduledRetry, "retry-1");
+        harness.Session.SetStateException = null;
+
+        // 3. Redelivery of retry-1 recovers and emits ResolutionResponse, which is delayed in flight.
+        await harness.DeliverScheduledRetryToSubscriber(scheduledRetry, "retry-1");
+        var delayedRecoveredResolution = harness.Sender.DequeueSingle(MessageType.ResolutionResponse);
+        Assert.AreEqual(1, delayedRecoveredResolution.RetryCount);
+        Assert.AreEqual(Constants.RetryId, delayedRecoveredResolution.OriginatingFrom);
+
+        // 4. Before that recovered resolution lands at the Resolver, an operator skips the event.
+        var skipRequest = new Message
+        {
+            MessageId = "skip-req-1",
+            CorrelationId = "err-rsp-1",
+            EventId = EventId,
+            SessionId = SessionId,
+            To = Endpoint,
+            From = Constants.ManagerId,
+            OriginatingFrom = Constants.ManagerId,
+            OriginatingMessageId = "req-1",
+            ParentMessageId = "err-rsp-1",
+            EventTypeId = "OrderPlaced",
+            MessageType = MessageType.SkipRequest,
+            MessageContent = new MessageContent(),
+        };
+        await harness.DeliverToResolver(skipRequest, Constants.ManagerId, "skip-req-1");
+        await harness.DeliverToSubscriber(skipRequest, "skip-req-1");
+
+        var skipResponse = harness.Sender.DequeueSingle(MessageType.SkipResponse);
+        // Real operator SkipResponse carries an empty MessageContent (no Reason); add a synthetic
+        // reason here only so the test can also assert that an existing Skip row's Reason is
+        // preserved alongside its LastMessageId.
+        var skipWithReason = new Message
+        {
+            To = skipResponse.To,
+            CorrelationId = skipResponse.CorrelationId,
+            SessionId = skipResponse.SessionId,
+            EventId = skipResponse.EventId,
+            OriginatingMessageId = skipResponse.OriginatingMessageId,
+            ParentMessageId = skipResponse.ParentMessageId,
+            OriginatingFrom = skipResponse.OriginatingFrom,
+            EventTypeId = skipResponse.EventTypeId,
+            MessageType = MessageType.SkipResponse,
+            MessageContent = new MessageContent
+            {
+                ErrorContent = new ErrorContent { ErrorText = "Skipped by operator" },
+            },
+        };
+        await harness.DeliverFromEndpointToResolver(skipWithReason, "skip-rsp-1");
+        Assert.AreEqual(ResolutionStatus.Skipped, (await harness.Store.GetEvent(Endpoint, EventId))!.ResolutionStatus);
+
+        // 5. The delayed recovered ResolutionResponse now arrives at the Resolver: the row must
+        //    stay Skipped with the skip's own message id and reason preserved.
+        await harness.DeliverFromEndpointToResolver(delayedRecoveredResolution, "retry-recovered-late-rsp-1");
+
+        Assert.AreEqual(2, harness.HandlerCalls, "Handler must not have re-run on the recovered delivery.");
+        var finalRow = (await harness.Store.GetEvent(Endpoint, EventId))!;
+        Assert.AreEqual(
+            ResolutionStatus.Skipped,
+            finalRow.ResolutionStatus,
+            "A recovered retry resolution arriving after an operator skip must leave the event Skipped.");
+        Assert.AreEqual("skip-rsp-1", finalRow.LastMessageId, "The skip response's own message id must be kept.");
+        Assert.AreEqual("Skipped by operator", finalRow.Reason, "The skip response's own reason must be kept.");
     }
 
     [TestMethod]
@@ -541,11 +634,13 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
 
         public Exception? SetStateException { get; set; }
         public Exception? CompleteException { get; set; }
+        public int CompleteAttempts { get; private set; }
         public bool WasCompleted { get; private set; }
         public bool WasAbandoned { get; private set; }
 
         public void ResetDeliveryFlags()
         {
+            CompleteAttempts = 0;
             WasCompleted = false;
             WasAbandoned = false;
         }
@@ -554,6 +649,7 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
 
         public Task CompleteAsync(IServiceBusMessage message, CancellationToken cancellationToken = default)
         {
+            CompleteAttempts++;
             if (CompleteException is not null)
                 throw CompleteException;
 
