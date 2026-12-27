@@ -60,11 +60,11 @@ public sealed partial class McpAgentKeyAuthenticationHandler : AuthenticationHan
         if (!AgentApiKeyFormat.TryParse(presented, out var keyId, out var secret))
             return Refuse("malformed", keyId: null);
 
-        var settings = await _keys.GetAsync().ConfigureAwait(false);
+        var (settings, readAt) = await AgentApiKeyProvider.ReadSnapshotAsync(_keys).ConfigureAwait(false);
         var now = _time.GetUtcNow();
         if (settings is null)
             return Refuse("key store unavailable", keyId);
-        if (_keys.LastReadAtUtc is not { } lastRead || now - lastRead > McpAgentKeyDefaults.StalenessBound)
+        if (readAt is not { } lastRead || now - lastRead > McpAgentKeyDefaults.StalenessBound)
             return Refuse("key list is stale", keyId);
 
         // A key issued for the agent API is refused like an unknown key: it opens /api/v1/agent/* only.

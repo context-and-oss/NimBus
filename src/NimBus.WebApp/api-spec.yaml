@@ -2352,7 +2352,8 @@ paths:
       summary: Revoke an agent API key
       description: >-
         Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops
-        working on every instance within 30 seconds and stays listed until it is removed.
+        working on every instance within 30 seconds (at most 5 minutes when the store
+        cannot be read) and stays listed until it is removed.
       operationId: post-admin-agent-key-revoke
       tags:
         - AgentKeys

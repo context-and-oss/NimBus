@@ -200,7 +200,7 @@ describe("Agent keys settings", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/stops working on every instance within 30 seconds/)).toBeTruthy();
+    expect(within(dialog).getByText(/stops working on every instance within 30 seconds \(at most 5 minutes when the store cannot be read\)/)).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Revoke key" }));
 
     const [url, init] = fetchMock.mock.calls[1];

@@ -235,7 +235,7 @@ export default function AgentKeysSettings({
     setState((await response.json()) as AgentKeysState);
     setIssued(undefined);
     setReplaced(undefined);
-    setMessage(`The old key for ${old.agentId} is revoked. Every instance refuses it within 30 seconds.`);
+    setMessage(`The old key for ${old.agentId} is revoked. Every instance refuses it within 30 seconds (at most 5 minutes when the store cannot be read).`);
   }
 
   async function confirm() {
@@ -252,7 +252,7 @@ export default function AgentKeysSettings({
     if (kind === "revoke") anomaliesCtx?.refresh();
     setMessage(
       kind === "revoke"
-        ? `The key for ${key.agentId} is revoked. Every instance refuses it within 30 seconds.`
+        ? `The key for ${key.agentId} is revoked. Every instance refuses it within 30 seconds (at most 5 minutes when the store cannot be read).`
         : `The key for ${key.agentId} is removed.`,
     );
   }
@@ -755,7 +755,7 @@ export default function AgentKeysSettings({
         <ModalBody>
           <p className="text-sm">
             {pending?.kind === "revoke"
-              ? "The agent stops working on every instance within 30 seconds. The key stays listed until you remove it."
+              ? "The agent stops working on every instance within 30 seconds (at most 5 minutes when the store cannot be read). The key stays listed until you remove it."
               : "The key disappears from this list. Its audit history stays."}
           </p>
         </ModalBody>

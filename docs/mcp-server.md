@@ -751,8 +751,9 @@ MCP key never works there.
 - **Rotate** a key in Settings → Agent keys before it expires: the successor keeps the agent, use
   and grant, and both work until you revoke the old one. A key that expires within 14 days is marked
   **Expires soon**, and `nimbus_get_capabilities` returns `caller.credentialExpiresAtUtc`.
-- **Revocation** applies at once on the instance that saved it and within 30 seconds elsewhere. An
-  instance that has not read the key list for 5 minutes refuses every MCP key.
+- **Revocation** applies at once on the instance that saved it and within 30 seconds elsewhere
+  (at most 5 minutes when the store cannot be read). An instance that has not read the key list
+  for 5 minutes refuses every MCP key.
 
 ## Connect a client
 
