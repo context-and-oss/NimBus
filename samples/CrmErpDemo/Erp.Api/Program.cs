@@ -1,6 +1,7 @@
 using Azure.Messaging.ServiceBus;
 using CrmErpDemo.Contracts.Demo.Traffic;
 using CrmErpDemo.Contracts.E2E;
+using CrmErpDemo.Contracts.Http;
 using CrmErpDemo.Contracts.Security;
 using Erp.Api;
 using Erp.Api.Endpoints;
@@ -120,7 +121,7 @@ app.UseCors();
 // UI's relative /api calls stay same-origin. Locally the Vite dev server serves the UI and
 // there is no wwwroot, so this is a no-op. "/" is served by the fallback below, which
 // requires sign-in; the static bundles carry no data.
-app.UseStaticFiles();
+app.UseSpaStaticFiles();
 app.MapDefaultEndpoints();
 if (signIn) app.UseDemoSignIn();
 
@@ -211,6 +212,6 @@ api.MapAuditEndpoints();
 // Load-test probes: mapped only with LoadTest:Enabled (the AppHost's NIMBUS_LOADTEST switch).
 api.MapErpLoadTestEndpoints(app.Configuration);
 
-api.MapFallbackToFile("index.html");
+api.MapSpaFallback();
 
 app.Run();

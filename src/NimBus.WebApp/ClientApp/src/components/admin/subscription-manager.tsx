@@ -13,7 +13,9 @@ import { Checkbox } from "components/ui/checkbox";
 import { Select } from "components/ui/select";
 import { Tooltip } from "components/ui/tooltip";
 import ConfirmDestructiveAction from "./confirm-destructive-action";
-import ResolverDeadLetterDialog from "./resolver-dead-letter-dialog";
+import ResolverDeadLetterDialog, {
+  type ResolverReplayOutcome,
+} from "./resolver-dead-letter-dialog";
 import {
   Inspector,
   InspectorBlock,
@@ -79,8 +81,13 @@ type PendingAction =
       ruleName: string;
     };
 
-type RowFeedback = { subscription: string; tone: "ok" | "error"; message: string };
+type RowFeedback = { topic: string; subscription: string | null; tone: "ok" | "error"; message: string };
+type RunningAction = { topic: string; subscription: string | null; label: string };
 type TopicPlatformFilter = "all" | "platform" | "external";
+
+function sameTopic(a: string | null | undefined, b: string | null | undefined): boolean {
+  return (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
+}
 
 const nf = new Intl.NumberFormat();
 
@@ -197,42 +204,61 @@ export default function SubscriptionManager({
   >([]);
   const [loadingTopics, setLoadingTopics] = useState(true);
   const [loadingSubs, setLoadingSubs] = useState(false);
-  const [busyRow, setBusyRow] = useState<string | null>(null);
-  // The latest action's outcome. It shows in the inspector while its
-  // subscription is selected, and above the table otherwise (after a delete).
+  // One running mutation across the whole manager, surviving topic switches so
+  // no second destructive action can start until the current one answers.
+  const [runningAction, setRunningAction] = useState<RunningAction | null>(null);
+  const runningActionRef = useRef<RunningAction | null>(null);
   const [feedback, setFeedback] = useState<RowFeedback | null>(null);
-  // The rows shown in the inspector: a subscription of the open topic, or a
-  // topic of the all-topics table.
   const [selectedSub, setSelectedSub] = useState<string | null>(null);
   const [inspectedTopic, setInspectedTopic] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [topicsError, setTopicsError] = useState<string | null>(null);
+  const [subsError, setSubsError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [topicFilter, setTopicFilter] = useState<TopicPlatformFilter>("all");
-  const [pending, setPending] = useState<PendingAction | null>(null);
+  const [pending, setPending] = useState<{ topic: string; action: PendingAction } | null>(null);
   const [acknowledgeUnknown, setAcknowledgeUnknown] = useState(false);
   const [replaySubscription, setReplaySubscription] = useState<string | null>(null);
   const [pendingTopic, setPendingTopic] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const selectedTopicRef = useRef<string | null>(null);
+  const topicsRef = useRef<api.ServiceBusTopicOverview[]>([]);
+  const topicsRequestId = useRef(0);
+  const topicsLandedId = useRef(0);
+  const subsRequestId = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const isKnownPlatformTopic = useCallback(
+    (name: string) =>
+      topicsRef.current.some((t) => sameTopic(t.name, name) && t.isKnownToPlatform === true),
+    [],
+  );
+
   const loadTopics = useCallback(async () => {
+    const requestId = ++topicsRequestId.current;
     try {
       const next = await client.getAdminServicebusTopics();
+      if (!mountedRef.current || requestId <= topicsLandedId.current) return;
+      topicsLandedId.current = requestId;
+      topicsRef.current = next;
       setTopics(next);
       topicsLoaded.current?.(next);
-      setError(null);
+      setTopicsError(null);
     } catch (err: any) {
-      setError(err?.message ?? "Failed to load Service Bus topics");
+      if (!mountedRef.current || requestId <= topicsLandedId.current) return;
+      setTopicsError(err?.message ?? "Failed to load Service Bus topics");
     } finally {
-      setLoadingTopics(false);
+      if (mountedRef.current && requestId >= topicsLandedId.current) {
+        setLoadingTopics(false);
+      }
     }
   }, [client]);
-
-  // Every subscription fetch is stamped and only the newest one is allowed to
-  // land. Without this, opening topic A then B before A responds — or two
-  // auto-refreshes completing out of order — paints A's rows while
-  // selectedTopic is B. Names like Resolver, Deferred and DeferredProcessor
-  // appear on every topic, so the table would look right and the next Purge or
-  // Delete would post those counts against B.
-  const subsRequestId = useRef(0);
 
   const loadSubscriptions = useCallback(
     async (topicName: string) => {
@@ -240,14 +266,20 @@ export default function SubscriptionManager({
       setLoadingSubs(true);
       try {
         const next = await client.getAdminServicebusSubscriptions(topicName);
-        if (requestId !== subsRequestId.current) return;
+        if (!mountedRef.current || requestId !== subsRequestId.current || !sameTopic(selectedTopicRef.current, topicName)) {
+          return;
+        }
         setSubscriptions(next);
-        setError(null);
+        setSubsError(null);
       } catch (err: any) {
-        if (requestId !== subsRequestId.current) return;
-        setError(err?.message ?? `Failed to load subscriptions on ${topicName}`);
+        if (!mountedRef.current || requestId !== subsRequestId.current || !sameTopic(selectedTopicRef.current, topicName)) {
+          return;
+        }
+        setSubsError(err?.message ?? `Failed to load subscriptions on ${topicName}`);
       } finally {
-        if (requestId === subsRequestId.current) setLoadingSubs(false);
+        if (mountedRef.current && requestId === subsRequestId.current && sameTopic(selectedTopicRef.current, topicName)) {
+          setLoadingSubs(false);
+        }
       }
     },
     [client],
@@ -261,39 +293,83 @@ export default function SubscriptionManager({
     if (!autoRefresh) return;
     const id = setInterval(() => {
       loadTopics();
-      if (selectedTopic) loadSubscriptions(selectedTopic);
+      if (selectedTopicRef.current) loadSubscriptions(selectedTopicRef.current);
     }, AUTO_REFRESH_MS);
     return () => clearInterval(id);
   }, [autoRefresh, selectedTopic, loadTopics, loadSubscriptions]);
 
   async function refresh() {
+    const topicAtStart = selectedTopicRef.current;
     await loadTopics();
-    if (selectedTopic) await loadSubscriptions(selectedTopic);
+    if (mountedRef.current && topicAtStart !== null && sameTopic(selectedTopicRef.current, topicAtStart)) {
+      await loadSubscriptions(topicAtStart);
+    }
+  }
+
+  function refreshAfterAction(targetTopic: string) {
+    void loadTopics();
+    if (mountedRef.current && sameTopic(selectedTopicRef.current, targetTopic)) {
+      void loadSubscriptions(targetTopic);
+    }
+  }
+
+  function beginAction(next: RunningAction): boolean {
+    if (runningActionRef.current !== null) return false;
+    runningActionRef.current = next;
+    setRunningAction(next);
+    return true;
+  }
+
+  function endAction() {
+    runningActionRef.current = null;
+    if (mountedRef.current) setRunningAction(null);
   }
 
   async function deleteExternalTopic() {
     if (!pendingTopic) return;
-    const topic = pendingTopic;
+    const targetTopic = pendingTopic;
     setPendingTopic(null);
-    setBusyRow(topic);
-    try {
-      const result = await client.deleteAdminServicebusTopic(topic);
-      if (result.succeeded === false) throw new Error(result.message ?? "Delete topic failed.");
-      closeTopic();
-      await loadTopics();
-    } catch (err: any) {
-      setError(err?.message ?? "Delete topic failed.");
-    } finally {
-      setBusyRow(null);
+    const confirmedExternal = topicsRef.current.some(
+      (t) => sameTopic(t.name, targetTopic) && t.isKnownToPlatform === false,
+    );
+    if (!confirmedExternal || !beginAction({ topic: targetTopic, subscription: null, label: "Delete topic" })) {
+      return;
     }
+    let deleted = false;
+    try {
+      const result = await client.deleteAdminServicebusTopic(targetTopic);
+      if (result.succeeded === false) throw new Error(result.message ?? "Delete topic failed.");
+      deleted = true;
+      if (!mountedRef.current) return;
+      if (sameTopic(selectedTopicRef.current, targetTopic)) closeTopic();
+      setFeedback({
+        topic: targetTopic,
+        subscription: null,
+        tone: "ok",
+        message: result.message || `Deleted topic ${targetTopic}.`,
+      });
+    } catch (err: any) {
+      if (mountedRef.current) {
+        setFeedback({ topic: targetTopic, subscription: null, tone: "error", message: err?.message ?? "Delete topic failed." });
+      }
+    } finally {
+      endAction();
+    }
+    if (deleted && mountedRef.current) void loadTopics();
   }
 
   const showTopic = useCallback(
     (topicName: string) => {
+      selectedTopicRef.current = topicName;
       setSelectedTopic(topicName);
       setSubscriptions([]);
+      setSubsError(null);
       setFeedback(null);
       setSelectedSub(null);
+      setPending(null);
+      setAcknowledgeUnknown(false);
+      setReplaySubscription(null);
+      setPendingTopic(null);
       loadSubscriptions(topicName);
     },
     [loadSubscriptions],
@@ -303,10 +379,16 @@ export default function SubscriptionManager({
     // Invalidate anything in flight so a late response can't repopulate the
     // table under the next topic the operator opens.
     subsRequestId.current++;
+    selectedTopicRef.current = null;
     setSelectedTopic(null);
     setSubscriptions([]);
+    setLoadingSubs(false);
+    setSubsError(null);
     setSelectedSub(null);
-    setFeedback(null);
+    setPending(null);
+    setAcknowledgeUnknown(false);
+    setReplaySubscription(null);
+    setPendingTopic(null);
   }, []);
 
   // Controlled: follow the page's choice. Only a change of topic reloads.
@@ -326,51 +408,85 @@ export default function SubscriptionManager({
     else showAllTopics();
   }
 
-  /**
-   * Runs one per-subscription action, then reloads both tables so the counts an
-   * operator is about to act on next are the counts after this action.
-   */
   async function runAction(
+    targetTopic: string,
     subscriptionName: string,
     label: string,
-    action: () => Promise<{
-      succeeded?: boolean;
-      message?: string;
-      errors?: string[];
-    }>,
+    action: () => Promise<{ succeeded?: boolean; message?: string; errors?: string[] }>,
   ) {
-    setBusyRow(subscriptionName);
+    if (!isKnownPlatformTopic(targetTopic) || !beginAction({ topic: targetTopic, subscription: subscriptionName, label })) {
+      return;
+    }
+    let answered = false;
     try {
       const result = await action();
+      answered = true;
+      if (!mountedRef.current) return;
       const errors = result.errors ?? [];
       const failed = result.succeeded === false || errors.length > 0;
       setFeedback({
+        topic: targetTopic,
         subscription: subscriptionName,
         tone: failed ? "error" : "ok",
-        // Errors are never dropped in favour of the summary: a partly-failed
-        // purge still reports "Purged N message(s)", and the warning it hides
-        // can be "the subscription was left Active".
         message: errors.length
           ? [result.message, ...errors].filter(Boolean).join(" — ")
           : result.message || `${label} completed.`,
       });
-      await refresh();
     } catch (err: any) {
-      setFeedback({
-        subscription: subscriptionName,
-        tone: "error",
-        message: err?.message ?? `${label} failed.`,
-      });
+      if (mountedRef.current) {
+        setFeedback({ topic: targetTopic, subscription: subscriptionName, tone: "error", message: err?.message ?? `${label} failed.` });
+      }
     } finally {
-      setBusyRow(null);
+      endAction();
     }
+    if (answered && mountedRef.current) refreshAfterAction(targetTopic);
+  }
+
+  async function replayResolverDeadLetters(
+    targetTopic: string,
+    subscriptionName: string,
+    body: api.DeadLetterResubmitRequest,
+    selectedCount: number,
+  ): Promise<ResolverReplayOutcome> {
+    if (!isKnownPlatformTopic(targetTopic)) {
+      return { replayed: false, message: "Topic ownership could not be confirmed." };
+    }
+    if (!beginAction({ topic: targetTopic, subscription: subscriptionName, label: "Replay dead letters" })) {
+      return { replayed: false, message: "Another action is already running." };
+    }
+    let outcome: ResolverReplayOutcome;
+    try {
+      const result = await client.postAdminServicebusResolverDeadlettersResubmit(body, subscriptionName);
+      const succeeded = result.succeeded ?? 0;
+      const failed = result.failed ?? 0;
+      const message =
+        failed > 0
+          ? `Resubmitted ${nf.format(succeeded)} of ${nf.format(selectedCount)} messages; ${nf.format(failed)} remain dead-lettered.`
+          : `Resubmitted ${nf.format(succeeded)} of ${nf.format(selectedCount)} message(s).`;
+      if (mountedRef.current) {
+        setFeedback({ topic: targetTopic, subscription: subscriptionName, tone: failed > 0 ? "error" : "ok", message });
+      }
+      outcome = { replayed: true, message };
+    } catch (err: any) {
+      const message = err?.message ?? "Resolver dead-letter replay failed.";
+      if (mountedRef.current) {
+        setFeedback({ topic: targetTopic, subscription: subscriptionName, tone: "error", message });
+      }
+      outcome = { replayed: false, message };
+    } finally {
+      endAction();
+    }
+    if (outcome.replayed && mountedRef.current) refreshAfterAction(targetTopic);
+    return outcome;
   }
 
   function togglePause(sub: api.ServiceBusSubscriptionInfo) {
+    if (!selectedTopic) return;
+    const targetTopic = selectedTopic;
     const name = sub.name ?? "";
     const enable = sub.status !== "Active";
-    runAction(name, enable ? "Resume" : "Pause", () =>
-      client.postAdminServicebusSubscriptionStatus(selectedTopic!, name, {
+    runAction(targetTopic, name, enable ? "Resume" : "Pause", () =>
+      client.postAdminServicebusSubscriptionStatus(targetTopic, name, {
         action: enable
           ? api.SubscriptionStatusRequestAction.Enable
           : api.SubscriptionStatusRequestAction.Disable,
@@ -379,34 +495,46 @@ export default function SubscriptionManager({
   }
 
   function restoreRules(sub: api.ServiceBusSubscriptionInfo) {
+    if (!selectedTopic) return;
+    const targetTopic = selectedTopic;
     const name = sub.name ?? "";
-    runAction(name, "Restore rules", () =>
-      client.postAdminServicebusSubscriptionRestoreRules(selectedTopic!, name),
+    runAction(targetTopic, name, "Restore rules", () =>
+      client.postAdminServicebusSubscriptionRestoreRules(targetTopic, name),
     );
   }
 
   async function confirmPending() {
-    if (!pending || !selectedTopic) return;
-    const name = pending.subscription.name ?? "";
-    const target = pending;
+    if (
+      !pending ||
+      !selectedTopic ||
+      !sameTopic(pending.topic, selectedTopicRef.current) ||
+      !isKnownPlatformTopic(pending.topic)
+    ) {
+      setPending(null);
+      setAcknowledgeUnknown(false);
+      return;
+    }
+    const targetTopic = pending.topic;
+    const target = pending.action;
+    const name = target.subscription.name ?? "";
     setPending(null);
     setAcknowledgeUnknown(false);
 
     switch (target.kind) {
       case "delete":
-        await runAction(name, "Delete", () =>
-          client.deleteAdminServicebusSubscription(selectedTopic, name),
+        await runAction(targetTopic, name, "Delete", () =>
+          client.deleteAdminServicebusSubscription(targetTopic, name),
         );
         break;
       case "recreate":
-        await runAction(name, "Recreate", () =>
-          client.postAdminServicebusSubscriptionRecreate(selectedTopic, name),
+        await runAction(targetTopic, name, "Recreate", () =>
+          client.postAdminServicebusSubscriptionRecreate(targetTopic, name),
         );
         break;
       case "purge":
-        await runAction(name, "Purge", async () => {
+        await runAction(targetTopic, name, "Purge", async () => {
           const result = await client.postAdminServicebusSubscriptionPurge(
-            selectedTopic,
+            targetTopic,
             name,
           );
           return {
@@ -417,9 +545,9 @@ export default function SubscriptionManager({
         });
         break;
       case "purge-dead-letters":
-        await runAction(name, "Purge dead letters", async () => {
+        await runAction(targetTopic, name, "Purge dead letters", async () => {
           const result = await client.postAdminServicebusSubscriptionDeadlettersPurge(
-            selectedTopic,
+            targetTopic,
             name,
           );
           return {
@@ -430,9 +558,9 @@ export default function SubscriptionManager({
         });
         break;
       case "detach-rule":
-        await runAction(name, "Detach rule", () =>
+        await runAction(targetTopic, name, "Detach rule", () =>
           client.deleteAdminServicebusSubscriptionRule(
-            selectedTopic,
+            targetTopic,
             name,
             target.ruleName,
           ),
@@ -441,7 +569,7 @@ export default function SubscriptionManager({
     }
   }
 
-  const activeTopic = topics.find((t) => t.name === selectedTopic);
+  const activeTopic = selectedTopic ? topics.find((t) => sameTopic(t.name, selectedTopic)) : undefined;
   const visibleTopics = useMemo(
     () =>
       topics.filter((topic) => {
@@ -453,17 +581,20 @@ export default function SubscriptionManager({
   );
 
   const selectedSubscription = subscriptions.find((s) => s.name === selectedSub);
-  const topicInInspector = topics.find((t) => t.name === inspectedTopic);
-  const readOnly = activeTopic?.isKnownToPlatform === false;
+  const topicInInspector = topics.find((t) => sameTopic(t.name, inspectedTopic));
+  const isExternalTopic = activeTopic?.isKnownToPlatform === false;
+  const readOnly = selectedTopic !== null && activeTopic?.isKnownToPlatform !== true;
+  const isBusy = runningAction !== null;
 
   const request = (action: PendingAction) => {
+    if (!selectedTopic || isBusy || readOnly) return;
     setAcknowledgeUnknown(false);
-    setPending(action);
+    setPending({ topic: selectedTopic, action });
   };
   const topicActions = (t: api.ServiceBusTopicOverview): RowAction[] =>
-    topicRowActions(t, { busy: busyRow !== null, onOpen: openTopic, onDelete: setPendingTopic });
+    topicRowActions(t, { busy: isBusy, onOpen: openTopic, onDelete: setPendingTopic });
   const handlers: SubscriptionHandlers = {
-    busyRow,
+    busy: isBusy,
     readOnly,
     onTogglePause: togglePause,
     onRestoreRules: restoreRules,
@@ -471,7 +602,18 @@ export default function SubscriptionManager({
     onRequest: request,
   };
   const subsLoading = loadingSubs && subscriptions.length === 0;
-  const strayFeedback = feedback && feedback.subscription !== selectedSubscription?.name ? feedback : null;
+  const activeError = selectedTopic === null ? topicsError : (subsError ?? topicsError);
+  const feedbackMatchesInspector =
+    feedback !== null &&
+    sameTopic(feedback.topic, selectedTopic) &&
+    feedback.subscription !== null &&
+    feedback.subscription === selectedSubscription?.name;
+  const bannerFeedback = feedback !== null && !feedbackMatchesInspector ? feedback : null;
+  const bannerLabel = bannerFeedback
+    ? bannerFeedback.subscription
+      ? `${bannerFeedback.topic} / ${bannerFeedback.subscription}`
+      : bannerFeedback.topic
+    : "";
 
   return (
     <div className="w-full space-y-4">
@@ -530,10 +672,37 @@ export default function SubscriptionManager({
         }
         foot={autoRefresh ? "Counts refresh every 10 seconds." : undefined}
       >
-        {error && (
+        {activeError && (
           <div className="bg-status-danger-50 border border-status-danger/30 dark:bg-red-950/30 dark:border-red-900/60 rounded-nb-md p-4 text-status-danger-ink dark:text-red-200">
-            {error}
+            {activeError}
           </div>
+        )}
+
+        {runningAction && (
+          <p aria-live="polite" className="m-0 text-[12.5px] text-muted-foreground">
+            {runningAction.label} running on{" "}
+            <span className="font-mono">
+              {runningAction.subscription
+                ? `${runningAction.topic} / ${runningAction.subscription}`
+                : runningAction.topic}
+            </span>
+            …
+          </p>
+        )}
+
+        {bannerFeedback && (
+          <p
+            role="status"
+            className={cn(
+              "m-0 text-[12.5px]",
+              bannerFeedback.tone === "error"
+                ? "text-status-danger"
+                : "text-status-success",
+            )}
+          >
+            <span className="font-mono">{bannerLabel}</span>:{" "}
+            {bannerFeedback.message}
+          </p>
         )}
 
         {selectedTopic === null ? (
@@ -574,7 +743,7 @@ export default function SubscriptionManager({
               </div>
             )}
 
-            {readOnly && (
+            {isExternalTopic && (
               // The API refuses mutations on a topic outside the platform
               // topology, so don't offer buttons that are guaranteed to 404.
               <div className="bg-status-warning-50 border border-status-warning/30 dark:bg-yellow-950/30 dark:border-yellow-900/60 rounded-nb-md p-3 text-sm text-status-warning-ink dark:text-yellow-200">
@@ -586,23 +755,11 @@ export default function SubscriptionManager({
                   colorScheme="red"
                   size="sm"
                   onClick={() => setPendingTopic(selectedTopic)}
-                  disabled={busyRow !== null}
+                  disabled={isBusy}
                 >
                   Delete topic
                 </Button>
               </div>
-            )}
-
-            {strayFeedback && (
-              <p
-                role="status"
-                className={cn(
-                  "m-0 text-[12.5px]",
-                  strayFeedback.tone === "error" ? "text-status-danger" : "text-status-success",
-                )}
-              >
-                <span className="font-mono">{strayFeedback.subscription}</span>: {strayFeedback.message}
-              </p>
             )}
 
             {subsLoading ? (
@@ -625,7 +782,7 @@ export default function SubscriptionManager({
         {selectedTopic === null ? (
           <TopicInspector
             topic={topicInInspector}
-            busy={busyRow !== null}
+            busy={isBusy}
             actions={topicInInspector ? topicActions(topicInInspector) : []}
             onOpen={openTopic}
             onDelete={setPendingTopic}
@@ -635,7 +792,7 @@ export default function SubscriptionManager({
           <SubscriptionInspector
             sub={selectedSubscription}
             topicName={selectedTopic}
-            feedback={feedback?.subscription === selectedSubscription?.name ? feedback : null}
+            feedback={feedbackMatchesInspector ? feedback : null}
             {...handlers}
             onClose={() => setSelectedSub(null)}
           />
@@ -643,17 +800,19 @@ export default function SubscriptionManager({
       </InspectorPortal>
 
       <ConfirmDestructiveAction
-        isOpen={pending !== null && !needsAcknowledgement(pending)}
+        key={pending ? `${pending.topic}:${pending.action.kind}:${pending.action.subscription.name ?? ""}` : "pending-closed"}
+        isOpen={pending !== null && !needsAcknowledgement(pending.action)}
         onClose={() => setPending(null)}
         onConfirm={confirmPending}
-        title={pendingTitle(pending)}
-        description={pendingDescription(pending)}
-        confirmText={pending?.subscription.name ?? ""}
-        confirmLabel={pendingConfirmLabel(pending)}
-        isLoading={busyRow !== null}
+        title={pendingTitle(pending?.action ?? null)}
+        description={pendingDescription(pending?.action ?? null)}
+        confirmText={pending?.action.subscription.name ?? ""}
+        confirmLabel={pendingConfirmLabel(pending?.action ?? null)}
+        isLoading={isBusy}
       />
 
       <ConfirmDestructiveAction
+        key={pendingTopic ? `topic:${pendingTopic}` : "topic-closed"}
         isOpen={pendingTopic !== null}
         onClose={() => setPendingTopic(null)}
         onConfirm={deleteExternalTopic}
@@ -661,29 +820,34 @@ export default function SubscriptionManager({
         description={`Deletes topic "${pendingTopic ?? ""}" with all subscriptions and messages. This cannot be undone.`}
         confirmText={pendingTopic ?? ""}
         confirmLabel="Delete topic permanently"
-        isLoading={busyRow !== null}
+        isLoading={isBusy}
       />
 
-      {replaySubscription && (
+      {replaySubscription && selectedTopic && (
         <ResolverDeadLetterDialog
+          key={`${selectedTopic}:${replaySubscription}`}
           client={client}
           subscriptionName={replaySubscription}
           onClose={() => setReplaySubscription(null)}
           onReplayed={refresh}
+          busy={isBusy}
+          onSubmitReplay={(body, selectedCount) =>
+            replayResolverDeadLetters(selectedTopic, replaySubscription, body, selectedCount)
+          }
         />
       )}
 
       {/* A subscription the platform can't describe has no safe rebuild path, so
           deleting it needs a deliberate second acknowledgement on top of the
           typed-name confirm. */}
-      {pending !== null && needsAcknowledgement(pending) && (
+      {pending !== null && needsAcknowledgement(pending.action) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="bg-card border border-border rounded-nb-md max-w-lg w-full p-5 space-y-4">
             <h4 className="text-base font-bold m-0">
               Delete an unrecognised subscription
             </h4>
             <p className="text-sm text-muted-foreground m-0">
-              <span className="font-mono">{pending.subscription.name}</span> is
+              <span className="font-mono">{pending.action.subscription.name}</span> is
               not part of the platform topology, so NimBus cannot recreate it.
               Once deleted it must be re-created by hand, and any consumer bound
               to it stops receiving.
@@ -708,7 +872,7 @@ export default function SubscriptionManager({
                 colorScheme="red"
                 disabled={!acknowledgeUnknown}
                 onClick={confirmPending}
-                isLoading={busyRow !== null}
+                isLoading={isBusy}
               >
                 Delete subscription
               </Button>
@@ -1213,7 +1377,7 @@ function SubscriptionTable({
 /** What can be done to a subscription, and the handlers that do it. */
 interface SubscriptionHandlers {
   readOnly: boolean;
-  busyRow: string | null;
+  busy: boolean;
   onTogglePause: (sub: api.ServiceBusSubscriptionInfo) => void;
   onRestoreRules: (sub: api.ServiceBusSubscriptionInfo) => void;
   onInspectDeadLetters: (sub: api.ServiceBusSubscriptionInfo) => void;
@@ -1225,7 +1389,7 @@ function subscriptionFacts(sub: api.ServiceBusSubscriptionInfo, topicName: strin
   const name = sub.name ?? "";
   return {
     name,
-    busy: h.busyRow === name || h.readOnly,
+    busy: h.busy || h.readOnly,
     forwarding: !!sub.forwardTo,
     detached: !sub.forwardTo && !!sub.expectedForwardTo,
     backlog: drainableCount(sub),
@@ -1257,7 +1421,7 @@ function subscriptionActions(
   if (f.canInspectDeadLetters)
     actions.push({
       label: "Inspect dead letters",
-      disabled: h.busyRow !== null || h.readOnly,
+      disabled: f.busy,
       onSelect: () => h.onInspectDeadLetters(sub),
     });
   actions.push(
@@ -1320,7 +1484,7 @@ function SubscriptionInspector({
 }) {
   if (!sub) return <Inspector empty="Select a subscription to see its rules and act on it." />;
 
-  const { busyRow, readOnly, onTogglePause, onRestoreRules, onInspectDeadLetters, onRequest } = handlers;
+  const { onTogglePause, onRestoreRules, onInspectDeadLetters, onRequest } = handlers;
   const { name, busy, forwarding, detached, backlog, deadLettered, missing, canInspectDeadLetters } =
     subscriptionFacts(sub, topicName, handlers);
   const rules = sub.ruleNames ?? [];
@@ -1431,7 +1595,7 @@ function SubscriptionInspector({
             <Button
               variant="outline"
               size="sm"
-              disabled={busyRow !== null || readOnly}
+              disabled={busy}
               onClick={() => onInspectDeadLetters(sub)}
             >
               Inspect dead letters
