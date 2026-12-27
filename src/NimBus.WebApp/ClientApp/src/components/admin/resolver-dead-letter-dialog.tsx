@@ -11,16 +11,28 @@ type Selection =
 
 const nf = new Intl.NumberFormat();
 
+export interface ResolverReplayOutcome {
+  replayed: boolean;
+  message: string;
+}
+
 export default function ResolverDeadLetterDialog({
   client,
   subscriptionName,
   onClose,
   onReplayed,
+  onSubmitReplay,
+  busy = false,
 }: {
   client: api.Client;
   subscriptionName: string;
   onClose: () => void;
   onReplayed: () => Promise<void>;
+  onSubmitReplay?: (
+    body: api.DeadLetterResubmitRequest,
+    selectedCount: number,
+  ) => Promise<ResolverReplayOutcome>;
+  busy?: boolean;
 }) {
   const [overview, setOverview] = useState<api.DeadLetterOverview | null>(null);
   const [selection, setSelection] = useState<Selection>({ kind: "all" });
@@ -30,38 +42,39 @@ export default function ResolverDeadLetterDialog({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [refreshWarning, setRefreshWarning] = useState<string | null>(null);
   const loadSequence = useRef(0);
+  const mountedRef = useRef(true);
 
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     try {
       const next = await client.getAdminServicebusResolverDeadletters(subscriptionName);
-      if (loadSequence.current !== sequence) return;
+      if (!mountedRef.current || loadSequence.current !== sequence) return;
       setOverview(next);
       setError(null);
     } catch (err: any) {
-      if (loadSequence.current !== sequence) return;
+      if (!mountedRef.current || loadSequence.current !== sequence) return;
       setError(err?.message ?? "Failed to inspect Resolver dead letters.");
     } finally {
-      if (loadSequence.current === sequence) setLoading(false);
+      if (mountedRef.current && loadSequence.current === sequence) setLoading(false);
     }
   }, [client, subscriptionName]);
 
   useEffect(() => {
+    mountedRef.current = true;
     void load();
     return () => {
-      loadSequence.current++;
+      mountedRef.current = false;
     };
   }, [load]);
 
   const selectedCount = useMemo(() => {
     if (!overview) return 0;
     if (selection.kind === "all") return overview.totalMessageCount ?? 0;
-    return (
-      overview.reasons?.find((item) => item.reason === selection.reason)?.count ?? 0
-    );
+    return overview.reasons?.find((item) => item.reason === selection.reason)?.count ?? 0;
   }, [overview, selection]);
 
   async function resubmit() {
+    if (submitting || busy) return;
     setSubmitting(true);
     setError(null);
     setRefreshWarning(null);
@@ -73,10 +86,24 @@ export default function ResolverDeadLetterDialog({
             : api.DeadLetterResubmitRequestScope.Reason,
         ...(selection.kind === "reason" ? { reason: selection.reason } : {}),
       } as api.DeadLetterResubmitRequest;
+
+      if (onSubmitReplay) {
+        const outcome = await onSubmitReplay(body, selectedCount);
+        if (!mountedRef.current) return;
+        if (!outcome.replayed) {
+          setError(outcome.message);
+          return;
+        }
+        setFeedback(outcome.message);
+        await load();
+        return;
+      }
+
       const result = await client.postAdminServicebusResolverDeadlettersResubmit(
         body,
         subscriptionName,
       );
+      if (!mountedRef.current) return;
       const succeeded = result.succeeded ?? 0;
       const failed = result.failed ?? 0;
       setFeedback(
@@ -84,21 +111,22 @@ export default function ResolverDeadLetterDialog({
           ? `Resubmitted ${nf.format(succeeded)} of ${nf.format(selectedCount)} messages; ${nf.format(failed)} remain dead-lettered.`
           : `Resubmitted ${nf.format(succeeded)} of ${nf.format(selectedCount)} message(s).`,
       );
-
       const refreshes = await Promise.allSettled([load(), onReplayed()]);
-      if (refreshes.some((refresh) => refresh.status === "rejected")) {
+      if (mountedRef.current && refreshes.some((r) => r.status === "rejected")) {
         setRefreshWarning("Replay succeeded, but the displayed counts could not all be refreshed.");
       }
     } catch (err: any) {
-      setError(err?.message ?? "Resolver dead-letter replay failed.");
+      if (mountedRef.current) setError(err?.message ?? "Resolver dead-letter replay failed.");
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   }
 
+  const isBusy = submitting || busy;
+
   return (
-    <Modal isOpen onClose={onClose} size="lg" closeOnOverlayClick={!submitting}>
-      <ModalHeader onClose={submitting ? undefined : onClose}>
+    <Modal isOpen onClose={onClose} size="lg" closeOnOverlayClick={!isBusy}>
+      <ModalHeader onClose={isBusy ? undefined : onClose}>
         Resolver dead letters
       </ModalHeader>
       <ModalBody className="space-y-4">
@@ -125,7 +153,7 @@ export default function ResolverDeadLetterDialog({
                   setSelection({ kind: "reason", reason: overview.reasons?.[index]?.reason ?? null });
                 }
               }}
-              disabled={submitting}
+              disabled={isBusy}
               className="flex-col items-start"
             >
               <Radio value="all">
@@ -144,8 +172,8 @@ export default function ResolverDeadLetterDialog({
         {error && <div className="text-sm text-status-danger-ink">{error}</div>}
       </ModalBody>
       <ModalFooter>
-        <Button variant="ghost" onClick={onClose} disabled={submitting}>Close</Button>
-        <Button onClick={resubmit} isLoading={submitting} disabled={!overview || selectedCount === 0}>
+        <Button variant="ghost" onClick={onClose} disabled={isBusy}>Close</Button>
+        <Button onClick={resubmit} isLoading={isBusy} disabled={!overview || selectedCount === 0 || isBusy}>
           Resubmit {nf.format(selectedCount)} {selectedCount === 1 ? "message" : "messages"}
         </Button>
       </ModalFooter>

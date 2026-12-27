@@ -1,5 +1,7 @@
+import { StrictMode } from "react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -617,5 +619,262 @@ describe("SubscriptionManager with the topic chosen by the page", () => {
     rerender(<SubscriptionManager topic={null} onTopicChange={vi.fn()} onTopicsLoaded={(t) => loaded.push(t)} />);
 
     expect(mocks.getAdminServicebusTopics).toHaveBeenCalledTimes(1);
+  });
+
+  it("dismisses an open confirmation when the controlled topic prop changes", async () => {
+    mocks.getAdminServicebusSubscriptions.mockImplementation((name: string) =>
+      Promise.resolve([
+        subscription("Deferred", {
+          topicName: name,
+          activeMessageCount: name === "orders" ? 1 : 250,
+        }),
+      ]),
+    );
+
+    const { rerender } = render(
+      <SubscriptionManager topic="orders" onTopicChange={vi.fn()} />,
+    );
+    await selectSubscription("Deferred");
+    fireEvent.click(await screen.findByRole("button", { name: "Purge" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Purge subscription" }),
+    ).toBeDefined();
+
+    rerender(<SubscriptionManager topic="billing" onTopicChange={vi.fn()} />);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mocks.postAdminServicebusSubscriptionPurge).not.toHaveBeenCalled();
+  });
+
+  it("does not let a delayed refresh from the previous topic overwrite the newly selected topic", async () => {
+    mocks.getAdminServicebusSubscriptions.mockImplementation((name: string) =>
+      Promise.resolve([subscription(`${name}-only-sub`, { topicName: name })]),
+    );
+
+    const { rerender } = render(
+      <SubscriptionManager topic="orders" onTopicChange={vi.fn()} />,
+    );
+    await screen.findByText("orders-only-sub");
+
+    let resolveTopics!: (value: unknown) => void;
+    mocks.getAdminServicebusTopics.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTopics = resolve;
+        }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(resolveTopics).toBeDefined());
+
+    rerender(<SubscriptionManager topic="billing" onTopicChange={vi.fn()} />);
+    await screen.findByText("billing-only-sub");
+    const ordersCallsBeforeResolve =
+      mocks.getAdminServicebusSubscriptions.mock.calls.filter(
+        ([name]) => name === "orders",
+      ).length;
+
+    await act(async () => {
+      resolveTopics([topic("orders"), topic("billing")]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(
+      mocks.getAdminServicebusSubscriptions.mock.calls.filter(
+        ([name]) => name === "orders",
+      ).length,
+    ).toBe(ordersCallsBeforeResolve);
+    expect(screen.getByText("billing-only-sub")).toBeDefined();
+    expect(screen.queryByText("orders-only-sub")).toBeNull();
+  });
+
+  it("ignores a late earlier topics response when a newer topics response already landed", async () => {
+    let resolveFirst!: (value: unknown) => void;
+    let resolveSecond!: (value: unknown) => void;
+    mocks.getAdminServicebusTopics
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    render(
+      <StrictMode>
+        <SubscriptionManager />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(resolveSecond).toBeDefined());
+
+    await act(async () => {
+      resolveSecond([topic("fresh-topic")]);
+      await Promise.resolve();
+    });
+    expect(await screen.findByRole("button", { name: "fresh-topic" })).toBeDefined();
+
+    await act(async () => {
+      resolveFirst([topic("stale-topic")]);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("button", { name: "fresh-topic" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "stale-topic" })).toBeNull();
+  });
+
+  it("keeps a subscription load error visible when a topics refresh succeeds", async () => {
+    let resolveLateTopics!: (value: unknown) => void;
+    mocks.getAdminServicebusTopics.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLateTopics = resolve;
+        }),
+    );
+    mocks.getAdminServicebusSubscriptions.mockRejectedValueOnce(
+      new Error("Service Bus unavailable"),
+    );
+
+    render(<SubscriptionManager topic="orders" onTopicChange={vi.fn()} />);
+
+    expect(await screen.findByText("Service Bus unavailable")).toBeDefined();
+
+    await act(async () => {
+      resolveLateTopics([topic("orders")]);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("Service Bus unavailable")).toBeDefined();
+  });
+
+  it("clears loadingSubs when returning to All topics while a subscription load is in flight", async () => {
+    mocks.getAdminServicebusSubscriptions.mockImplementationOnce(
+      () => new Promise(() => {}),
+    );
+
+    render(<SubscriptionManager />);
+    await openTopic("orders");
+
+    // Return to All topics while orders' subscriptions request never resolved.
+    fireEvent.click(screen.getByRole("button", { name: "All topics" }));
+
+    const refresh = screen.getByRole("button", {
+      name: "Refresh",
+    }) as HTMLButtonElement;
+    expect(refresh.disabled).toBe(false);
+  });
+
+  it("keeps destructive actions disabled when topic ownership cannot be confirmed", async () => {
+    mocks.getAdminServicebusTopics.mockRejectedValueOnce(
+      new Error("Topics unavailable"),
+    );
+    mocks.getAdminServicebusSubscriptions.mockResolvedValueOnce([
+      subscription("Deferred", { activeMessageCount: 5 }),
+    ]);
+
+    render(<SubscriptionManager topic="orders" onTopicChange={vi.fn()} />);
+
+    await selectSubscription("Deferred");
+    expect(
+      (screen.getByRole("button", { name: "Purge" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("refuses to submit an open confirmation if a refresh changes the topic to external before confirm", async () => {
+    mocks.getAdminServicebusTopics
+      .mockResolvedValueOnce([topic("orders", { isKnownToPlatform: true })])
+      .mockResolvedValueOnce([topic("orders", { isKnownToPlatform: false })]);
+    mocks.getAdminServicebusSubscriptions.mockResolvedValue([
+      subscription("Deferred", { activeMessageCount: 5 }),
+    ]);
+
+    render(<SubscriptionManager topic="orders" onTopicChange={vi.fn()} />);
+
+    await selectSubscription("Deferred");
+    fireEvent.click(await screen.findByRole("button", { name: "Purge" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Purge subscription",
+    });
+    fireEvent.change(within(dialog).getByPlaceholderText("Deferred"), {
+      target: { value: "Deferred" },
+    });
+
+    // Background refresh updates orders to external before the user clicks Confirm.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByRole("button", { name: "Delete topic" });
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Purge messages" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mocks.postAdminServicebusSubscriptionPurge).not.toHaveBeenCalled();
+  });
+
+  it("applies 11-second auto-refresh topics responses instead of discarding every slow poll", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.getAdminServicebusTopics.mockResolvedValueOnce([
+        topic("orders", { isKnownToPlatform: true }),
+      ]);
+      mocks.getAdminServicebusSubscriptions.mockResolvedValue([
+        subscription("Deferred", { activeMessageCount: 5 }),
+      ]);
+
+      render(<SubscriptionManager topic="orders" onTopicChange={vi.fn()} />);
+
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Select Deferred and verify Purge is initially enabled.
+      fireEvent.click(screen.getByRole("button", { name: "Deferred" }));
+      expect(
+        (screen.getByRole("button", { name: "Purge" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+
+      // Subsequent topics polls take 11 seconds (longer than the 10-second auto-refresh interval)
+      // and report that "orders" is now external.
+      mocks.getAdminServicebusTopics.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(
+              () => resolve([topic("orders", { isKnownToPlatform: false })]),
+              11_000,
+            );
+          }),
+      );
+
+      fireEvent.click(
+        screen.getByRole("checkbox", {
+          name: "Auto-refresh counts every 10 seconds",
+        }),
+      );
+
+      // At 10s poll #1 starts; at 20s poll #2 starts; at 21s poll #1 answers (while poll #2 is in flight).
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(21_000);
+      });
+
+      // Poll #1 must be applied so Purge is disabled and the external-topic banner appears.
+      expect(
+        (screen.getByRole("button", { name: "Purge" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(screen.getByRole("button", { name: "Delete topic" })).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

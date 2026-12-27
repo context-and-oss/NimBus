@@ -1787,6 +1787,109 @@ public partial class StrictMessageHandlerTests
     }
 
     [TestMethod]
+    public async Task HandleRetryRequest_RecordedDuplicate_WithMatchingBlockOwner_RecoversResolutionAndPreservesDuplicateSignals()
+    {
+        var trace = new OperationTrace();
+        var ctx = CreateContext(messageType: MessageType.RetryRequest);
+        ctx.Trace = trace;
+        ctx.IsSessionBlockedByThisResult = true;
+        ctx.BlockedByMessageId = "source-msg-1";
+        ctx.InboxMessageId = "source-msg-1";
+        ctx.HasUnreplayedResult = true;
+        var handler = new FakeEventContextHandler(trace);
+        var response = new FakeResponseService(trace);
+        var sut = CreateHandler(handler, response, inboxStore: new FakeInboxStore(trace) { HasProcessed = true });
+
+        await sut.Handle(ctx);
+
+        Assert.AreEqual(0, handler.HandleCalls);
+        Assert.AreEqual(1, ctx.UnblockSessionCalls);
+        Assert.AreEqual(1, response.ProcessDeferredCalls);
+        Assert.AreEqual(1, response.ResolutionCalls);
+        Assert.AreEqual(0, response.DuplicateCalls);
+        Assert.AreEqual(1, ctx.CompletedCalls);
+        Assert.AreEqual(HandlerOutcome.DuplicateDetected, ctx.HandlerOutcome);
+        Assert.AreEqual(Diagnostics.ConsumerOutcome.Duplicate, ctx.SettledOutcome);
+        trace.AssertInOrder(
+            "inbox.check",
+            "event-1.verify-owner",
+            "event-1.unblock",
+            "event-1.response-process-deferred",
+            "event-1.response-resolution",
+            "event-1.complete");
+        trace.AssertAbsent("event-1.handler", "event-1.response-duplicate");
+    }
+
+    [TestMethod]
+    public async Task HandleRetryRequest_RecordedDuplicate_WithDifferentBlockOwner_SendsDuplicateResponse()
+    {
+        // When the session block belongs to a newer attempt/handoff (BlockedByMessageId != InboxMessageId),
+        // the retry duplicate must NOT emit ResolutionResponse. Intentionally pins nothing about
+        // UnblockSessionCalls, which is kept unchanged from existing behavior.
+        var ctx = CreateContext(messageType: MessageType.RetryRequest);
+        ctx.IsSessionBlockedByThisResult = true;
+        ctx.BlockedByMessageId = "newer-resubmission-1";
+        ctx.InboxMessageId = "source-msg-1";
+        var handler = new FakeEventContextHandler();
+        var response = new FakeResponseService();
+        var sut = CreateHandler(handler, response, inboxStore: new FakeInboxStore { HasProcessed = true });
+
+        await sut.Handle(ctx);
+
+        Assert.AreEqual(0, handler.HandleCalls);
+        Assert.AreEqual(1, response.DuplicateCalls);
+        Assert.AreEqual(0, response.ResolutionCalls);
+        Assert.AreEqual(1, ctx.CompletedCalls);
+        Assert.AreEqual(HandlerOutcome.DuplicateDetected, ctx.HandlerOutcome);
+    }
+
+    [TestMethod]
+    [DataRow(null, "source-msg-1")]
+    [DataRow("source-msg-1", null)]
+    [DataRow("source-msg-1 ", "source-msg-1")]
+    [DataRow("SOURCE-MSG-1", "source-msg-1")]
+    public async Task HandleRetryRequest_RecordedDuplicate_WithMissingOrNonOrdinalBlockOwner_SendsDuplicateResponse(
+        string? blockedByMessageId, string? inboxMessageId)
+    {
+        var ctx = CreateContext(messageType: MessageType.RetryRequest);
+        ctx.IsSessionBlockedByThisResult = true;
+        ctx.BlockedByMessageId = blockedByMessageId;
+        ctx.InboxMessageId = inboxMessageId;
+        var handler = new FakeEventContextHandler();
+        var response = new FakeResponseService();
+        var sut = CreateHandler(handler, response, inboxStore: new FakeInboxStore { HasProcessed = true });
+
+        await sut.Handle(ctx);
+
+        Assert.AreEqual(0, handler.HandleCalls);
+        Assert.AreEqual(1, response.DuplicateCalls);
+        Assert.AreEqual(0, response.ResolutionCalls);
+        Assert.AreEqual(1, ctx.CompletedCalls);
+    }
+
+    [TestMethod]
+    public async Task HandleRetryRequest_RecordedDuplicate_WhenRetryReusesSourceMessageId_SendsDuplicateResponse()
+    {
+        // When MessageId == InboxMessageId == BlockedByMessageId, GetStandInMessageId returns null
+        // because the inbox hit cannot be proven to be a separate retry receipt.
+        var ctx = CreateContext(messageType: MessageType.RetryRequest);
+        ctx.MessageId = "source-msg-1";
+        ctx.InboxMessageId = "source-msg-1";
+        ctx.BlockedByMessageId = "source-msg-1";
+        ctx.IsSessionBlockedByThisResult = true;
+        var handler = new FakeEventContextHandler();
+        var response = new FakeResponseService();
+        var sut = CreateHandler(handler, response, inboxStore: new FakeInboxStore { HasProcessed = true });
+
+        await sut.Handle(ctx);
+
+        Assert.AreEqual(0, handler.HandleCalls);
+        Assert.AreEqual(1, response.DuplicateCalls);
+        Assert.AreEqual(0, response.ResolutionCalls);
+        Assert.AreEqual(1, ctx.CompletedCalls);
+    }
+
+    [TestMethod]
     public async Task HandleEventRequest_RecordedDuplicate_WhileSessionBlockedByOther_SkipsInsteadOfDeferring()
     {
         var ctx = CreateContext(messageType: MessageType.EventRequest);
@@ -2975,9 +3078,11 @@ public partial class StrictMessageHandlerTests
         public DateTime? HandlerStartedAtUtc { get; set; }
         public HandlerOutcome HandlerOutcome { get; set; }
         public HandoffMetadata? HandoffMetadata { get; set; }
+        public string? SettledOutcome { get; set; }
 
         // Configurable behavior
         public string? BlockedByEventId { get; set; }
+        public string? BlockedByMessageId { get; set; }
         public bool IsSessionBlockedByThisResult { get; set; }
         public int DeferredCountResult { get; set; }
         public bool HasUnreplayedResult { get; set; }
@@ -3034,6 +3139,7 @@ public partial class StrictMessageHandlerTests
         public Task<bool> IsSessionBlockedByThis(CancellationToken ct = default) { Trace?.Record($"{TraceName}.verify-owner", ct); return Task.FromResult(IsSessionBlockedByThisResult); }
         public Task<bool> IsSessionBlockedByEventId(CancellationToken ct = default) => Task.FromResult(!string.IsNullOrEmpty(BlockedByEventId));
         public Task<string?> GetBlockedByEventId(CancellationToken ct = default) { Trace?.Record($"{TraceName}.session-guard", ct); return Task.FromResult(BlockedByEventId); }
+        public Task<string?> GetBlockedByMessageId(CancellationToken ct = default) => Task.FromResult(BlockedByMessageId);
         public Task<int> GetNextDeferralSequenceAndIncrement(CancellationToken ct = default) { Trace?.Record($"{TraceName}.deferral-sequence", ct); return Task.FromResult(NextDeferralSequenceResult); }
         public Task IncrementDeferredCount(CancellationToken ct = default) { Trace?.Record($"{TraceName}.deferred-count-increment", ct); IncrementDeferredCountCalls++; return Task.CompletedTask; }
         public Task DecrementDeferredCount(CancellationToken ct = default) => Task.CompletedTask;
