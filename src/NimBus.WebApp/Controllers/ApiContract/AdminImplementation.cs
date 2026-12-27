@@ -867,6 +867,7 @@ public partial class AdminImplementation : IAdminApiController
             return new BadRequestObjectResult(error);
 
         var result = await _adminService.DeleteByStatusAsync(endpointId, statuses);
+        var changedCount = result.Processed - result.Succeeded - result.Failed;
         await _auditLogService.LogAuditAsync(MessageAuditType.PurgeMessages, _context,
             endpointId: endpointId,
             data: JsonConvert.SerializeObject(new
@@ -876,7 +877,8 @@ public partial class AdminImplementation : IAdminApiController
                 processed = result.Processed,
                 succeeded = result.Succeeded,
                 failed = result.Failed,
-            }));
+                changed = changedCount > 0 ? (int?)changedCount : null,
+            }, new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore }));
         return new OkObjectResult(result);
     }
 
