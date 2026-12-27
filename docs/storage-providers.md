@@ -148,9 +148,22 @@ delivery changes nothing; a response to a newer attempt has a new id and applies
 Non-terminal writes keep the list, so a late copy is also refused while a
 resubmission has the row `Pending`. This works because `ScheduleRedelivery` and the
 Resolver dead-letter replay re-send a copy with its original `MessageId`. The rule
-compares no timestamp, sequence number or `RetryCount`, and the wire format is
-unchanged. [ADR-019](adr/019-terminal-response-stale-write-guard.md) records why
-the guard is built this way.
+does not order attempts by timestamps, sequence numbers, or `RetryCount` (it checks
+`RetryCount > 0` together with `OriginatingFrom == "Retry"` only to identify an
+automatic retry resolution below), and the wire format is unchanged. Two narrow
+terminal-write rules apply alongside identity tracking:
+
+- a duplicate skip (`SkipResponse` with reason `DuplicateDetected`) never rewrites
+  a settled row;
+- an automatic retry resolution (`ResolutionResponse` with `RetryCount > 0` and
+  `OriginatingFrom == "Retry"`) never replaces any non-duplicate `Skipped` row
+  (operator skip, classifier discard, or deferred skip). A row skipped as
+  `DuplicateDetected` can still be replaced by an automatic retry's resolution, and
+  operator resubmissions and genuine retry resolutions over `DeadLettered` are
+  accepted as before.
+
+[ADR-019](adr/019-terminal-response-stale-write-guard.md) records why the guard is
+built this way.
 
 What the guard does not cover:
 
@@ -170,10 +183,12 @@ What the guard does not cover:
   result is a phantom Pending+Handoff row, which an operator can Skip or Resubmit.
 - A Cosmos Completed document expires after 30 days. A copy replayed after that
   creates a fresh `Pending` row.
+- A refused response is still stored in message history so the Flow tab keeps the
+  forensic trail; history-based metrics therefore still count that response as
+  handled.
 
 Other terminal writes (a `DeadLettered` projection, or any status written with
-`MessageType.Unknown` by the CLI and test seeds) are unguarded and always apply,
-except a duplicate skip, which never rewrites a settled row.
+`MessageType.Unknown` by the CLI and test seeds) remain unguarded and always apply.
 
 Why: a copy of a message can reach the Resolver after the outcome it belongs to,
 through auto-forward lag, a `ScheduleRedelivery` re-send, a dead-letter replay or a

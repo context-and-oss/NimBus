@@ -283,4 +283,74 @@ public class StaleWriteGuardTests
             Row(ResolutionStatus.Skipped, MessageType.SkipResponse, "skip-1"),
             Row(ResolutionStatus.Completed, MessageType.ResolutionResponse, parentMessageId: "req-1")));
     }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("Skipped by operator")]
+    [DataRow("InvalidOperationException: bad input Classified as Discard by TestClassifier.")]
+    [DataRow("DuplicateDetected ")]
+    [DataRow("duplicatedetected")]
+    public void An_automatic_retry_resolution_is_refused_over_a_non_duplicate_Skipped_row(string? skipReason)
+    {
+        var skipped = Row(ResolutionStatus.Skipped, MessageType.SkipResponse, "skip-1", parentMessageId: "skip-req-1");
+        skipped.Reason = skipReason;
+
+        var retryResolution = Row(ResolutionStatus.Completed, MessageType.ResolutionResponse, "rsp-retry-1", parentMessageId: "retry-1");
+        retryResolution.RetryCount = 1;
+        retryResolution.OriginatingFrom = Constants.RetryId;
+
+        Assert.IsFalse(StaleWriteGuard.Allows(ResolutionStatus.Completed, retryResolution, skipped));
+    }
+
+    [TestMethod]
+    public void An_automatic_retry_resolution_is_allowed_over_a_DuplicateDetected_Skipped_row()
+    {
+        var duplicateSkip = Row(ResolutionStatus.Skipped, MessageType.SkipResponse, "dup-1", parentMessageId: "req-1");
+        duplicateSkip.Reason = NimBus.Core.Inbox.InboxMiddleware.DuplicateReason;
+
+        var retryResolution = Row(ResolutionStatus.Completed, MessageType.ResolutionResponse, "rsp-retry-1", parentMessageId: "retry-1");
+        retryResolution.RetryCount = 1;
+        retryResolution.OriginatingFrom = Constants.RetryId;
+
+        Assert.IsTrue(StaleWriteGuard.Allows(ResolutionStatus.Completed, retryResolution, duplicateSkip));
+    }
+
+    [TestMethod]
+    [DataRow(ResolutionStatus.Failed)]
+    [DataRow(ResolutionStatus.DeadLettered)]
+    [DataRow(ResolutionStatus.Completed)]
+    [DataRow(ResolutionStatus.Unsupported)]
+    [DataRow(ResolutionStatus.Pending)]
+    [DataRow(ResolutionStatus.Deferred)]
+    public void An_automatic_retry_resolution_is_allowed_over_every_status_except_Skipped(ResolutionStatus rowStatus)
+    {
+        var current = Row(rowStatus, MessageType.ErrorResponse, "cur-1", parentMessageId: "req-1");
+
+        var retryResolution = Row(ResolutionStatus.Completed, MessageType.ResolutionResponse, "rsp-retry-1", parentMessageId: "retry-1");
+        retryResolution.RetryCount = 1;
+        retryResolution.OriginatingFrom = Constants.RetryId;
+
+        Assert.IsTrue(StaleWriteGuard.Allows(ResolutionStatus.Completed, retryResolution, current));
+    }
+
+    [TestMethod]
+    [DataRow(null, "Retry")]
+    [DataRow(0, "Retry")]
+    [DataRow(1, null)]
+    [DataRow(1, "Manager")]
+    [DataRow(1, "OrderEndpoint")]
+    [DataRow(1, "Retry ")]
+    [DataRow(1, "retry")]
+    public void A_resolution_missing_either_automatic_retry_marker_still_applies_over_Skipped(
+        int? retryCount, string? originatingFrom)
+    {
+        var skipped = Row(ResolutionStatus.Skipped, MessageType.SkipResponse, "skip-1", parentMessageId: "skip-req-1");
+        skipped.Reason = "Skipped by operator";
+
+        var resolution = Row(ResolutionStatus.Completed, MessageType.ResolutionResponse, "rsp-1", parentMessageId: "resub-1");
+        resolution.RetryCount = retryCount;
+        resolution.OriginatingFrom = originatingFrom;
+
+        Assert.IsTrue(StaleWriteGuard.Allows(ResolutionStatus.Completed, resolution, skipped));
+    }
 }
