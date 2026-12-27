@@ -174,9 +174,12 @@ What the guard does not cover:
   resubmissions are covered, because an operator resubmits only a recorded failure.
 - A copy of a terminal response older than the row's latest 32 applies.
 - A Cosmos write that does not read the row (the unguarded upsert for
-  `MessageType.Unknown` and `DeadLettered`) drops the remembered ids.
-- If a `Failed` write is applied but the Resolver dies before it sends the alert,
-  the redelivery is refused as a duplicate and that failure is never alerted.
+  `MessageType.Unknown`) drops the remembered ids. Existing Cosmos rows whose
+  `DeadLettered` write ran before 6.0.1 have no dead-letter id recorded, so a
+  late copy of that earlier dead-letter is not recognized as a duplicate.
+- If a `Failed` or `DeadLettered` write is applied but the Resolver dies before it
+  sends the alert, the redelivery is refused as a duplicate and that failure is
+  never alerted.
 - A late `PendingHandoffResponse` over a `Failed`, `DeadLettered` or `Unsupported`
   row still applies, because those statuses must stay open for a policy retry's
   park and for a resubmission's park that overtakes its own `Pending` write. The
@@ -187,8 +190,11 @@ What the guard does not cover:
   forensic trail; history-based metrics therefore still count that response as
   handled.
 
-Other terminal writes (a `DeadLettered` projection, or any status written with
-`MessageType.Unknown` by the CLI and test seeds) remain unguarded and always apply.
+Other terminal writes (any status written with `MessageType.Unknown` by the CLI
+and test seeds, or without a `LastMessageId`) skip identity tracking and apply
+unconditionally, except for the two narrow rules above (duplicate skips and
+automatic retry resolutions, which are still guarded even without a
+`LastMessageId`).
 
 Why: a copy of a message can reach the Resolver after the outcome it belongs to,
 through auto-forward lag, a `ScheduleRedelivery` re-send, a dead-letter replay or a

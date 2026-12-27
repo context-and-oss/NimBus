@@ -26,8 +26,10 @@ internal sealed partial class CosmosDbMessageTrackingStore
             : UploadMessage(eventId, sessionId, endpointId, content, PendingStatus);
 
     public Task<bool> UploadDeadletteredMessage(string eventId, string sessionId, string endpointId,
-        UnresolvedEvent contet) =>
-        UploadMessage(eventId, sessionId, endpointId, contet, DLQStatus);
+        UnresolvedEvent content) =>
+        StaleWriteGuard.IsTerminalResponse(ResolutionStatus.DeadLettered, content)
+            ? UploadGuarded(eventId, sessionId, endpointId, content, DLQStatus)
+            : UploadMessage(eventId, sessionId, endpointId, content, DLQStatus);
 
     public Task<bool> UploadUnsupportedMessage(string eventId, string sessionId, string endpointId,
         UnresolvedEvent content) =>

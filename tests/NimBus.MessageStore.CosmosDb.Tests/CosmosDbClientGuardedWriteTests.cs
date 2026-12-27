@@ -187,6 +187,150 @@ public sealed class CosmosDbClientGuardedWriteTests
     }
 
     [TestMethod]
+    public async Task A_repeated_dead_letter_response_is_refused_without_writing()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        container.EnqueueRead(RowId, "Completed", Row(MessageType.ResolutionResponse, "rsp-2", parentMessageId: "rs-2"), "etag-1",
+            deleted: true, appliedTerminalMessageIds: ["dlq-1", "rsp-2"]);
+        var client = new CosmosDbClient(adapter);
+
+        var deadLetter = Row(MessageType.ErrorResponse, "dlq-1", parentMessageId: "req-1");
+        deadLetter.DeadLetterReason = "PermanentFailure";
+        deadLetter.DeadLetterErrorDescription = "Permanent failure";
+
+        var applied = await client.UploadDeadletteredMessage(EventId, SessionId, EndpointId, deadLetter);
+
+        Assert.IsFalse(applied, "a late copy of an applied dead-letter ErrorResponse must be refused");
+        Assert.AreEqual(1, container.ReadCount);
+        Assert.AreEqual(0, container.UpsertedItems.Count, "a refused dead-letter write must not touch the row");
+    }
+
+    [TestMethod]
+    public async Task A_first_dead_letter_response_is_created_with_its_id_and_unresolved_shape()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        container.EnqueueReadFailure(RecordingCosmosContainerAdapter.NotFound());
+        var client = new CosmosDbClient(adapter);
+
+        var deadLetter = Row(MessageType.ErrorResponse, "dlq-1", parentMessageId: "req-1");
+        deadLetter.DeadLetterReason = "PermanentFailure";
+        deadLetter.DeadLetterErrorDescription = "Permanent failure";
+
+        var applied = await client.UploadDeadletteredMessage(EventId, SessionId, EndpointId, deadLetter);
+
+        Assert.IsTrue(applied);
+        var created = Newtonsoft.Json.Linq.JObject.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(container.CreatedItems.Single()));
+        Assert.AreEqual("DeadLettered", created["status"]!.ToString());
+        Assert.AreEqual(false, created["deleted"]!.ToObject<bool>(), "a DeadLettered row must stay visible (not soft-deleted)");
+        Assert.AreEqual(-1, created["ttl"]!.ToObject<int>());
+        CollectionAssert.AreEqual(new[] { "dlq-1" }, created["appliedTerminalMessageIds"]!.ToObject<string[]>());
+    }
+
+    [TestMethod]
+    public async Task An_unguarded_dead_letter_seed_still_upserts_without_reading()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        var client = new CosmosDbClient(adapter);
+
+        var applied = await client.UploadDeadletteredMessage(EventId, SessionId, EndpointId, Row(MessageType.Unknown, "seed-dlq-1"));
+
+        Assert.IsTrue(applied);
+        Assert.AreEqual(0, container.ReadCount, "an unguarded MessageType.Unknown seed must not pay for a point read");
+        Assert.AreEqual(1, container.UpsertedItems.Count);
+    }
+
+    [TestMethod]
+    public async Task A_genuine_later_dead_letter_replaces_an_earlier_settled_row_and_appends_its_id()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        container.EnqueueRead(RowId, "Completed", Row(MessageType.ResolutionResponse, "rsp-2", parentMessageId: "rs-2"), "etag-4",
+            deleted: true, appliedTerminalMessageIds: ["dlq-1", "rsp-2"]);
+        var client = new CosmosDbClient(adapter);
+
+        var laterDeadLetter = Row(MessageType.ErrorResponse, "dlq-3", parentMessageId: "rs-3");
+        laterDeadLetter.DeadLetterReason = "PermanentFailure";
+        laterDeadLetter.DeadLetterErrorDescription = "Permanent failure";
+
+        var applied = await client.UploadDeadletteredMessage(EventId, SessionId, EndpointId, laterDeadLetter);
+
+        Assert.IsTrue(applied);
+        Assert.AreEqual("etag-4", container.CapturedRequestOptions.Single()!.IfMatchEtag);
+        var document = container.SingleUpsertedDocument();
+        Assert.AreEqual("DeadLettered", document["status"]!.ToString());
+        Assert.AreEqual(false, document["deleted"]!.ToObject<bool>());
+        Assert.AreEqual(-1, document["ttl"]!.ToObject<int>());
+        CollectionAssert.AreEqual(new[] { "dlq-1", "rsp-2", "dlq-3" },
+            document["appliedTerminalMessageIds"]!.ToObject<string[]>());
+    }
+
+    [TestMethod]
+    public async Task A_dead_letter_copy_still_applies_over_a_legacy_row_without_recorded_ids()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        container.EnqueueRead(RowId, "Completed", Row(MessageType.ResolutionResponse, "rsp-2", parentMessageId: "rs-2"), "etag-5",
+            deleted: true, appliedTerminalMessageIds: null);
+        var client = new CosmosDbClient(adapter);
+
+        var legacyDeadLetter = Row(MessageType.ErrorResponse, "dlq-1", parentMessageId: "req-1");
+        legacyDeadLetter.DeadLetterReason = "PermanentFailure";
+        legacyDeadLetter.DeadLetterErrorDescription = "Permanent failure";
+
+        var applied = await client.UploadDeadletteredMessage(EventId, SessionId, EndpointId, legacyDeadLetter);
+
+        Assert.IsTrue(applied, "a legacy Cosmos row without recorded dead-letter ids cannot recognize an earlier copy");
+        Assert.AreEqual("etag-5", container.CapturedRequestOptions.Single()!.IfMatchEtag);
+        CollectionAssert.AreEqual(new[] { "dlq-1" },
+            container.SingleUpsertedDocument()["appliedTerminalMessageIds"]!.ToObject<string[]>());
+    }
+
+    [TestMethod]
+    public async Task A_dead_letter_response_without_a_last_message_id_still_upserts_without_reading()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        var client = new CosmosDbClient(adapter);
+
+        var deadLetter = Row(MessageType.ErrorResponse, string.Empty, parentMessageId: "req-1");
+        deadLetter.LastMessageId = null;
+        deadLetter.DeadLetterReason = "PermanentFailure";
+        deadLetter.DeadLetterErrorDescription = "Permanent failure";
+
+        var applied = await client.UploadDeadletteredMessage(EventId, SessionId, EndpointId, deadLetter);
+
+        Assert.IsTrue(applied);
+        Assert.AreEqual(0, container.ReadCount, "a dead-letter write without a LastMessageId retains the unguarded upsert path");
+        Assert.AreEqual(1, container.UpsertedItems.Count);
+    }
+
+    [TestMethod]
+    public async Task A_conflicting_dead_letter_write_re_reads_and_retries_with_the_new_ETag()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var container = adapter.Container(EndpointId);
+        container.EnqueueRead(RowId, "Pending", Row(MessageType.EventRequest, "req-1"), "etag-1");
+        container.EnqueueRead(RowId, "Pending", Row(MessageType.EventRequest, "req-1"), "etag-2");
+        container.ScriptedUpsertFailures.Enqueue(RecordingCosmosContainerAdapter.PreconditionFailed());
+        var client = new CosmosDbClient(adapter);
+
+        var deadLetter = Row(MessageType.ErrorResponse, "dlq-1", parentMessageId: "req-1");
+        deadLetter.DeadLetterReason = "PermanentFailure";
+        deadLetter.DeadLetterErrorDescription = "Permanent failure";
+
+        var applied = await client.UploadDeadletteredMessage(EventId, SessionId, EndpointId, deadLetter);
+
+        Assert.IsTrue(applied);
+        Assert.AreEqual(2, container.ReadCount);
+        Assert.AreEqual("etag-2", container.CapturedRequestOptions.Last()!.IfMatchEtag);
+        CollectionAssert.AreEqual(new[] { "dlq-1" },
+            container.SingleUpsertedDocument()["appliedTerminalMessageIds"]!.ToObject<string[]>());
+    }
+
+    [TestMethod]
     public async Task A_terminal_response_replace_carries_the_ETag_and_appends_its_id()
     {
         var adapter = new RecordingCosmosClientAdapter();
