@@ -331,7 +331,10 @@ may mark messages reported** switch is on.
 
 Four read-only tools let an agent inspect how NimBus is configured without changing anything. All
 four require `nimbus.observe`, count against the normal MCP request limit, and write no audit row
-on success (refusals are audited as `McpAccessRefused`).
+on success (role and capability refusals are audited as `McpAccessRefused`; for
+`nimbus_get_endpoint_configuration` and `nimbus_list_access`, missing, hidden, unlisted, or
+unreadable endpoints answer `[EndpointNotFound]` without a refusal audit row, whereas
+`nimbus_get_topology_drift` checks site Owner first).
 
 - **`nimbus_get_endpoint_configuration`** returns one endpoint's ownership block (matching
   `nimbus_get_endpoint`, including `ownershipVersion`), heartbeat status, alert rules (definitions
@@ -343,7 +346,9 @@ on success (refusals are audited as `McpAccessRefused`).
   `owners`, `piiReaders`) when `endpointId` is omitted, or one endpoint's lists together with the
   `effectiveSiteGrants` that apply to it. Entries starting with `agent:` are flagged `isAgent: true`,
   and display labels are bounded to 100 characters and marked untrusted data. Requires a delegated
-  token and site Owner (for site access) or endpoint Owner / site Owner (for one endpoint).
+  token and site Owner (for site access) or endpoint Owner / site Owner (for one endpoint); an
+  endpoint the caller cannot read, or one that is hidden or unlisted (such as a demo endpoint
+  outside its showcase environment), answers `[EndpointNotFound]` like a missing one.
 - **`nimbus_get_platform_settings`** returns a read-only summary of heartbeat settings, audit
   logging settings (disabled, configurable and always-recorded types), MCP access settings (omitting
   the approval notification webhook URL), agent API keys (counts, active/revoked/expired breakdown,
