@@ -144,9 +144,11 @@ export function StalePendingReconcileCard({
   const [executing, setExecuting] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const previewSeq = useRef(0);
+  const previewCutoffUtc = useRef<Date | undefined>(undefined);
 
   function invalidatePreview() {
     previewSeq.current += 1;
+    previewCutoffUtc.current = undefined;
     setPreview(null); setResult(null); setError(null); setLoading(false); setShowConfirm(false);
   }
 
@@ -157,9 +159,8 @@ export function StalePendingReconcileCard({
   // A truncated preview lists only the first page of candidates; the repair runs past it.
   const repairLabel = truncated ? "Repair all repairable rows" : `Repair ${repairable} rows`;
 
-  function buildRequest(maxRepairs?: number): api.StalePendingReconcileRequest {
+  function buildRequest(maxRepairs?: number, before = toIsoUtc(cutoff)): api.StalePendingReconcileRequest {
     const request = new api.StalePendingReconcileRequest();
-    const before = toIsoUtc(cutoff);
     if (before) request.enqueuedBefore = before as never;
     if (note) request.note = note;
     if (maxRepairs) request.maxRepairs = maxRepairs;
@@ -180,17 +181,20 @@ export function StalePendingReconcileCard({
   async function runPreview() {
     if (!endpointId || executing) return;
     const seq = ++previewSeq.current;
+    const before = toIsoUtc(cutoff);
     setShowConfirm(false);
     setLoading(true);
     setError(null);
     setResult(null);
     try {
       const client = new api.Client(api.CookieAuth());
-      const next = await client.postAdminStalePendingPreview(endpointId, buildRequest());
+      const next = await client.postAdminStalePendingPreview(endpointId, buildRequest(undefined, before));
       if (seq !== previewSeq.current) return;
+      previewCutoffUtc.current = before;
       setPreview(next);
     } catch (caught) {
       if (seq !== previewSeq.current) return;
+      previewCutoffUtc.current = undefined;
       setPreview(null);
       setError(describeError(caught));
     } finally {
@@ -205,6 +209,7 @@ export function StalePendingReconcileCard({
    */
   async function runRepair() {
     if (!endpointId || !preview || loading || executing) return;
+    const before = previewCutoffUtc.current;
     previewSeq.current += 1;
     setShowConfirm(false);
     setExecuting(true);
@@ -224,7 +229,7 @@ export function StalePendingReconcileCard({
       do {
         round = await client.postAdminStalePendingReconcile(
           endpointId,
-          buildRequest(REPAIR_BATCH_SIZE),
+          buildRequest(REPAIR_BATCH_SIZE, before),
         );
         totals = addRound(totals, round);
         setResult(totals);
@@ -237,7 +242,7 @@ export function StalePendingReconcileCard({
         setError(`Stopped after ${MAX_REPAIR_BATCHES} batches. Preview again to continue.`);
       }
       // The repaired rows are no longer Pending: re-read so the table matches the store.
-      setPreview(await client.postAdminStalePendingPreview(endpointId, buildRequest()));
+      setPreview(await client.postAdminStalePendingPreview(endpointId, buildRequest(undefined, before)));
     } catch (caught) {
       setError(describeError(caught));
     } finally {
@@ -435,21 +440,23 @@ export function StalePendingReconcileCard({
             </div>
           )}
 
-          <ConfirmDestructiveAction
-            isOpen={showConfirm}
-            onClose={() => setShowConfirm(false)}
-            onConfirm={runRepair}
-            title="Reconcile Stale Pending"
-            description={
-              truncated
-                ? `This will replace every Repairable Pending row on "${endpointId}" enqueued before the cut-off with the Completed outcome the Resolver already stored, in batches of ${REPAIR_BATCH_SIZE}, including rows beyond the ${rows.length} listed. Every repair is audited.`
-                : `This will replace ${repairable} Pending row(s) on "${endpointId}" with the Completed outcome the Resolver already stored. Every repair is audited.`
-            }
-            confirmText={endpointId}
-            confirmLabel={repairLabel}
-            tone="primary"
-            isLoading={executing}
-          />
+          {showConfirm && (
+            <ConfirmDestructiveAction
+              isOpen={showConfirm}
+              onClose={() => setShowConfirm(false)}
+              onConfirm={runRepair}
+              title="Reconcile Stale Pending"
+              description={
+                truncated
+                  ? `This will replace every Repairable Pending row on "${endpointId}" enqueued before the cut-off with the Completed outcome the Resolver already stored, in batches of ${REPAIR_BATCH_SIZE}, including rows beyond the ${rows.length} listed. Every repair is audited.`
+                  : `This will replace ${repairable} Pending row(s) on "${endpointId}" with the Completed outcome the Resolver already stored. Every repair is audited.`
+              }
+              confirmText={endpointId}
+              confirmLabel={repairLabel}
+              tone="primary"
+              isLoading={executing}
+            />
+          )}
         </div>
       </CardContent>
     </Card>
