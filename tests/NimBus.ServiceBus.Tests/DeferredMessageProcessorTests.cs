@@ -276,6 +276,56 @@ public class DeferredMessageProcessorTests
     }
 
     [TestMethod]
+    [DataRow("RequesterEndpoint", "reply-session-42")]
+    [DataRow(null, null)]
+    public async Task ParkAndReplay_PreservesReplyToAndReplyToSessionId(string? replyTo, string? replyToSessionId)
+    {
+        var message = new Message
+        {
+            From = "RequesterEndpoint",
+            To = "BillingEndpoint",
+            MessageId = "message-reply-1",
+            EventId = "event-reply-1",
+            SessionId = "session-1",
+            CorrelationId = "corr-reply-1",
+            OriginatingMessageId = Constants.Self,
+            EventTypeId = "GetOrderStatus",
+            MessageType = MessageType.EventRequest,
+            ReplyTo = replyTo,
+            ReplyToSessionId = replyToSessionId,
+            MessageContent = new MessageContent(),
+        };
+        var context = new InMemoryMessageContext(message, new InMemorySessionState());
+        var parkingSender = new RecordingServiceBusSender();
+        var responses = new ResponseService(new Sender(parkingSender));
+
+        await responses.SendToDeferredSubscription(context, deferralSequence: 0);
+
+        var parked = parkingSender.SentMessages.Single();
+        Assert.AreEqual(replyTo, parked.ReplyTo);
+        Assert.AreEqual(replyToSessionId, parked.ReplyToSessionId);
+
+        var client = new RecordingServiceBusClient();
+        client.SessionReceiver.ReceiveBatches.Add(new List<ServiceBusReceivedMessage>
+        {
+            ServiceBusModelFactory.ServiceBusReceivedMessage(
+                body: parked.Body,
+                sessionId: parked.SessionId,
+                correlationId: parked.CorrelationId,
+                replyTo: parked.ReplyTo,
+                replyToSessionId: parked.ReplyToSessionId,
+                properties: new Dictionary<string, object>(parked.ApplicationProperties)),
+        });
+
+        await new DeferredMessageProcessor(client).ProcessDeferredMessagesAsync("session-1", "BillingEndpoint");
+
+        var replayed = client.Sender.SentMessages.Single();
+        Assert.AreEqual(replyTo, replayed.ReplyTo);
+        Assert.AreEqual(replyToSessionId, replayed.ReplyToSessionId);
+        Assert.AreEqual("corr-reply-1", replayed.CorrelationId);
+    }
+
+    [TestMethod]
     public async Task ProcessDeferredMessagesAsync_SingleBatch_SortsByDeferralSequenceAndRepublishes()
     {
         var client = new RecordingServiceBusClient();

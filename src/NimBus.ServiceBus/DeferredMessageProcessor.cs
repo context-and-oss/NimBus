@@ -375,6 +375,11 @@ public partial class DeferredMessageProcessor : IDeferredMessageProcessor, IAsyn
         result.SessionId = sessionId;
         result.CorrelationId = deferredMessage.CorrelationId;
 
+        if (!string.IsNullOrEmpty(deferredMessage.ReplyTo))
+            result.ReplyTo = deferredMessage.ReplyTo;
+        if (!string.IsNullOrEmpty(deferredMessage.ReplyToSessionId))
+            result.ReplyToSessionId = deferredMessage.ReplyToSessionId;
+
         return result;
     }
 }
