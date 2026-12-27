@@ -618,4 +618,59 @@ describe("SubscriptionManager with the topic chosen by the page", () => {
 
     expect(mocks.getAdminServicebusTopics).toHaveBeenCalledTimes(1);
   });
+
+  it("dismisses an open confirmation when the controlled topic prop changes", async () => {
+    mocks.getAdminServicebusSubscriptions.mockImplementation((name: string) =>
+      Promise.resolve([
+        subscription("Deferred", {
+          topicName: name,
+          activeMessageCount: name === "orders" ? 1 : 250,
+        }),
+      ]),
+    );
+
+    const { rerender } = render(
+      <SubscriptionManager topic="orders" onTopicChange={vi.fn()} />,
+    );
+    await selectSubscription("Deferred");
+    fireEvent.click(await screen.findByRole("button", { name: "Purge" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Purge subscription" }),
+    ).toBeDefined();
+
+    rerender(<SubscriptionManager topic="billing" onTopicChange={vi.fn()} />);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mocks.postAdminServicebusSubscriptionPurge).not.toHaveBeenCalled();
+  });
+
+  it("does not let a delayed refresh from the previous topic overwrite the newly selected topic", async () => {
+    mocks.getAdminServicebusSubscriptions.mockImplementation((name: string) =>
+      Promise.resolve([subscription(`${name}-only-sub`, { topicName: name })]),
+    );
+
+    const { rerender } = render(
+      <SubscriptionManager topic="orders" onTopicChange={vi.fn()} />,
+    );
+    await screen.findByText("orders-only-sub");
+
+    let resolveTopics!: (value: unknown) => void;
+    mocks.getAdminServicebusTopics.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTopics = resolve;
+        }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(resolveTopics).toBeDefined());
+
+    rerender(<SubscriptionManager topic="billing" onTopicChange={vi.fn()} />);
+    await screen.findByText("billing-only-sub");
+
+    resolveTopics([topic("orders"), topic("billing")]);
+
+    await waitFor(() => expect(screen.getByText("billing-only-sub")).toBeDefined());
+    expect(screen.queryByText("orders-only-sub")).toBeNull();
+  });
 });

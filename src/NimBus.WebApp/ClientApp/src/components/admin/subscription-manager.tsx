@@ -208,23 +208,19 @@ export default function SubscriptionManager({
   const [error, setError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [topicFilter, setTopicFilter] = useState<TopicPlatformFilter>("all");
-  const [pending, setPending] = useState<PendingAction | null>(null);
+  const [pending, setPending] = useState<{
+    topic: string;
+    action: PendingAction;
+  } | null>(null);
   const [acknowledgeUnknown, setAcknowledgeUnknown] = useState(false);
   const [replaySubscription, setReplaySubscription] = useState<string | null>(null);
   const [pendingTopic, setPendingTopic] = useState<string | null>(null);
 
-  const loadTopics = useCallback(async () => {
-    try {
-      const next = await client.getAdminServicebusTopics();
-      setTopics(next);
-      topicsLoaded.current?.(next);
-      setError(null);
-    } catch (err: any) {
-      setError(err?.message ?? "Failed to load Service Bus topics");
-    } finally {
-      setLoadingTopics(false);
-    }
-  }, [client]);
+  // Live mirrors of mount and topic identity so async callbacks (a slow refresh
+  // or action) never write state or issue follow-up requests for a previous
+  // topic or an unmounted instance.
+  const mountedRef = useRef(true);
+  const selectedTopicRef = useRef<string | null>(null);
 
   // Every subscription fetch is stamped and only the newest one is allowed to
   // land. Without this, opening topic A then B before A responds — or two
@@ -234,20 +230,60 @@ export default function SubscriptionManager({
   // Delete would post those counts against B.
   const subsRequestId = useRef(0);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const loadTopics = useCallback(async () => {
+    try {
+      const next = await client.getAdminServicebusTopics();
+      if (!mountedRef.current) return;
+      setTopics(next);
+      topicsLoaded.current?.(next);
+      setError(null);
+    } catch (err: any) {
+      if (!mountedRef.current) return;
+      setError(err?.message ?? "Failed to load Service Bus topics");
+    } finally {
+      if (mountedRef.current) setLoadingTopics(false);
+    }
+  }, [client]);
+
   const loadSubscriptions = useCallback(
     async (topicName: string) => {
       const requestId = ++subsRequestId.current;
       setLoadingSubs(true);
       try {
         const next = await client.getAdminServicebusSubscriptions(topicName);
-        if (requestId !== subsRequestId.current) return;
+        if (
+          !mountedRef.current ||
+          requestId !== subsRequestId.current ||
+          selectedTopicRef.current !== topicName
+        ) {
+          return;
+        }
         setSubscriptions(next);
         setError(null);
       } catch (err: any) {
-        if (requestId !== subsRequestId.current) return;
+        if (
+          !mountedRef.current ||
+          requestId !== subsRequestId.current ||
+          selectedTopicRef.current !== topicName
+        ) {
+          return;
+        }
         setError(err?.message ?? `Failed to load subscriptions on ${topicName}`);
       } finally {
-        if (requestId === subsRequestId.current) setLoadingSubs(false);
+        if (
+          mountedRef.current &&
+          requestId === subsRequestId.current &&
+          selectedTopicRef.current === topicName
+        ) {
+          setLoadingSubs(false);
+        }
       }
     },
     [client],
@@ -261,14 +297,21 @@ export default function SubscriptionManager({
     if (!autoRefresh) return;
     const id = setInterval(() => {
       loadTopics();
-      if (selectedTopic) loadSubscriptions(selectedTopic);
+      if (selectedTopicRef.current) loadSubscriptions(selectedTopicRef.current);
     }, AUTO_REFRESH_MS);
     return () => clearInterval(id);
   }, [autoRefresh, selectedTopic, loadTopics, loadSubscriptions]);
 
   async function refresh() {
+    const topicAtStart = selectedTopicRef.current;
     await loadTopics();
-    if (selectedTopic) await loadSubscriptions(selectedTopic);
+    if (
+      mountedRef.current &&
+      topicAtStart !== null &&
+      selectedTopicRef.current === topicAtStart
+    ) {
+      await loadSubscriptions(topicAtStart);
+    }
   }
 
   async function deleteExternalTopic() {
@@ -290,10 +333,15 @@ export default function SubscriptionManager({
 
   const showTopic = useCallback(
     (topicName: string) => {
+      selectedTopicRef.current = topicName;
       setSelectedTopic(topicName);
       setSubscriptions([]);
       setFeedback(null);
       setSelectedSub(null);
+      setPending(null);
+      setAcknowledgeUnknown(false);
+      setReplaySubscription(null);
+      setPendingTopic(null);
       loadSubscriptions(topicName);
     },
     [loadSubscriptions],
@@ -303,10 +351,15 @@ export default function SubscriptionManager({
     // Invalidate anything in flight so a late response can't repopulate the
     // table under the next topic the operator opens.
     subsRequestId.current++;
+    selectedTopicRef.current = null;
     setSelectedTopic(null);
     setSubscriptions([]);
     setSelectedSub(null);
     setFeedback(null);
+    setPending(null);
+    setAcknowledgeUnknown(false);
+    setReplaySubscription(null);
+    setPendingTopic(null);
   }, []);
 
   // Controlled: follow the page's choice. Only a change of topic reloads.
@@ -339,9 +392,11 @@ export default function SubscriptionManager({
       errors?: string[];
     }>,
   ) {
+    const topicAtStart = selectedTopicRef.current;
     setBusyRow(subscriptionName);
     try {
       const result = await action();
+      if (!mountedRef.current || selectedTopicRef.current !== topicAtStart) return;
       const errors = result.errors ?? [];
       const failed = result.succeeded === false || errors.length > 0;
       setFeedback({
@@ -356,13 +411,14 @@ export default function SubscriptionManager({
       });
       await refresh();
     } catch (err: any) {
+      if (!mountedRef.current || selectedTopicRef.current !== topicAtStart) return;
       setFeedback({
         subscription: subscriptionName,
         tone: "error",
         message: err?.message ?? `${label} failed.`,
       });
     } finally {
-      setBusyRow(null);
+      if (mountedRef.current) setBusyRow(null);
     }
   }
 
@@ -386,27 +442,32 @@ export default function SubscriptionManager({
   }
 
   async function confirmPending() {
-    if (!pending || !selectedTopic) return;
-    const name = pending.subscription.name ?? "";
-    const target = pending;
+    if (!pending || !selectedTopic || pending.topic !== selectedTopicRef.current) {
+      setPending(null);
+      setAcknowledgeUnknown(false);
+      return;
+    }
+    const targetTopic = pending.topic;
+    const target = pending.action;
+    const name = target.subscription.name ?? "";
     setPending(null);
     setAcknowledgeUnknown(false);
 
     switch (target.kind) {
       case "delete":
         await runAction(name, "Delete", () =>
-          client.deleteAdminServicebusSubscription(selectedTopic, name),
+          client.deleteAdminServicebusSubscription(targetTopic, name),
         );
         break;
       case "recreate":
         await runAction(name, "Recreate", () =>
-          client.postAdminServicebusSubscriptionRecreate(selectedTopic, name),
+          client.postAdminServicebusSubscriptionRecreate(targetTopic, name),
         );
         break;
       case "purge":
         await runAction(name, "Purge", async () => {
           const result = await client.postAdminServicebusSubscriptionPurge(
-            selectedTopic,
+            targetTopic,
             name,
           );
           return {
@@ -419,7 +480,7 @@ export default function SubscriptionManager({
       case "purge-dead-letters":
         await runAction(name, "Purge dead letters", async () => {
           const result = await client.postAdminServicebusSubscriptionDeadlettersPurge(
-            selectedTopic,
+            targetTopic,
             name,
           );
           return {
@@ -432,7 +493,7 @@ export default function SubscriptionManager({
       case "detach-rule":
         await runAction(name, "Detach rule", () =>
           client.deleteAdminServicebusSubscriptionRule(
-            selectedTopic,
+            targetTopic,
             name,
             target.ruleName,
           ),
@@ -457,8 +518,9 @@ export default function SubscriptionManager({
   const readOnly = activeTopic?.isKnownToPlatform === false;
 
   const request = (action: PendingAction) => {
+    if (!selectedTopic) return;
     setAcknowledgeUnknown(false);
-    setPending(action);
+    setPending({ topic: selectedTopic, action });
   };
   const topicActions = (t: api.ServiceBusTopicOverview): RowAction[] =>
     topicRowActions(t, { busy: busyRow !== null, onOpen: openTopic, onDelete: setPendingTopic });
@@ -643,13 +705,13 @@ export default function SubscriptionManager({
       </InspectorPortal>
 
       <ConfirmDestructiveAction
-        isOpen={pending !== null && !needsAcknowledgement(pending)}
+        isOpen={pending !== null && !needsAcknowledgement(pending.action)}
         onClose={() => setPending(null)}
         onConfirm={confirmPending}
-        title={pendingTitle(pending)}
-        description={pendingDescription(pending)}
-        confirmText={pending?.subscription.name ?? ""}
-        confirmLabel={pendingConfirmLabel(pending)}
+        title={pendingTitle(pending?.action ?? null)}
+        description={pendingDescription(pending?.action ?? null)}
+        confirmText={pending?.action.subscription.name ?? ""}
+        confirmLabel={pendingConfirmLabel(pending?.action ?? null)}
         isLoading={busyRow !== null}
       />
 
@@ -676,14 +738,14 @@ export default function SubscriptionManager({
       {/* A subscription the platform can't describe has no safe rebuild path, so
           deleting it needs a deliberate second acknowledgement on top of the
           typed-name confirm. */}
-      {pending !== null && needsAcknowledgement(pending) && (
+      {pending !== null && needsAcknowledgement(pending.action) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="bg-card border border-border rounded-nb-md max-w-lg w-full p-5 space-y-4">
             <h4 className="text-base font-bold m-0">
               Delete an unrecognised subscription
             </h4>
             <p className="text-sm text-muted-foreground m-0">
-              <span className="font-mono">{pending.subscription.name}</span> is
+              <span className="font-mono">{pending.action.subscription.name}</span> is
               not part of the platform topology, so NimBus cannot recreate it.
               Once deleted it must be re-created by hand, and any consumer bound
               to it stops receiving.
