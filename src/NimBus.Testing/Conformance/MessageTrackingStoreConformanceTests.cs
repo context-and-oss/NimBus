@@ -522,16 +522,16 @@ public abstract partial class MessageTrackingStoreConformanceTests
             return content;
         }
 
-        // Operator skip (null reason and explicit reason): automatic retry resolutions with
-        // different ids (and even a missing LastMessageId) must all be refused, leaving the
-        // skip's own message id and reason intact.
+        // Non-duplicate Skipped rows (both explicit reason and null reason): automatic retry
+        // resolutions with different ids (and even a missing LastMessageId) must all be refused,
+        // leaving the skip's own message id and reason intact.
         var opSkipped = Id("retry-over-op-skip");
         var opSkip = GuardedEvent(endpointId, opSkipped, "s1", MessageType.SkipResponse, "skip-op-1", parentMessageId: "skip-req-op");
         opSkip.Reason = "Skipped by operator";
         Assert.IsTrue(await store.UploadSkippedMessage(opSkipped, "s1", endpointId, opSkip));
 
         Assert.IsFalse(await store.UploadCompletedMessage(opSkipped, "s1", endpointId, RetryResolution(opSkipped, "retry-rsp-1", retryCount: 1)),
-            "an automatic retry resolution must not overwrite an operator Skipped row");
+            "an automatic retry resolution must not overwrite a non-duplicate Skipped row");
         Assert.IsFalse(await store.UploadCompletedMessage(opSkipped, "s1", endpointId, RetryResolution(opSkipped, "retry-rsp-2", retryCount: 2)),
             "a second automatic retry resolution with a different id must also be refused");
         Assert.IsFalse(await store.UploadCompletedMessage(opSkipped, "s1", endpointId, RetryResolution(opSkipped, messageId: null, retryCount: 1)),
@@ -541,6 +541,18 @@ public abstract partial class MessageTrackingStoreConformanceTests
         Assert.AreEqual(ResolutionStatus.Skipped, afterRefusals.ResolutionStatus);
         Assert.AreEqual("skip-op-1", afterRefusals.LastMessageId);
         Assert.AreEqual("Skipped by operator", afterRefusals.Reason);
+
+        var nullReasonSkipped = Id("retry-over-null-reason-skip");
+        var nullReasonSkip = GuardedEvent(endpointId, nullReasonSkipped, "s1", MessageType.SkipResponse, "skip-null-1", parentMessageId: "skip-req-null");
+        nullReasonSkip.Reason = null;
+        Assert.IsTrue(await store.UploadSkippedMessage(nullReasonSkipped, "s1", endpointId, nullReasonSkip));
+
+        Assert.IsFalse(await store.UploadCompletedMessage(nullReasonSkipped, "s1", endpointId, RetryResolution(nullReasonSkipped, "retry-null-rsp-1", retryCount: 1)),
+            "an automatic retry resolution must also be refused over a Skipped row with a null reason");
+        var afterNullReasonRefusal = (await store.GetEvent(endpointId, nullReasonSkipped))!;
+        Assert.AreEqual(ResolutionStatus.Skipped, afterNullReasonRefusal.ResolutionStatus);
+        Assert.AreEqual("skip-null-1", afterNullReasonRefusal.LastMessageId);
+        Assert.IsNull(afterNullReasonRefusal.Reason);
 
         // Missing or non-Retry OriginatingFrom, or RetryCount <= 0 / null (such as a resubmission)
         // still applies over Skipped as before.
@@ -552,6 +564,22 @@ public abstract partial class MessageTrackingStoreConformanceTests
             "a resubmission resolution after Skip must still become Completed");
         Assert.AreEqual(ResolutionStatus.Completed, (await store.GetEvent(endpointId, resubAfterSkip))!.ResolutionStatus);
 
+        var nullCountAfterSkip = Id("null-count-after-skip");
+        Assert.IsTrue(await store.UploadSkippedMessage(nullCountAfterSkip, "s1", endpointId,
+            GuardedEvent(endpointId, nullCountAfterSkip, "s1", MessageType.SkipResponse, "skip-op-null-count", parentMessageId: "skip-req-nc")));
+        Assert.IsTrue(await store.UploadCompletedMessage(nullCountAfterSkip, "s1", endpointId,
+            RetryResolution(nullCountAfterSkip, "null-count-rsp-1", retryCount: null, originatingFrom: Constants.RetryId)),
+            "a resolution with null RetryCount must still apply over Skipped");
+        Assert.AreEqual(ResolutionStatus.Completed, (await store.GetEvent(endpointId, nullCountAfterSkip))!.ResolutionStatus);
+
+        var nullOriginAfterSkip = Id("null-origin-after-skip");
+        Assert.IsTrue(await store.UploadSkippedMessage(nullOriginAfterSkip, "s1", endpointId,
+            GuardedEvent(endpointId, nullOriginAfterSkip, "s1", MessageType.SkipResponse, "skip-op-null-origin", parentMessageId: "skip-req-no")));
+        Assert.IsTrue(await store.UploadCompletedMessage(nullOriginAfterSkip, "s1", endpointId,
+            RetryResolution(nullOriginAfterSkip, "null-origin-rsp-1", retryCount: 1, originatingFrom: null)),
+            "a resolution with null OriginatingFrom must still apply over Skipped");
+        Assert.AreEqual(ResolutionStatus.Completed, (await store.GetEvent(endpointId, nullOriginAfterSkip))!.ResolutionStatus);
+
         var missingRetryOrigin = Id("missing-origin-after-skip");
         Assert.IsTrue(await store.UploadSkippedMessage(missingRetryOrigin, "s1", endpointId,
             GuardedEvent(endpointId, missingRetryOrigin, "s1", MessageType.SkipResponse, "skip-op-3", parentMessageId: "skip-req-3")));
@@ -560,7 +588,7 @@ public abstract partial class MessageTrackingStoreConformanceTests
             "a resolution whose OriginatingFrom is not Retry must still apply");
         Assert.AreEqual(ResolutionStatus.Completed, (await store.GetEvent(endpointId, missingRetryOrigin))!.ResolutionStatus);
 
-        // Exact ordinal matching on OriginatingFrom (trailing space / wrong case is not Retry).
+        // Exact ordinal matching on OriginatingFrom (trailing space or lowercase is not Retry).
         var paddedOrigin = Id("padded-origin-after-skip");
         Assert.IsTrue(await store.UploadSkippedMessage(paddedOrigin, "s1", endpointId,
             GuardedEvent(endpointId, paddedOrigin, "s1", MessageType.SkipResponse, "skip-op-4", parentMessageId: "skip-req-4")));
@@ -568,6 +596,14 @@ public abstract partial class MessageTrackingStoreConformanceTests
             RetryResolution(paddedOrigin, "padded-origin-rsp-1", retryCount: 1, originatingFrom: Constants.RetryId + " ")),
             "OriginatingFrom matching must be exact ordinal");
         Assert.AreEqual(ResolutionStatus.Completed, (await store.GetEvent(endpointId, paddedOrigin))!.ResolutionStatus);
+
+        var lowerOrigin = Id("lower-origin-after-skip");
+        Assert.IsTrue(await store.UploadSkippedMessage(lowerOrigin, "s1", endpointId,
+            GuardedEvent(endpointId, lowerOrigin, "s1", MessageType.SkipResponse, "skip-op-5", parentMessageId: "skip-req-5")));
+        Assert.IsTrue(await store.UploadCompletedMessage(lowerOrigin, "s1", endpointId,
+            RetryResolution(lowerOrigin, "lower-origin-rsp-1", retryCount: 1, originatingFrom: "retry")),
+            "OriginatingFrom matching must reject lowercase 'retry'");
+        Assert.AreEqual(ResolutionStatus.Completed, (await store.GetEvent(endpointId, lowerOrigin))!.ResolutionStatus);
 
         // A DuplicateDetected skip is NOT an operator skip: an automatic retry resolution must still apply.
         var dupSkipped = Id("retry-over-dup-skip");

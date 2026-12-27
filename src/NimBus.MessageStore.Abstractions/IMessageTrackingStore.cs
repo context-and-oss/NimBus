@@ -23,9 +23,11 @@ public interface IMessageTrackingStore
     // already correct. Provider failures, including a lost compare-and-swap, throw rather than
     // returning false, so an unavailable store is never mistaken for a refusal.
     //
-    // Terminal writes (Failed, DeadLettered, Unsupported, Skipped, Completed) and content whose
-    // MessageType the guard does not classify are unguarded and always return true. The
-    // conformance suite pins the rule identically for every provider.
+    // Terminal writes are governed by StaleWriteGuard's terminal rules (applied terminal
+    // response ids, duplicate skips over settled rows, and automatic retry resolutions over
+    // non-duplicate Skipped rows). Content whose MessageType the guard does not classify
+    // remains unguarded and always returns true. The conformance suite pins the rule
+    // identically for every provider.
 
     /// <inheritdoc cref="IMessageTrackingStore"/>
     /// <returns>True when the row was created or replaced; false when the write was refused as stale.</returns>
