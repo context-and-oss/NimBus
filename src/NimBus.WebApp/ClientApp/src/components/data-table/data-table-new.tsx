@@ -320,6 +320,9 @@ export function DataTable({
     onGlobalFilterChange: setGlobalFilter,
     globalFilterFn: (row, columnId, filterValue) =>
       globalFilterFn(row.original, filterValue),
+    // Keep the current page when server pagination appends rows at the end;
+    // dataset replacements and search filter changes reset explicitly below.
+    autoResetPageIndex: false,
     initialState: {
       pagination: {
         pageIndex: 0,
@@ -328,19 +331,98 @@ export function DataTable({
     },
   });
 
+  // Tracks an explicit Next click on the last full local page while the server
+  // has more rows, so the table advances onto the newly loaded page once rows
+  // append instead of requiring a second Next click.
+  const pendingNextPageRef = useRef<{
+    targetPageIndex: number;
+    sawLoading: boolean;
+  } | null>(null);
+  const skipPrefetchForPageRef = useRef<number | null>(null);
+  const prevPageIndex = useRef(0);
+
+  // Sync pageSize when the caller's rows-per-page selector changes.
+  useEffect(() => {
+    if (table.state.pagination.pageSize !== dataRowsPerPage) {
+      pendingNextPageRef.current = null;
+      skipPrefetchForPageRef.current = null;
+      prevPageIndex.current = 0;
+      table.setPageSize(dataRowsPerPage);
+    }
+  }, [dataRowsPerPage, table]);
+
+  // Reset to page 1 when the dataset is replaced (not appended) or clamp when
+  // filtering shrinks the total page count below the current page.
+  const prevRowsMetaRef = useRef<{ length: number; firstId?: string }>({
+    length: rows.length,
+    firstId: rows[0]?.id,
+  });
+  const pageCount = table.getPageCount();
+  const pageIndex = table.state.pagination.pageIndex;
+
+  useEffect(() => {
+    const prev = prevRowsMetaRef.current;
+    const firstId = rows[0]?.id;
+    const isAppend =
+      prev.length === 0 ||
+      (rows.length >= prev.length && firstId === prev.firstId);
+    prevRowsMetaRef.current = { length: rows.length, firstId };
+
+    if (!isAppend) {
+      pendingNextPageRef.current = null;
+      prevPageIndex.current = 0;
+      if (table.state.pagination.pageIndex !== 0) {
+        table.setPageIndex(0);
+      }
+      return;
+    }
+
+    if (pageCount > 0 && table.state.pagination.pageIndex >= pageCount) {
+      const clamped = pageCount - 1;
+      prevPageIndex.current = clamped;
+      table.setPageIndex(clamped);
+    }
+  }, [rows, pageCount, table]);
+
+  // Complete a pending Next-at-end advance as soon as the new page is available.
+  useEffect(() => {
+    const pending = pendingNextPageRef.current;
+    if (!pending) return;
+
+    if (isLoading) {
+      pending.sawLoading = true;
+      return;
+    }
+
+    if (pending.targetPageIndex < pageCount) {
+      pendingNextPageRef.current = null;
+      // Skip the prefetch effect for this automatic advance so landing on the
+      // newly fetched page does not immediately issue a second server fetch.
+      skipPrefetchForPageRef.current = pending.targetPageIndex;
+      table.setPageIndex(pending.targetPageIndex);
+      return;
+    }
+
+    if (pending.sawLoading || !hasMoreRows) {
+      pendingNextPageRef.current = null;
+    }
+  }, [isLoading, pageCount, hasMoreRows, table]);
+
   // Prefetch the next page when the user actually advances pageIndex. The previous
   // version also fired on `rows.length` changes, which produced a cascade: an initial
   // fetch of `pageSize` rows immediately satisfied the "≤ one page from the end"
   // condition, triggered onPageChange, that appended more rows, which fired the effect
   // again, etc. — so opening a list page issued 2–3 fetches without user input.
-  const prevPageIndex = useRef(0);
-  const pageIndex = table.state.pagination.pageIndex;
   useEffect(() => {
     if (pageIndex <= prevPageIndex.current) {
       prevPageIndex.current = pageIndex;
       return;
     }
     prevPageIndex.current = pageIndex;
+    if (skipPrefetchForPageRef.current === pageIndex) {
+      skipPrefetchForPageRef.current = null;
+      return;
+    }
     if (!onPageChange) return;
     const pageSize = table.state.pagination.pageSize;
     if (rows.length - pageSize * (pageIndex + 1) <= pageSize) {
@@ -362,7 +444,12 @@ export function DataTable({
               type="text"
               placeholder="Search..."
               value={globalFilter}
-              onChange={(e) => setGlobalFilter(e.target.value)}
+              onChange={(e) => {
+                pendingNextPageRef.current = null;
+                prevPageIndex.current = 0;
+                setGlobalFilter(e.target.value);
+                table.setPageIndex(0);
+              }}
               leftElement={
                 <svg
                   className="w-4 h-4"
@@ -488,7 +575,10 @@ export function DataTable({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => table.previousPage()}
+            onClick={() => {
+              pendingNextPageRef.current = null;
+              table.previousPage();
+            }}
             disabled={!table.getCanPreviousPage()}
           >
             Previous
@@ -502,11 +592,25 @@ export function DataTable({
             size="sm"
             onClick={() => {
               if (table.getCanNextPage()) {
+                pendingNextPageRef.current = null;
                 table.nextPage();
               } else {
                 // Last local page but the server has more — fetch the next
-                // server page; the appended rows extend the current page (or
-                // create the next one).
+                // server page. When the current page is already full, advance
+                // onto the newly appended page automatically; when the current
+                // page is partially filled (e.g. thinned by a client filter),
+                // stay on it so appended rows extending it remain visible.
+                const currentSize = table.state.pagination.pageSize;
+                const currentIndex = table.state.pagination.pageIndex;
+                const filteredCount = table.getFilteredRowModel().rows.length;
+                if (filteredCount >= (currentIndex + 1) * currentSize) {
+                  pendingNextPageRef.current = {
+                    targetPageIndex: currentIndex + 1,
+                    sawLoading: isLoading,
+                  };
+                } else {
+                  pendingNextPageRef.current = null;
+                }
                 onPageChange?.();
               }
             }}

@@ -220,7 +220,7 @@ export default function AuditsList() {
     }
   }, [continuationToken, loading, fetchAudits, apiFilter, pageSize]);
 
-  const rows = audits.map(mapAuditToRow);
+  const rows = useMemo(() => audits.map(mapAuditToRow), [audits]);
 
   return (
     <Page
@@ -264,6 +264,7 @@ export default function AuditsList() {
           dataRowsPerPage={pageSize}
           count={rows.length}
           onPageChange={handlePageChange}
+          hasMoreRows={!!continuationToken && !loading}
         />
       </div>
     </Page>

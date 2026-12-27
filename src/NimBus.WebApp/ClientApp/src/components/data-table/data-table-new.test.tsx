@@ -410,4 +410,101 @@ describe("DataTable (table behavior)", () => {
     expect(onBulk.mock.calls[0][0].map((r) => r.id)).toEqual(["a", "c"]);
     expect(rowBoxes().some((b) => b.checked)).toBe(false);
   });
+
+  it("advances to the newly appended page after clicking Next on a full last page with hasMoreRows", () => {
+    const page1 = [makeRow("r1", "one", 1), makeRow("r2", "two", 2)];
+    const page2 = [makeRow("r3", "three", 3)];
+    const onPageChange = vi.fn();
+
+    const { rerender } = renderTable(
+      <DataTable
+        headCells={headCells}
+        rows={page1}
+        dataRowsPerPage={2}
+        hasMoreRows={true}
+        onPageChange={onPageChange}
+      />,
+    );
+
+    const next = screen.getByRole("button", { name: "Next" }) as HTMLButtonElement;
+    expect(next.disabled).toBe(false);
+
+    fireEvent.click(next);
+    expect(onPageChange).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MemoryRouter>
+        <DataTable
+          headCells={headCells}
+          rows={[...page1, ...page2]}
+          dataRowsPerPage={2}
+          hasMoreRows={false}
+          onPageChange={onPageChange}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(firstCellText()).toEqual(["three"]);
+    expect(screen.getByText(/Page 2 of 2/)).toBeDefined();
+    expect(onPageChange).toHaveBeenCalledTimes(1);
+    expect(
+      (screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it("stays on a partially filled page when Next fetches more rows to extend it", () => {
+    const initial = [makeRow("r1", "one", 1)];
+    const more = [makeRow("r2", "two", 2), makeRow("r3", "three", 3)];
+    const onPageChange = vi.fn();
+
+    const { rerender } = renderTable(
+      <DataTable
+        headCells={headCells}
+        rows={initial}
+        dataRowsPerPage={2}
+        hasMoreRows={true}
+        onPageChange={onPageChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(onPageChange).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MemoryRouter>
+        <DataTable
+          headCells={headCells}
+          rows={[...initial, ...more]}
+          dataRowsPerPage={2}
+          hasMoreRows={false}
+          onPageChange={onPageChange}
+        />
+      </MemoryRouter>,
+    );
+
+    // Row 2 filled the empty slot on page 1, so staying on page 1 avoids skipping it.
+    expect(firstCellText()).toEqual(["one", "two"]);
+    expect(screen.getByText(/Page 1 of 2/)).toBeDefined();
+  });
+
+  it("updates visible page size when dataRowsPerPage changes", () => {
+    const all = [
+      makeRow("r1", "one", 1),
+      makeRow("r2", "two", 2),
+      makeRow("r3", "three", 3),
+    ];
+
+    const { rerender } = renderTable(
+      <DataTable headCells={headCells} rows={all} dataRowsPerPage={2} />,
+    );
+    expect(bodyRows()).toHaveLength(2);
+
+    rerender(
+      <MemoryRouter>
+        <DataTable headCells={headCells} rows={all} dataRowsPerPage={3} />
+      </MemoryRouter>,
+    );
+    expect(bodyRows()).toHaveLength(3);
+    expect(screen.getByText(/Page 1 of 1/)).toBeDefined();
+  });
 });

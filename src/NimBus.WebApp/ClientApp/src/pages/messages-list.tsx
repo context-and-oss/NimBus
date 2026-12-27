@@ -238,7 +238,10 @@ export default function MessagesList() {
     [applied, applyFilters],
   );
 
-  const rows = messages.map((m) => mapMessageToRow(m, filterByField));
+  const rows = useMemo(
+    () => messages.map((m) => mapMessageToRow(m, filterByField)),
+    [messages, filterByField],
+  );
 
   return (
     <Page
@@ -289,6 +292,7 @@ export default function MessagesList() {
           dataRowsPerPage={pageSize}
           count={rows.length}
           onPageChange={handlePageChange}
+          hasMoreRows={!!continuationToken && !loading}
         />
       </div>
     </Page>
