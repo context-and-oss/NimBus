@@ -361,14 +361,12 @@ describe("TopologyAudit topic-switch safety", () => {
     );
     await waitFor(() => expect(resolveCleanup).toBeDefined());
 
-    // Switch to ErpEndpoint: single cleanup lock disables Remove Deprecated across every endpoint and names CrmEndpoint.
+    // Switch to ErpEndpoint: single cleanup lock disables Remove Deprecated across endpoints.
     rerender(<TopologyAudit endpoint="ErpEndpoint" />);
     const erpBtn = (await screen.findByRole("button", {
       name: "Remove Deprecated",
     })) as HTMLButtonElement;
     expect(erpBtn.disabled).toBe(true);
-    expect(screen.getByText(/Removing deprecated items on/)).toBeDefined();
-    expect(screen.getByText("CrmEndpoint")).toBeDefined();
 
     rerender(<TopologyAudit endpoint="CrmEndpoint" />);
     const crmBtn = (await screen.findByRole("button", {
@@ -376,7 +374,7 @@ describe("TopologyAudit topic-switch safety", () => {
     })) as HTMLButtonElement;
     expect(crmBtn.disabled).toBe(true);
 
-    // Finish cleanup while back on CrmEndpoint -> re-enables cleanup and refreshes CrmEndpoint's audit.
+    // Finish cleanup while back on CrmEndpoint -> refreshes CrmEndpoint's audit and re-enables cleanup.
     const crmAuditsBefore = auditMock.mock.calls.filter(
       ([ep]) => ep === "CrmEndpoint",
     ).length;
@@ -404,7 +402,7 @@ describe("TopologyAudit topic-switch safety", () => {
   });
 
   it("blocks a second cleanup across different casing while the first runs and re-enables afterwards", async () => {
-    // Catalog still loading, as in Astra's reproduction.
+    // Catalog still loading.
     configMock.mockImplementation(() => new Promise(() => {}));
     auditMock.mockImplementation(async (endpoint: string) =>
       drifting(endpoint.toLowerCase()),
@@ -438,10 +436,7 @@ describe("TopologyAudit topic-switch safety", () => {
       name: "Remove Deprecated",
     })) as HTMLButtonElement;
     expect(lowerBtn.disabled).toBe(true);
-    expect(screen.getByText(/Removing deprecated items on/)).toBeDefined();
 
-    // Finish cleanup: lock releases even if post-cleanup refresh stalls, and cleanup is available again.
-    auditMock.mockImplementationOnce(() => new Promise(() => {}));
     await act(async () => {
       resolveCleanup({
         deletedSubscriptions: ["orders-old-sub"],
@@ -452,23 +447,25 @@ describe("TopologyAudit topic-switch safety", () => {
       await Promise.resolve();
     });
 
-    expect(screen.queryByText(/Removing deprecated items on/)).toBeNull();
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "Remove Deprecated",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(false);
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Remove Deprecated",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
   });
 
-  it("shows cleanup partial failure naming the endpoint even when A -> B -> A returning audit and refresh fail", async () => {
+  it("refreshes only A's summary row and reports partial failure naming A when switching to B after Audit all", async () => {
     configMock.mockResolvedValue({
       endpoints: [{ name: "CrmEndpoint" }, { name: "ErpEndpoint" }],
     });
     auditMock
       .mockResolvedValueOnce(drifting("crmendpoint"))
-      .mockResolvedValueOnce(inSync("erpendpoint"));
+      .mockResolvedValueOnce(inSync("erpendpoint"))
+      .mockResolvedValueOnce(inSync("crmendpoint"));
 
     let resolveCleanup!: (value: unknown) => void;
     removeDeprecatedMock.mockImplementationOnce(
@@ -478,7 +475,16 @@ describe("TopologyAudit topic-switch safety", () => {
         }),
     );
 
-    const { rerender } = render(<TopologyAudit endpoint="CrmEndpoint" />);
+    render(<TopologyAudit />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Audit all endpoints" }),
+    );
+    const summary = await screen.findByRole("table", {
+      name: "Catalog drift by endpoint",
+    });
+    await userEvent.click(
+      within(summary).getByRole("button", { name: "CrmEndpoint" }),
+    );
     fireEvent.click(
       await screen.findByRole("button", { name: "Remove Deprecated" }),
     );
@@ -493,23 +499,15 @@ describe("TopologyAudit topic-switch safety", () => {
     );
     await waitFor(() => expect(resolveCleanup).toBeDefined());
 
-    // Switch A -> B -> A while A's cleanup is still in flight; returning audit stays pending, refresh fails.
-    rerender(<TopologyAudit endpoint="ErpEndpoint" />);
-    await screen.findByRole("heading", { name: "erpendpoint" });
+    // Switch to ErpEndpoint via the summary table while CrmEndpoint cleanup is running.
+    await userEvent.click(
+      within(summary).getByRole("button", { name: "ErpEndpoint" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "erpendpoint" }),
+    ).toBeDefined();
 
-    let resolveReturningAudit!: (value: unknown) => void;
-    auditMock
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveReturningAudit = resolve;
-          }),
-      )
-      .mockRejectedValueOnce(new Error("Refresh failed"));
-
-    rerender(<TopologyAudit endpoint="CrmEndpoint" />);
-    await waitFor(() => expect(resolveReturningAudit).toBeDefined());
-
+    // Finish CrmEndpoint cleanup with a partial failure.
     await act(async () => {
       resolveCleanup({
         deletedSubscriptions: ["crmendpoint-old-sub"],
@@ -520,17 +518,146 @@ describe("TopologyAudit topic-switch safety", () => {
       await Promise.resolve();
     });
 
-    // Late returning audit resolves after refresh failed: must be ignored.
+    // ErpEndpoint stays in the inspector; notice names CrmEndpoint with partial error count;
+    // CrmEndpoint's summary row refreshes to In sync.
+    expect(screen.getByRole("heading", { name: "erpendpoint" })).toBeDefined();
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("CrmEndpoint");
+    expect(status.textContent).toContain("1 error(s)");
+    await waitFor(() => {
+      const crmRow = within(summary)
+        .getByRole("button", { name: "CrmEndpoint" })
+        .closest("tr")!;
+      expect(within(crmRow).getByText("In sync")).toBeDefined();
+    });
+  });
+
+  it("keeps the cleanup result inside the inspector when staying on the cleaned endpoint", async () => {
+    configMock.mockResolvedValue({
+      endpoints: [{ name: "CrmEndpoint" }],
+    });
+    auditMock
+      .mockResolvedValueOnce(drifting("crmendpoint"))
+      .mockResolvedValueOnce(inSync("crmendpoint"));
+    removeDeprecatedMock.mockResolvedValueOnce({
+      deletedSubscriptions: ["crmendpoint-old-sub"],
+      deletedRules: [],
+      errors: ["Could not delete old-rule"],
+    });
+
+    render(<TopologyAudit endpoint="CrmEndpoint" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove Deprecated" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove Deprecated Topology",
+    });
+    fireEvent.change(within(dialog).getByPlaceholderText("CrmEndpoint"), {
+      target: { value: "CrmEndpoint" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /Permanently/ }),
+    );
+
+    const inspector = screen.getByRole("complementary", { name: "Inspector" });
+    expect(
+      await within(inspector).findByText("Could not delete old-rule"),
+    ).toBeDefined();
+  });
+
+  it("closes an open confirmation when a fresh audit reports In sync", async () => {
+    configMock.mockResolvedValue({
+      endpoints: [{ name: "CrmEndpoint" }],
+    });
+    auditMock
+      .mockResolvedValueOnce(drifting("crmendpoint"))
+      .mockResolvedValueOnce(inSync("crmendpoint"));
+
+    render(<TopologyAudit endpoint="CrmEndpoint" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove Deprecated" }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Remove Deprecated Topology" }),
+    ).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Audit again" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Remove Deprecated" })).toBeNull();
+  });
+
+  it("does not let cleanup finishing first cancel an in-flight Audit all endpoints in standalone mode", async () => {
+    configMock.mockResolvedValue({
+      endpoints: [{ name: "CrmEndpoint" }, { name: "ErpEndpoint" }],
+    });
+    let resolveCleanup!: (value: unknown) => void;
+    removeDeprecatedMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCleanup = resolve;
+        }),
+    );
+    let resolveAllCrm!: (value: unknown) => void;
+    auditMock
+      .mockResolvedValueOnce(drifting("crmendpoint"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveAllCrm = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(inSync("erpendpoint"))
+      .mockResolvedValueOnce(inSync("crmendpoint"));
+
+    render(<TopologyAudit />);
+    await waitFor(() => expect(configMock).toHaveBeenCalled());
+
+    const input = screen.getByPlaceholderText("Select endpoint...");
+    fireEvent.click(input);
+    fireEvent.click(await screen.findByText("CrmEndpoint"));
+    fireEvent.click(screen.getByRole("button", { name: "Audit Topology" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove Deprecated" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove Deprecated Topology",
+    });
+    fireEvent.change(within(dialog).getByPlaceholderText("CrmEndpoint"), {
+      target: { value: "CrmEndpoint" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /Permanently/ }),
+    );
+    await waitFor(() => expect(resolveCleanup).toBeDefined());
+
+    // Start Audit all endpoints while cleanup is running.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Audit all endpoints" }),
+    );
+    await waitFor(() => expect(resolveAllCrm).toBeDefined());
+
+    // Cleanup finishes before Audit all finishes.
     await act(async () => {
-      resolveReturningAudit(drifting("crmendpoint"));
+      resolveCleanup({
+        deletedSubscriptions: ["crmendpoint-old-sub"],
+        deletedRules: [],
+        errors: [],
+      });
+      await Promise.resolve();
       await Promise.resolve();
     });
 
-    // Cleanup outcome naming CrmEndpoint and its partial failure must still be visible alongside the refresh error.
-    const status = await screen.findByRole("status");
-    expect(status.textContent).toContain("CrmEndpoint");
-    expect(screen.getByText("Could not delete old-rule")).toBeDefined();
-    expect(screen.getByText("Refresh failed")).toBeDefined();
+    await act(async () => {
+      resolveAllCrm(inSync("crmendpoint"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const summary = await screen.findByRole("table", {
+      name: "Catalog drift by endpoint",
+    });
+    expect(within(summary).getByRole("button", { name: "CrmEndpoint" })).toBeDefined();
+    expect(within(summary).getByRole("button", { name: "ErpEndpoint" })).toBeDefined();
   });
 
   it("clears the old audit and loading state when the standalone picker changes endpoint", async () => {

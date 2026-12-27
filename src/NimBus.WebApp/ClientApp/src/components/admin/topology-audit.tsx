@@ -71,10 +71,9 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
   // A ref, so an inline callback doesn't re-run the report below.
   const driftCount = useRef(onDriftCount);
   driftCount.current = onDriftCount;
-  // Only the newest audit or all-endpoints audit may land, so a quick switch
-  // between endpoints can't overwrite the current view or summary.
+  // Only the newest single audit may land, so a quick switch between
+  // endpoints can't show (or clean up) the one before.
   const auditRequest = useRef(0);
-  const mountedRef = useRef(true);
   const selectedEndpointRef = useRef<string | null>(null);
   const [endpoints, setEndpoints] = useState<EndpointOption[]>([]);
   const [endpointsLoaded, setEndpointsLoaded] = useState(false);
@@ -83,24 +82,12 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmEndpoint, setConfirmEndpoint] = useState<string | null>(null);
-  // One running cleanup across the view, surviving endpoint switches so no
-  // second cleanup can start until the current one answers.
-  const [cleaningEndpoint, setCleaningEndpoint] = useState<string | null>(null);
-  const cleaningEndpointRef = useRef<string | null>(null);
-  const [cleanupOutcome, setCleanupOutcome] = useState<{
-    endpoint: string;
-    result?: api.TopologyCleanupResult;
-    error?: string;
-  } | null>(null);
+  const [cleaning, setCleaning] = useState(false);
+  const [cleanupResult, setCleanupResult] =
+    useState<api.TopologyCleanupResult | null>(null);
+  const [cleanupNotice, setCleanupNotice] = useState<{ endpoint: string; error: boolean; message: string } | null>(null);
   const [allAudits, setAllAudits] = useState<EndpointAudit[] | null>(null);
   const [auditingAll, setAuditingAll] = useState(false);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   useEffect(() => {
     loadEndpoints();
@@ -110,7 +97,6 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
     try {
       const client = new api.Client(api.CookieAuth());
       const config = await client.getAdminPlatformConfig();
-      if (!mountedRef.current) return;
       const eps = (config.endpoints ?? []).map((ep) => ({
         value: ep.name ?? ep.id ?? "",
         label: ep.name ?? ep.id ?? "",
@@ -119,92 +105,77 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
     } catch {
       // Endpoints will be empty
     } finally {
-      if (mountedRef.current) setEndpointsLoaded(true);
+      setEndpointsLoaded(true);
     }
   }
 
-  const auditEndpoint = useCallback(
-    async (name: string, options?: { keepAudit?: boolean }) => {
-      const request = ++auditRequest.current;
-      setAuditingAll(false);
-      setLoading(true);
-      setError(null);
-      if (!options?.keepAudit) setAudit(null);
-      try {
-        const client = new api.Client(api.CookieAuth());
-        const result = await client.getAdminTopology(name);
-        if (
-          !mountedRef.current ||
-          request !== auditRequest.current ||
-          selectedEndpointRef.current !== name
-        ) {
-          return;
-        }
-        setAudit(result);
-        setAllAudits(
-          (rows) =>
-            rows?.map((row) =>
-              row.endpoint === name ? { endpoint: name, result } : row,
-            ) ?? null,
-        );
-      } catch (err: any) {
-        if (
-          !mountedRef.current ||
-          request !== auditRequest.current ||
-          selectedEndpointRef.current !== name
-        ) {
-          return;
-        }
-        setError(err.message ?? "Failed to audit topology");
-      } finally {
-        if (
-          mountedRef.current &&
-          request === auditRequest.current &&
-          selectedEndpointRef.current === name
-        ) {
-          setLoading(false);
-        }
-      }
-    },
-    [],
-  );
+  /** Keeps the all-endpoints summary in step with a fresh single audit. */
+  function updateSummaryRow(endpoint: string, result: api.TopologyAuditResult) {
+    setAllAudits(
+      (rows) =>
+        rows?.map((row) =>
+          row.endpoint === endpoint ? { endpoint, result } : row,
+        ) ?? null,
+    );
+  }
+
+  const auditEndpoint = useCallback(async (name: string) => {
+    const request = ++auditRequest.current;
+    setLoading(true);
+    setError(null);
+    setAudit(null);
+    setConfirmEndpoint(null);
+    setCleanupResult(null);
+    try {
+      const client = new api.Client(api.CookieAuth());
+      const result = await client.getAdminTopology(name);
+      if (request !== auditRequest.current) return;
+      setAudit(result);
+      setAllAudits(
+        (rows) =>
+          rows?.map((row) => (row.endpoint === name ? { endpoint: name, result } : row)) ?? null,
+      );
+    } catch (err: any) {
+      if (request !== auditRequest.current) return;
+      setError(err.message ?? "Failed to audit topology");
+    } finally {
+      if (request === auditRequest.current) setLoading(false);
+    }
+  }, []);
 
   function handleAudit() {
     if (selectedEndpoint.length === 0) return;
     selectedEndpointRef.current = selectedEndpoint[0];
-    setConfirmEndpoint(null);
-    setCleanupOutcome(null);
+    setCleanupNotice(null);
     void auditEndpoint(selectedEndpoint[0]);
   }
 
   // Controlled: audit the page's endpoint as soon as it is chosen.
   useEffect(() => {
     if (!controlled) return;
-    setConfirmEndpoint(null);
-    setCleanupOutcome(null);
+    setCleanupNotice(null);
+    selectedEndpointRef.current = endpoint ?? null;
     if (endpoint) {
-      selectedEndpointRef.current = endpoint;
       setSelectedEndpoint([endpoint]);
       void auditEndpoint(endpoint);
     } else {
       ++auditRequest.current;
-      selectedEndpointRef.current = null;
       setSelectedEndpoint([]);
       setAudit(null);
+      setCleanupResult(null);
       setError(null);
       setLoading(false);
-      setAuditingAll(false);
     }
   }, [controlled, endpoint, auditEndpoint]);
 
   async function handleAuditAll() {
     if (endpoints.length === 0) return;
-    const request = ++auditRequest.current;
-    setConfirmEndpoint(null);
-    setCleanupOutcome(null);
+    selectedEndpointRef.current = null;
+    setCleanupNotice(null);
     setAuditingAll(true);
     setError(null);
     setAudit(null);
+    setCleanupResult(null);
     setAllAudits(null);
 
     const names = endpoints.map((ep) => ep.value);
@@ -232,15 +203,12 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
           worker,
         ),
       );
-      if (!mountedRef.current || request !== auditRequest.current) return;
       // sort is stable, so catalog order holds within each group.
       setAllAudits(
         [...rows].sort((a, b) => attentionRank(a) - attentionRank(b)),
       );
     } finally {
-      if (mountedRef.current && request === auditRequest.current) {
-        setAuditingAll(false);
-      }
+      setAuditingAll(false);
     }
   }
 
@@ -255,10 +223,10 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
     setSelectedEndpoint([row.endpoint]);
     setAudit(row.result);
     setConfirmEndpoint(null);
-    setCleanupOutcome(null);
+    setCleanupResult(null);
+    setCleanupNotice(null);
     setError(null);
     setLoading(false);
-    setAuditingAll(false);
   }
 
   function closeInspector() {
@@ -266,57 +234,47 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
       onEndpointChange?.(null);
       return;
     }
-    ++auditRequest.current;
     selectedEndpointRef.current = null;
     setAudit(null);
-    setConfirmEndpoint(null);
-    setCleanupOutcome(null);
-    setLoading(false);
-    setAuditingAll(false);
+    setCleanupResult(null);
   }
 
   async function handleRemoveDeprecated() {
-    if (!confirmEndpoint || confirmEndpoint !== selectedEndpointRef.current) {
-      setConfirmEndpoint(null);
-      return;
-    }
-    const targetEndpoint = confirmEndpoint;
+    const target = confirmEndpoint;
     setConfirmEndpoint(null);
-    if (cleaningEndpointRef.current !== null) return;
-    cleaningEndpointRef.current = targetEndpoint;
-    setCleaningEndpoint(targetEndpoint);
-    let answered = false;
+    if (!target || target !== selectedEndpointRef.current || !audit?.hasDeprecated || cleaning) return;
+    setCleaning(true);
     try {
       const client = new api.Client(api.CookieAuth());
-      const result = await client.postAdminTopologyRemoveDeprecated(
-        targetEndpoint,
-      );
-      answered = true;
-      if (mountedRef.current) {
-        setCleanupOutcome({ endpoint: targetEndpoint, result });
+      const result = await client.postAdminTopologyRemoveDeprecated(target);
+      const same = selectedEndpointRef.current === target;
+      if (same) {
+        setCleanupResult(result);
+        setLoading(true);
+      } else {
+        const deleted = (result.deletedSubscriptions?.length ?? 0) + (result.deletedRules?.length ?? 0);
+        const errs = result.errors?.length ?? 0;
+        const message = errs > 0 ? `Removed ${deleted} deprecated item(s) with ${errs} error(s).` : `Removed ${deleted} deprecated item(s).`;
+        setCleanupNotice({ endpoint: target, error: errs > 0, message });
+      }
+      const refreshReq = same ? ++auditRequest.current : auditRequest.current;
+      try {
+        const auditResult = await client.getAdminTopology(target);
+        updateSummaryRow(target, auditResult);
+        if (same && refreshReq === auditRequest.current) setAudit(auditResult);
+      } catch (refreshErr: any) {
+        if (same && refreshReq === auditRequest.current) setError(refreshErr?.message ?? "Failed to audit topology");
+      } finally {
+        if (same && refreshReq === auditRequest.current) setLoading(false);
       }
     } catch (err: any) {
-      if (mountedRef.current) {
-        setCleanupOutcome({
-          endpoint: targetEndpoint,
-          error: err?.message ?? "Failed to remove deprecated items",
-        });
-      }
+      const msg = err?.message ?? "Failed to remove deprecated items";
+      if (selectedEndpointRef.current === target) setError(msg);
+      else setCleanupNotice({ endpoint: target, error: true, message: msg });
     } finally {
-      cleaningEndpointRef.current = null;
-      if (mountedRef.current) setCleaningEndpoint(null);
-    }
-    if (
-      answered &&
-      mountedRef.current &&
-      selectedEndpointRef.current === targetEndpoint
-    ) {
-      void auditEndpoint(targetEndpoint, { keepAudit: true });
+      setCleaning(false);
     }
   }
-
-  const currentEndpoint = selectedEndpoint[0] ?? null;
-  const isCleaning = cleaningEndpoint !== null;
 
   const driftingCount =
     allAudits?.filter((r) => r.result?.hasDeprecated).length ?? 0;
@@ -350,11 +308,9 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
                 selectedEndpointRef.current = next[0] ?? null;
                 setSelectedEndpoint(next);
                 setAudit(null);
-                setLoading(false);
-                setAuditingAll(false);
+                setCleanupResult(null);
                 setError(null);
-                setConfirmEndpoint(null);
-                setCleanupOutcome(null);
+                setLoading(false);
               }}
               placeholder="Select endpoint..."
               label="Endpoint"
@@ -393,52 +349,16 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
           variant="outline"
           size="sm"
           onClick={() => void auditEndpoint(endpoint)}
-          disabled={loading}
+          disabled={loading || cleaning}
           isLoading={loading}
         >
           Audit again
         </Button>
       )}
-      {cleaningEndpoint && (
-        <p aria-live="polite" className="m-0 text-[12.5px] text-muted-foreground">
-          Removing deprecated items on{" "}
-          <span className="font-mono">{cleaningEndpoint}</span>…
+      {cleanupNotice && (
+        <p role="status" className={cleanupNotice.error ? "m-0 text-[12.5px] text-status-danger" : "m-0 text-[12.5px] text-status-success"}>
+          <span className="font-mono">{cleanupNotice.endpoint}</span>: {cleanupNotice.message}
         </p>
-      )}
-      {cleanupOutcome && (
-        <div className="space-y-2">
-          <p
-            role="status"
-            className={
-              cleanupOutcome.error || (cleanupOutcome.result?.errors?.length ?? 0) > 0
-                ? "m-0 text-[12.5px] text-status-danger"
-                : "m-0 text-[12.5px] text-status-success"
-            }
-          >
-            <span className="font-mono">{cleanupOutcome.endpoint}</span>:{" "}
-            {cleanupOutcome.error
-              ? cleanupOutcome.error
-              : (cleanupOutcome.result?.errors?.length ?? 0) > 0
-                ? `Removed ${(cleanupOutcome.result?.deletedSubscriptions?.length ?? 0) + (cleanupOutcome.result?.deletedRules?.length ?? 0)} deprecated item(s) with ${cleanupOutcome.result?.errors?.length ?? 0} error(s).`
-                : `Removed ${(cleanupOutcome.result?.deletedSubscriptions?.length ?? 0) + (cleanupOutcome.result?.deletedRules?.length ?? 0)} deprecated item(s).`}
-          </p>
-          {cleanupOutcome.result && (
-            <OperationProgress
-              processed={
-                (cleanupOutcome.result.deletedSubscriptions?.length ?? 0) +
-                (cleanupOutcome.result.deletedRules?.length ?? 0) +
-                (cleanupOutcome.result.errors?.length ?? 0)
-              }
-              succeeded={
-                (cleanupOutcome.result.deletedSubscriptions?.length ?? 0) +
-                (cleanupOutcome.result.deletedRules?.length ?? 0)
-              }
-              failed={cleanupOutcome.result.errors?.length ?? 0}
-              errors={cleanupOutcome.result.errors}
-              isComplete={true}
-            />
-          )}
-        </div>
       )}
       {notInCatalog && (
         <p className="m-0 rounded-nb-md border border-border bg-card p-4 text-sm text-muted-foreground">
@@ -570,13 +490,29 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
               <Button
                 colorScheme="red"
                 size="sm"
-                onClick={() => {
-                  if (currentEndpoint && !isCleaning) setConfirmEndpoint(currentEndpoint);
-                }}
-                disabled={isCleaning}
+                onClick={() => setConfirmEndpoint(selectedEndpoint[0] ?? null)}
+                disabled={cleaning}
+                isLoading={cleaning}
               >
                 Remove Deprecated
               </Button>
+            )}
+
+            {cleanupResult && (
+              <OperationProgress
+                processed={
+                  (cleanupResult.deletedSubscriptions?.length ?? 0) +
+                  (cleanupResult.deletedRules?.length ?? 0) +
+                  (cleanupResult.errors?.length ?? 0)
+                }
+                succeeded={
+                  (cleanupResult.deletedSubscriptions?.length ?? 0) +
+                  (cleanupResult.deletedRules?.length ?? 0)
+                }
+                failed={cleanupResult.errors?.length ?? 0}
+                errors={cleanupResult.errors}
+                isComplete={true}
+              />
             )}
           </Inspector>
         ) : (
@@ -592,13 +528,13 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
 
       <ConfirmDestructiveAction
         key={confirmEndpoint ?? "closed"}
-        isOpen={confirmEndpoint !== null}
+        isOpen={confirmEndpoint !== null && confirmEndpoint === selectedEndpoint[0] && audit?.hasDeprecated === true}
         onClose={() => setConfirmEndpoint(null)}
         onConfirm={handleRemoveDeprecated}
         title="Remove Deprecated Topology"
         description={`This will delete all deprecated subscriptions and rules from the Service Bus topic "${confirmEndpoint ?? ""}".`}
         confirmText={confirmEndpoint ?? ""}
-        isLoading={isCleaning}
+        isLoading={cleaning}
       />
     </div>
   );
