@@ -33,8 +33,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
             query = query
                 .Where(x => filter.ResolutionStatus.Contains(x.Status));
 
-        var result = ProjectForSearch(query.OrderByDescending(e => e.Event.UpdatedAt))
-            .ToFeedIterator();
+        var result = _toFeedIterator(ProjectForSearch(query.OrderByDescending(e => e.Event.UpdatedAt)));
         result = CosmosExceptionTranslation.Wrap(result, _logger);
         var events = new List<UnresolvedEvent>();
         var pageToken = position.Token;
@@ -63,7 +62,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
                 index++;
             }
 
-            skip = 0;
+            skip = Math.Max(0, skip - index);
             pageToken = token;
 
             // A page holding only rows just outside the date bounds leaves nothing to show yet.
@@ -297,8 +296,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
         var requestOptions = new QueryRequestOptions { MaxItemCount = need + 1 };
         var queryable = container.GetItemLinqQueryable<EventDbo>(false, position.Token, requestOptions);
         var iterator = CosmosExceptionTranslation.Wrap(
-            project(FailedEventsQuery(queryable, filter, statuses).OrderByDescending(x => x.Event.UpdatedAt))
-                .ToFeedIterator(),
+            _toFeedIterator(project(FailedEventsQuery(queryable, filter, statuses).OrderByDescending(x => x.Event.UpdatedAt))),
             _logger);
 
         var rows = new List<BufferedRow<EventDbo>>();
@@ -317,7 +315,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
                 index++;
             }
 
-            skip = 0;
+            skip = Math.Max(0, skip - index);
             pageToken = response.ContinuationToken;
         }
 

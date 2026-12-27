@@ -1,4 +1,5 @@
 using Microsoft.Azure.Cosmos;
+using Microsoft.Azure.Cosmos.Linq;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Newtonsoft.Json;
@@ -24,6 +25,7 @@ internal sealed partial class CosmosDbMessageTrackingStore : IMessageTrackingSto
     private readonly Func<Task<ICosmosContainerAdapter>> _getEventReportsContainer;
     private readonly ILogger _logger;
     private readonly int _unresolvedTtlSeconds;
+    private readonly Func<IQueryable<EventDbo>, FeedIterator<EventDbo>> _toFeedIterator;
 
     public CosmosDbMessageTrackingStore(
         Func<string, Task<ICosmosContainerAdapter>> getEndpointContainer,
@@ -31,7 +33,8 @@ internal sealed partial class CosmosDbMessageTrackingStore : IMessageTrackingSto
         Func<Task<ICosmosContainerAdapter>> getAuditsContainer,
         Func<Task<ICosmosContainerAdapter>> getEventReportsContainer,
         ILogger? logger,
-        int unresolvedTtlSeconds)
+        int unresolvedTtlSeconds,
+        Func<IQueryable<EventDbo>, FeedIterator<EventDbo>>? toFeedIterator = null)
     {
         _getEndpointContainer = getEndpointContainer;
         _getMessagesContainer = getMessagesContainer;
@@ -39,6 +42,7 @@ internal sealed partial class CosmosDbMessageTrackingStore : IMessageTrackingSto
         _getEventReportsContainer = getEventReportsContainer;
         _logger = logger ?? NullLogger.Instance;
         _unresolvedTtlSeconds = unresolvedTtlSeconds;
+        _toFeedIterator = toFeedIterator ?? (query => query.ToFeedIterator());
     }
 
     private static string CompositeEventId((string EventId, string? SessionId, string Status) row)
