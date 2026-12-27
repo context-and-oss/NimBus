@@ -128,7 +128,7 @@ beforeEach(() => {
     .mockResolvedValue({ succeeded: true });
   mocks.deleteAdminServicebusTopic
     .mockReset()
-    .mockResolvedValue({ succeeded: true, message: "Deleted legacy-topic." });
+    .mockResolvedValue({ succeeded: true, message: "Topic removed." });
   mocks.getAdminServicebusResolverDeadletters.mockReset().mockResolvedValue({
     totalMessageCount: 2,
     isTruncated: false,
@@ -457,7 +457,7 @@ describe("Topology topic switching safety", () => {
     await screen.findByText("topic-b-only-sub");
 
     await act(async () => {
-      resolveDelete({ succeeded: true, message: "Deleted legacy-topic." });
+      resolveDelete({ succeeded: true, message: "Topic removed." });
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -793,6 +793,6 @@ describe("Topology topic switching safety", () => {
     });
     const status = screen.getByRole("status");
     expect(status.textContent).toContain("legacy-topic");
-    expect(status.textContent).toContain("Deleted legacy-topic.");
+    expect(status.textContent).toContain("Topic removed.");
   });
 });
