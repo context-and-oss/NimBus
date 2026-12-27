@@ -44,6 +44,9 @@ internal sealed partial class CosmosDbMessageTrackingStore
     public Task<bool> UploadCompletedMessage(string eventId, string sessionId, string endpointId,
         UnresolvedEvent content) =>
         StaleWriteGuard.IsTerminalResponse(ResolutionStatus.Completed, content)
+            || (content.MessageType == Core.Messages.MessageType.ResolutionResponse
+                && content.RetryCount > 0
+                && string.Equals(content.OriginatingFrom, Core.Messages.Constants.RetryId, StringComparison.Ordinal))
             ? UploadGuarded(eventId, sessionId, endpointId, content, CompletedStatus, settled: true)
             : UploadCompletedMessage(eventId, sessionId, endpointId, content, CompletedStatus);
 
