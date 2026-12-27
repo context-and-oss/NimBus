@@ -296,6 +296,11 @@ public partial class AdminImplementation : IAdminApiController
             await LogDeleteEventAuditAsync(endpointId, eventId, "blocks-session");
             return new ConflictObjectResult(exception.Message);
         }
+        catch (EventChangedDuringDeleteException exception)
+        {
+            await LogDeleteEventAuditAsync(endpointId, eventId, "changed");
+            return new ConflictObjectResult(exception.Message);
+        }
 
         await LogDeleteEventAuditAsync(endpointId, eventId, deleted ? "deleted" : "not-found");
         if (deleted)
