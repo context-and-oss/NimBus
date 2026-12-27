@@ -212,13 +212,12 @@ public sealed class AdminPurgeSubscriptionRowsTests
         var result = await Purge(store, bus);
 
         Assert.AreEqual(4, result.Succeeded, "every removed message stays counted as purged");
-        Assert.AreEqual(2, result.Failed);
-        Assert.AreEqual(6, result.Processed);
+        Assert.AreEqual(3, result.Failed);
+        Assert.AreEqual(7, result.Processed);
         Assert.AreEqual(1, result.RowsDeleted);
         Assert.AreEqual(3, result.Errors.Count);
-        foreach (var eventId in new[] { "evt-throws", "evt-get-throws" })
+        foreach (var eventId in new[] { "evt-throws", "evt-false", "evt-get-throws" })
             Assert.IsTrue(result.Errors.Any(e => e.Contains(eventId, StringComparison.Ordinal)), eventId);
-        Assert.IsTrue(result.Errors.Any(e => e.Contains("changed while deleting", StringComparison.Ordinal) && e.Contains("kept", StringComparison.Ordinal)));
         Assert.IsNull(await store.GetEvent(EndpointId, "evt-ok"));
     }
 
@@ -359,17 +358,6 @@ public sealed class AdminPurgeSubscriptionRowsTests
             if (GetEventThrows.Contains(eventId))
                 throw new InvalidOperationException("store unavailable");
             return GetEvent(endpointId, eventId);
-        }
-
-        Task<bool> IMessageTrackingStore.TryArchiveUnresolvedEvent(string eventId, string sessionId, string endpointId,
-            MessageStore.ResolutionStatus expectedStatus, string? expectedLastMessageId, DateTime expectedUpdatedAt)
-        {
-            RemoveCalls.Add((eventId, sessionId, endpointId));
-            if (RemoveThrows.Contains(eventId))
-                throw new InvalidOperationException("delete failed");
-            if (RemoveReturnsFalse.Contains(eventId))
-                return Task.FromResult(false);
-            return TryArchiveUnresolvedEvent(eventId, sessionId, endpointId, expectedStatus, expectedLastMessageId, expectedUpdatedAt);
         }
 
         Task<bool> IMessageTrackingStore.RemoveMessage(string eventId, string sessionId, string endpointId)

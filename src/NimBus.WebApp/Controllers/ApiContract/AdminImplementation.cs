@@ -296,11 +296,6 @@ public partial class AdminImplementation : IAdminApiController
             await LogDeleteEventAuditAsync(endpointId, eventId, "blocks-session");
             return new ConflictObjectResult(exception.Message);
         }
-        catch (EventChangedDuringDeleteException exception)
-        {
-            await LogDeleteEventAuditAsync(endpointId, eventId, "changed");
-            return new ConflictObjectResult(exception.Message);
-        }
 
         await LogDeleteEventAuditAsync(endpointId, eventId, deleted ? "deleted" : "not-found");
         if (deleted)
@@ -872,6 +867,7 @@ public partial class AdminImplementation : IAdminApiController
             return new BadRequestObjectResult(error);
 
         var result = await _adminService.DeleteByStatusAsync(endpointId, statuses);
+        var changed = result.Errors?.FirstOrDefault(e => e.Contains("changed while deleting", StringComparison.Ordinal));
         await _auditLogService.LogAuditAsync(MessageAuditType.PurgeMessages, _context,
             endpointId: endpointId,
             data: JsonConvert.SerializeObject(new
@@ -881,7 +877,8 @@ public partial class AdminImplementation : IAdminApiController
                 processed = result.Processed,
                 succeeded = result.Succeeded,
                 failed = result.Failed,
-            }));
+                changed,
+            }, new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore }));
         return new OkObjectResult(result);
     }
 

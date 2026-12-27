@@ -275,51 +275,6 @@ public partial class AdminService
         return result;
     }
 
-    private enum DeleteRowOutcome
-    {
-        Deleted,
-        Changed,
-        NotFound,
-    }
-
-    private static string DescribeChangedRows(int count) =>
-        $"{count} {(count == 1 ? "event" : "events")} changed while deleting and {(count == 1 ? "was" : "were")} kept; look again";
-
-    // Deletes an inspected row without hiding a concurrent status transition (such as Pending ->
-    // Failed or Pending -> Pending+Handoff). Unresolved statuses use conditional
-    // TryArchiveUnresolvedEvent (leaving Cosmos's 30-day archive TTL untouched — never follow up
-    // with unconditional RemoveMessage, which could hide a row revived in between). Completed and
-    // Skipped already carry Deleted = true in Cosmos DB and keep RemoveMessage. External providers
-    // that do not implement TryArchiveUnresolvedEvent (NotSupportedException only) fall back to
-    // RemoveMessage.
-    private async Task<DeleteRowOutcome> TryDeleteEventAsync(
-        string endpointId,
-        MessageStore.UnresolvedEvent row,
-        string? sessionIdOverride = null)
-    {
-        var sessionId = sessionIdOverride ?? row.SessionId!;
-        if (row.ResolutionStatus is MessageStore.ResolutionStatus.Completed or MessageStore.ResolutionStatus.Skipped)
-        {
-            return await _messageStore.RemoveMessage(row.EventId, sessionId, endpointId)
-                ? DeleteRowOutcome.Deleted
-                : DeleteRowOutcome.NotFound;
-        }
-
-        try
-        {
-            return await _messageStore.TryArchiveUnresolvedEvent(
-                row.EventId, sessionId, endpointId, row.ResolutionStatus, row.LastMessageId, row.UpdatedAt)
-                ? DeleteRowOutcome.Deleted
-                : DeleteRowOutcome.Changed;
-        }
-        catch (NotSupportedException)
-        {
-            return await _messageStore.RemoveMessage(row.EventId, sessionId, endpointId)
-                ? DeleteRowOutcome.Deleted
-                : DeleteRowOutcome.NotFound;
-        }
-    }
-
     public async Task<bool> DeleteEventAsync(string endpointId, string eventId)
     {
         var ev = await _messageStore.GetEvent(endpointId, eventId);
@@ -330,12 +285,7 @@ public partial class AdminService
         if (BlockedEventRules.BlocksItsSession(ev))
             throw new EventBlocksSessionException(ev.EventId);
 
-        return await TryDeleteEventAsync(endpointId, ev) switch
-        {
-            DeleteRowOutcome.Deleted => true,
-            DeleteRowOutcome.Changed => throw new EventChangedDuringDeleteException(ev.EventId),
-            _ => false,
-        };
+        return await _messageStore.RemoveMessage(ev.EventId, ev.SessionId!, endpointId);
     }
 
     public async Task<PurgePreview> PurgeSubscriptionPreviewAsync(string endpointId, string subscription, List<string> states, DateTime? before)
@@ -486,9 +436,8 @@ public partial class AdminService
 
         // The Resolver recorded each purged message as Pending (or Deferred); with the message gone
         // nothing would ever settle that row. Rows that block their session, and settled rows,
-        // are kept. A row that changed meanwhile is kept; a store error is counted as a failure.
+        // are kept. A row that cannot be deleted is a failure; its message is still purged.
         int rowsDeleted = 0;
-        int rowsChanged = 0;
         foreach (var (eventId, sessionId) in completedEvents)
         {
             try
@@ -497,18 +446,14 @@ public partial class AdminService
                 if (row is null || !IsLeftByPurge(row))
                     continue;
 
-                switch (await TryDeleteEventAsync(endpointId, row, sessionId))
+                if (await _messageStore.RemoveMessage(eventId, sessionId, endpointId))
                 {
-                    case DeleteRowOutcome.Deleted:
-                        rowsDeleted++;
-                        break;
-                    case DeleteRowOutcome.Changed:
-                        rowsChanged++;
-                        break;
-                    default:
-                        failed++;
-                        errors.Add($"Stored row {eventId}: not removed");
-                        break;
+                    rowsDeleted++;
+                }
+                else
+                {
+                    failed++;
+                    errors.Add($"Stored row {eventId}: not removed");
                 }
             }
             catch (Exception ex)
@@ -516,11 +461,6 @@ public partial class AdminService
                 failed++;
                 errors.Add($"Stored row {eventId}: {ex.Message}");
             }
-        }
-
-        if (rowsChanged > 0)
-        {
-            errors.Add(DescribeChangedRows(rowsChanged));
         }
 
         return new BulkOperationResult
@@ -652,77 +592,82 @@ public partial class AdminService
     // An event that blocks its session (a failure, or a pending hand-off) is kept: deleting it
     // would leave the session blocked by an event no one can see, with nothing left to skip
     // (#288). It has to be skipped first, which releases the session; then it can go as Skipped.
+    // Pending and Deferred rows use guarded TryArchiveUnresolvedEvent so a row that transitions
+    // to Failed or Pending+Handoff between query and delete is kept rather than hidden (never
+    // followed by unconditional RemoveMessage, which could hide a row revived in between).
+    // External providers that do not implement TryArchiveUnresolvedEvent fall back to RemoveMessage
+    // only on NotSupportedException.
     public async Task<BulkOperationResult> DeleteByStatusAsync(string endpointId, List<string> statuses)
     {
         statuses = AdminStatusValidation.NormalizeDeleteStatuses(statuses);
-
-        // Collect every matching row before deleting any: deleting shifts offset-paged stores
-        // (such as SQL Server and the in-memory store), which would otherwise skip rows past the
-        // first page.
-        var candidates = new List<MessageStore.UnresolvedEvent>();
+        int succeeded = 0;
+        int failed = 0;
+        int kept = 0;
+        int changed = 0;
+        var errors = new List<string>();
         string? continuationToken = string.Empty;
+
         do
         {
             var response = await _messageStore.GetEventsByFilter(
                 new MessageStore.EventFilter { EndPointId = endpointId, ResolutionStatus = statuses },
                 continuationToken, PageSize);
 
-            candidates.AddRange(response.Events);
-            continuationToken = response.ContinuationToken;
-        }
-        while (!string.IsNullOrEmpty(continuationToken));
-
-        int succeeded = 0;
-        int failed = 0;
-        int keptBlocking = 0;
-        int keptChanged = 0;
-        var errors = new List<string>();
-
-        foreach (var ev in candidates)
-        {
-            if (BlockedEventRules.BlocksItsSession(ev))
+            foreach (var ev in response.Events)
             {
-                keptBlocking++;
-                continue;
-            }
-
-            try
-            {
-                switch (await TryDeleteEventAsync(endpointId, ev))
+                if (BlockedEventRules.BlocksItsSession(ev))
                 {
-                    case DeleteRowOutcome.Deleted:
-                        succeeded++;
-                        break;
-                    case DeleteRowOutcome.Changed:
-                        keptChanged++;
-                        break;
-                    default:
-                        failed++;
-                        errors.Add($"{ev.EventId}: remove returned false");
-                        break;
+                    kept++;
+                    continue;
+                }
+
+                try
+                {
+                    if (ev.ResolutionStatus is MessageStore.ResolutionStatus.Pending or MessageStore.ResolutionStatus.Deferred)
+                    {
+                        try
+                        {
+                            if (await _messageStore.TryArchiveUnresolvedEvent(
+                                    ev.EventId, ev.SessionId!, endpointId, ev.ResolutionStatus, ev.LastMessageId, ev.UpdatedAt))
+                                succeeded++;
+                            else
+                                changed++;
+                            continue;
+                        }
+                        catch (NotSupportedException)
+                        {
+                            // External provider without conditional archive: fall back to RemoveMessage below.
+                        }
+                    }
+
+                    bool removed = await _messageStore.RemoveMessage(ev.EventId, ev.SessionId!, endpointId);
+                    if (removed) succeeded++;
+                    else { failed++; errors.Add($"{ev.EventId}: remove returned false"); }
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    errors.Add($"{ev.EventId}: {ex.Message}");
                 }
             }
-            catch (Exception ex)
-            {
-                failed++;
-                errors.Add($"{ev.EventId}: {ex.Message}");
-            }
-        }
 
-        if (keptBlocking > 0)
+            continuationToken = response.ContinuationToken;
+        }
+        while (continuationToken != null);
+
+        if (kept > 0)
         {
-            failed += keptBlocking;
-            errors.Add($"{keptBlocking} events were kept because each blocks its session. Skip them first " +
+            failed += kept;
+            errors.Add($"{kept} events were kept because each blocks its session. Skip them first " +
                 "(Operations → Skip messages), then delete them as Skipped.");
         }
 
-        if (keptChanged > 0)
+        if (changed > 0)
         {
-            failed += keptChanged;
-            errors.Add(DescribeChangedRows(keptChanged));
+            errors.Add($"{changed} {(changed == 1 ? "event" : "events")} changed while deleting and {(changed == 1 ? "was" : "were")} kept; look again");
         }
 
-        return new BulkOperationResult { Processed = succeeded + failed, Succeeded = succeeded, Failed = failed, Errors = errors };
+        return new BulkOperationResult { Processed = succeeded + failed + changed, Succeeded = succeeded, Failed = failed, Errors = errors };
     }
 
     // Counted by the store: the built-in providers count on the server instead of returning the

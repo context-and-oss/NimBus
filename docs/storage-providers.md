@@ -398,14 +398,13 @@ creates from this change on need no action.
 `DefaultTimeToLive = -1` means "TTL on, no container default": documents with no
 `ttl`, and documents with `ttl = -1`, are still never expired.
 
-> **Admin deletion of unresolved events on Cosmos DB uses a 30-day archive TTL.**
-> Operations → Delete by status, single-event admin delete, and subscription purge
-> hide unresolved rows (`Pending`, `Deferred`, `DeadLettered`, `Unsupported`) via
-> conditional archive so a row that transitions to a blocking failure during the
-> delete is never hidden. The row disappears immediately from active views and
-> counts, and expires from Cosmos DB after 30 days (`ttl = 2592000`) instead of 60
-> seconds. `Completed` and `Skipped` deletions still set `ttl = 60`. Use GDPR
-> Erasure when immediate physical removal of personal data is required.
+> **Delete by status for `Pending` and `Deferred` events on Cosmos DB uses a 30-day archive TTL.**
+> Operations → Delete by status hides `Pending` and `Deferred` rows via conditional archive so
+> a row that transitions to `Failed` or a pending hand-off during the delete is kept rather
+> than hidden. The archived row disappears from active event views and counts and, when
+> container TTL is enabled, expires from Cosmos DB after 30 days (`ttl = 2592000`) instead of
+> 60 seconds. `DeadLettered`, `Unsupported`, `Completed`, and `Skipped` deletions still set
+> `ttl = 60`. Use GDPR Erasure when immediate physical removal of personal data is required.
 
 #### Reserved endpoint ids
 
