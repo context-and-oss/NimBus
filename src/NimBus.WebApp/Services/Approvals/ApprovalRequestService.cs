@@ -546,18 +546,28 @@ public sealed partial class ApprovalRequestService
     /// The stored payload with <paramref name="values"/> written into it, or why it cannot be
     /// built. Only a path that still names one value that is not sensitive is written.
     /// </summary>
-    private async Task<ApprovalEdit> BuildEditAsync(ApprovalRequest request, OperatorCommandTarget target, List<ApprovalFieldValue> values)
+    private async Task<ApprovalEdit> BuildEditAsync(ApprovalRequest request, OperatorCommandTarget target, List<ApprovalFieldValue> values, bool guardIncompleteHistory = false)
     {
         var eventTypeId = await _commands.ResolveEventTypeIdAsync(target).ConfigureAwait(false);
         var eventClass = EventClass(eventTypeId);
         if (string.IsNullOrEmpty(eventTypeId) || eventClass is null)
             return ApprovalEdit.Refused("The message's event type is not known to this NimBus, so its fields cannot be corrected here.");
 
-        var (original, payloadRefusal, payloadStale) = await OperatorCommandCoordinator.StoredPayloadForReplayAsync(_messages, target).ConfigureAwait(false);
-        if (payloadStale)
-            return ApprovalEdit.Stale();
-        if (payloadRefusal is not null)
-            return ApprovalEdit.Refused(payloadRefusal);
+        string? original;
+        if (guardIncompleteHistory)
+        {
+            var (guarded, payloadRefusal, payloadStale) = await OperatorCommandCoordinator.StoredPayloadForReplayAsync(_messages, target).ConfigureAwait(false);
+            if (payloadStale)
+                return ApprovalEdit.Stale();
+            if (payloadRefusal is not null)
+                return ApprovalEdit.Refused(payloadRefusal);
+            original = guarded;
+        }
+        else
+        {
+            original = await OperatorCommandCoordinator.StoredPayloadAsync(_messages, target).ConfigureAwait(false);
+        }
+
         if (ApprovalPayload.Parse(original) is not { } payload)
             return ApprovalEdit.Refused("The message has no stored payload to correct.");
 

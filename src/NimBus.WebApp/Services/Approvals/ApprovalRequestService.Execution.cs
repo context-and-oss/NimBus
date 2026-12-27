@@ -156,11 +156,20 @@ public sealed partial class ApprovalRequestService
 
         var lookup = await _commands.FindCurrentAsync(request.EndpointId, request.EventId).ConfigureAwait(false);
         if (lookup.Target is not { } target || !IsCurrent(target, request.MessageId))
-            return await HandleStaleExecutionAsync(request).ConfigureAwait(false);
+        {
+            // An earlier run may have claimed the row already: then the message did not "change",
+            // and its operation says what became of the resubmit.
+            if (await LatestOperationAsync(request.RequestId).ConfigureAwait(false) is { Status: not OperatorOperationStatus.NotSent } ran)
+            {
+                if (ran.Status != OperatorOperationStatus.Accepted)
+                    return await AttachAsync(request, ran).ConfigureAwait(false);
+                await _journal.RefuseAsync(ran, "The message changed after the approval; nothing was sent.").ConfigureAwait(false);
+            }
+
+            return await FinishAsync(request, ApprovalRequestState.Stale, "The message changed after the approval; nothing was sent.").ConfigureAwait(false);
+        }
 
         var edit = await BuildEditAsync(request, target, request.Values ?? []).ConfigureAwait(false);
-        if (edit.IsStale)
-            return await HandleStaleExecutionAsync(request).ConfigureAwait(false);
         if (edit.Problem is not null)
             return await FinishAsync(request, ApprovalRequestState.Failed, edit.Problem).ConfigureAwait(false);
 
@@ -269,20 +278,6 @@ public sealed partial class ApprovalRequestService
             _ => await FinishAsync(request, ApprovalRequestState.Failed,
                 $"The resubmit was not made: {result.Detail ?? result.Status.ToString()}").ConfigureAwait(false),
         };
-    }
-
-    // An earlier run may have claimed the row already: then the message did not "change",
-    // and its operation says what became of the resubmit.
-    private async Task<ApprovalRequest> HandleStaleExecutionAsync(ApprovalRequest request)
-    {
-        if (await LatestOperationAsync(request.RequestId).ConfigureAwait(false) is { Status: not OperatorOperationStatus.NotSent } ran)
-        {
-            if (ran.Status != OperatorOperationStatus.Accepted)
-                return await AttachAsync(request, ran).ConfigureAwait(false);
-            await _journal.RefuseAsync(ran, "The message changed after the approval; nothing was sent.").ConfigureAwait(false);
-        }
-
-        return await FinishAsync(request, ApprovalRequestState.Stale, "The message changed after the approval; nothing was sent.").ConfigureAwait(false);
     }
 
     // The operation of a request's latest attempt, or null when no attempt was made.

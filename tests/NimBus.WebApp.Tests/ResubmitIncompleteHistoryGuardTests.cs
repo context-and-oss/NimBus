@@ -536,23 +536,24 @@ public sealed class ResubmitIncompleteHistoryGuardTests
     }
 
     [TestMethod]
-    public async Task Saved_approval_execution_stops_and_marks_failed_when_history_is_incomplete()
+    public async Task Saved_approval_execution_recovers_OutcomeUnknown_link_when_history_is_incomplete()
     {
         var store = await SeedAsync(MessageType.ErrorResponse, ResolutionStatus.Failed,
             PayloadA, PayloadB, parentId: "resub-missing", includeParent: false);
         var platform = new TestPlatform();
         var manager = new CapturingManagerClient();
         var coordinator = CreateCoordinator(store, manager, platform);
+        var journal = new OperatorOperationJournal([store], store, manager, NullLogger<OperatorOperationJournal>.Instance);
         var service = new ApprovalRequestService(
-            [store], store, store, coordinator,
-            new OperatorOperationJournal([store], store, manager, NullLogger<OperatorOperationJournal>.Instance),
+            [store], store, store, coordinator, journal,
             platform, new EventJsonMasker(platform), new NoOpAuditLogService(),
             new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
             new NoOpApprovalNotifier(), NullLogger<ApprovalRequestService>.Instance);
 
+        const string requestId = "req-outcome-unknown";
         var approved = new ApprovalRequest
         {
-            RequestId = "req-saved-approved",
+            RequestId = requestId,
             EndpointId = Endpoint,
             EventId = EventId,
             MessageId = "resp-2",
@@ -564,69 +565,121 @@ public sealed class ResubmitIncompleteHistoryGuardTests
             Fields = [new ApprovalSuspectField { Path = "$.Amount", Reason = "wrong amount" }],
             Values = [new ApprovalFieldValue { Path = "$.Amount", Value = "250" }],
         };
-        var created = await store.TryCreateApprovalRequest(approved);
-        Assert.AreEqual(ApprovalRequestCreateOutcome.Created, created.Outcome);
+        Assert.AreEqual(ApprovalRequestCreateOutcome.Created, (await store.TryCreateApprovalRequest(approved)).Outcome);
+
+        // Simulate an earlier publish timeout that left an OutcomeUnknown operation before the
+        // request was linked to it (OperationId is still null on the Approved request).
+        var opId = ApprovalRequestService.OperationIdFor(requestId, attempt: 0);
+        var createdOp = await journal.CreateAsync(new OperatorOperation
+        {
+            OperationId = opId,
+            TenantId = "t",
+            Caller = "agent",
+            ClientId = "c",
+            ActorName = "reviewer",
+            IdempotencyKey = requestId,
+            ArgumentsHash = "hash",
+            Action = OperatorOperationAction.ResubmitWithChanges,
+            EndpointId = Endpoint,
+            EventId = EventId,
+            SessionId = SessionId,
+            SourceMessageId = "resp-2",
+            MessageVersion = OperatorMessageVersion.From((await store.GetEvent(Endpoint, EventId))!).Encode(),
+            Reason = "Approval",
+        });
+        Assert.IsTrue(createdOp.Created);
+        var tracker = journal.Track(createdOp.Operation);
+        await tracker.ClaimedAsync();
+        await tracker.PublishingAsync();
+        await tracker.PublishFailedAsync(new TimeoutException("timed out"));
 
         await service.RunDueAsync(checkMessages: false);
 
-        var afterRun = await store.GetApprovalRequest(approved.RequestId);
+        var afterRun = await store.GetApprovalRequest(requestId);
         Assert.IsNotNull(afterRun);
-        Assert.AreEqual(ApprovalRequestState.Failed, afterRun.State);
-        Assert.AreEqual(OperatorCommandCoordinator.IncompleteHistoryDetail, afterRun.Detail);
-        Assert.IsNull(afterRun.OperationId);
-        Assert.IsNull(manager.EventJson);
+        Assert.AreEqual(ApprovalRequestState.Approved, afterRun.State);
+        Assert.AreEqual(opId, afterRun.OperationId);
+        StringAssert.Contains(afterRun.Detail, "TimeoutException", StringComparison.Ordinal);
+        Assert.IsNull(manager.EventJson, "Must not send a duplicate command.");
     }
 
     [TestMethod]
-    public async Task Saved_approval_execution_marks_Stale_when_event_is_skipped_during_history_read()
+    public async Task Approval_filing_and_deciding_return_Stale_when_event_is_skipped_during_history_read()
     {
-        var store = new CountingEventReadStore();
-        await SeedIntoAsync(store, MessageType.ErrorResponse, ResolutionStatus.Failed,
+        // 1. Concurrent skip during filing's history read returns Stale.
+        var fileStore = new CountingEventReadStore();
+        await SeedIntoAsync(fileStore, MessageType.ErrorResponse, ResolutionStatus.Failed,
             PayloadA, PayloadB, parentId: "resub-missing", includeParent: false);
-        var platform = new TestPlatform();
-        var manager = new CapturingManagerClient();
-        var coordinator = CreateCoordinator(store, manager, platform);
-        var service = new ApprovalRequestService(
-            [store], store, store, coordinator,
-            new OperatorOperationJournal([store], store, manager, NullLogger<OperatorOperationJournal>.Instance),
-            platform, new EventJsonMasker(platform), new NoOpAuditLogService(),
+        await fileStore.SetEndpointMetadata(new EndpointMetadata
+        {
+            EndpointId = Endpoint,
+            CorrectionSettings = [new CorrectionSetting { EventTypeId = EventTypeId, PayloadPath = "$.Amount" }],
+        });
+        var filePlatform = new TestPlatform();
+        var fileManager = new CapturingManagerClient();
+        var fileService = new ApprovalRequestService(
+            [fileStore], fileStore, fileStore, CreateCoordinator(fileStore, fileManager, filePlatform),
+            new OperatorOperationJournal([fileStore], fileStore, fileManager, NullLogger<OperatorOperationJournal>.Instance),
+            filePlatform, new EventJsonMasker(filePlatform), new NoOpAuditLogService(),
             new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
             new NoOpApprovalNotifier(), NullLogger<ApprovalRequestService>.Instance);
 
-        var approved = new ApprovalRequest
+        fileStore.AfterHistoryRead = async () =>
         {
-            RequestId = "req-saved-race",
+            var skipped = Message("skip-file", MessageType.SkipResponse, "2026-06-01T10:06:00Z", null,
+                Endpoint, CoreConstants.ResolverId, "skip-req-file", "req-1");
+            await fileStore.StoreMessage(skipped);
+            await SeedRowAsync(fileStore, skipped, ResolutionStatus.Skipped);
+        };
+
+        var filing = await fileService.FileAsync(new ApprovalFiling(
+            EndpointId: Endpoint, EventId: EventId, MessageId: "resp-2",
+            Fields: [new ApprovalFilingField("$.Amount", "wrong amount", null, null)],
+            Summary: "Fix amount", IdempotencyKey: Guid.NewGuid().ToString(),
+            TenantId: "t", Caller: "agent", ClientId: "c", IsWorkload: false, RequestedBy: "agent"));
+        Assert.AreEqual(ApprovalFilingOutcome.Stale, filing.Outcome);
+
+        // 2. Concurrent skip during deciding's history read marks the pending request Stale.
+        var decideStore = new CountingEventReadStore();
+        await SeedIntoAsync(decideStore, MessageType.ErrorResponse, ResolutionStatus.Failed,
+            PayloadA, PayloadB, parentId: "resub-missing", includeParent: false);
+        var decidePlatform = new TestPlatform();
+        var decideManager = new CapturingManagerClient();
+        var decideService = new ApprovalRequestService(
+            [decideStore], decideStore, decideStore, CreateCoordinator(decideStore, decideManager, decidePlatform),
+            new OperatorOperationJournal([decideStore], decideStore, decideManager, NullLogger<OperatorOperationJournal>.Instance),
+            decidePlatform, new EventJsonMasker(decidePlatform), new NoOpAuditLogService(),
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
+            new NoOpApprovalNotifier(), NullLogger<ApprovalRequestService>.Instance);
+
+        var pending = new ApprovalRequest
+        {
+            RequestId = "req-decide-race",
             EndpointId = Endpoint,
             EventId = EventId,
             MessageId = "resp-2",
             EventTypeId = EventTypeId,
-            State = ApprovalRequestState.Approved,
-            DecidedBy = "reviewer",
-            DecidedAtUtc = DateTime.UtcNow.AddMinutes(-5),
+            State = ApprovalRequestState.Pending,
             ExpiresAtUtc = DateTime.UtcNow.AddHours(1),
             Fields = [new ApprovalSuspectField { Path = "$.Amount", Reason = "wrong amount" }],
-            Values = [new ApprovalFieldValue { Path = "$.Amount", Value = "250" }],
         };
-        var created = await store.TryCreateApprovalRequest(approved);
-        Assert.AreEqual(ApprovalRequestCreateOutcome.Created, created.Outcome);
+        Assert.AreEqual(ApprovalRequestCreateOutcome.Created, (await decideStore.TryCreateApprovalRequest(pending)).Outcome);
 
-        // Concurrent skip lands while ExecuteAsync -> BuildEditAsync reads event history.
-        store.AfterHistoryRead = async () =>
+        decideStore.AfterHistoryRead = async () =>
         {
-            var skipped = Message("skip-1", MessageType.SkipResponse, "2026-06-01T10:06:00Z", null,
-                Endpoint, CoreConstants.ResolverId, "skip-req-1", "req-1");
-            await store.StoreMessage(skipped);
-            await SeedRowAsync(store, skipped, ResolutionStatus.Skipped);
+            var skipped = Message("skip-decide", MessageType.SkipResponse, "2026-06-01T10:06:00Z", null,
+                Endpoint, CoreConstants.ResolverId, "skip-req-decide", "req-1");
+            await decideStore.StoreMessage(skipped);
+            await SeedRowAsync(decideStore, skipped, ResolutionStatus.Skipped);
         };
 
-        await service.RunDueAsync(checkMessages: false);
-
-        var afterRun = await store.GetApprovalRequest(approved.RequestId);
-        Assert.IsNotNull(afterRun);
-        Assert.AreEqual(ApprovalRequestState.Stale, afterRun.State);
-        Assert.AreEqual("The message changed after the approval; nothing was sent.", afterRun.Detail);
-        Assert.IsNull(afterRun.OperationId);
-        Assert.IsNull(manager.EventJson);
+        var decided = await decideService.ApproveAsync(pending.RequestId,
+            [new ApprovalFieldValue { Path = "$.Amount", Value = "250" }], "Approved", "reviewer");
+        Assert.AreEqual(ApprovalDecisionOutcome.Stale, decided.Outcome);
+        var stored = await decideStore.GetApprovalRequest(pending.RequestId);
+        Assert.IsNotNull(stored);
+        Assert.AreEqual(ApprovalRequestState.Stale, stored.State);
+        Assert.IsNull(decideManager.EventJson);
     }
 
     private static async Task<InMemoryMessageStore> SeedAsync(

@@ -70,7 +70,7 @@ public sealed partial class ApprovalRequestService
         }
 
         // Checked before the decision is stored, so a value the field cannot take is the person's to fix.
-        var edit = await BuildEditAsync(request, target, entered).ConfigureAwait(false);
+        var edit = await BuildEditAsync(request, target, entered, guardIncompleteHistory: true).ConfigureAwait(false);
         if (edit.IsStale)
         {
             var stale = await LeavePendingAsync(request, ApprovalRequestState.Stale,
