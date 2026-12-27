@@ -173,7 +173,15 @@ What the guard does not cover:
 
 Other terminal writes (a `DeadLettered` projection, or any status written with
 `MessageType.Unknown` by the CLI and test seeds) are unguarded and always apply,
-except a duplicate skip, which never rewrites a settled row.
+except two narrow guards:
+
+- a duplicate skip (`SkipResponse` with reason `DuplicateDetected`) never rewrites
+  a settled row;
+- an automatic retry resolution (`ResolutionResponse` with `RetryCount > 0` and
+  `OriginatingFrom == "Retry"`) never replaces a non-duplicate `Skipped` row, so a
+  scheduled retry arriving after an operator skipped the event cannot turn
+  `Skipped` into `Completed` (an operator resubmission or a genuine retry
+  resolution over `DeadLettered` still applies).
 
 Why: a copy of a message can reach the Resolver after the outcome it belongs to,
 through auto-forward lag, a `ScheduleRedelivery` re-send, a dead-letter replay or a

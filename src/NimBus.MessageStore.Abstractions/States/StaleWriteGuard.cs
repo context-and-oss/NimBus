@@ -53,8 +53,9 @@ public static class StaleWriteGuard
     /// <summary>
     /// True when a non-terminal write is subject to the status rules below. Terminal writes and
     /// unguarded message types are exempt from them. Terminal writes are guarded only by
-    /// identity (<see cref="IsTerminalResponse"/>) and, for a duplicate skip, by its reason
-    /// (<see cref="IsDuplicateSkip"/>).
+    /// identity (<see cref="IsTerminalResponse"/>), for a duplicate skip by its reason
+    /// (<see cref="IsDuplicateSkip"/>), and for an automatic retry resolution over a
+    /// non-duplicate <see cref="ResolutionStatus.Skipped"/> row.
     /// </summary>
     public static bool IsGuarded(ResolutionStatus incomingStatus, MessageType incomingType) =>
         !IsTerminal(incomingStatus)
@@ -125,6 +126,20 @@ public static class StaleWriteGuard
     }
 
     /// <summary>
+    /// True for a <see cref="MessageType.ResolutionResponse"/> produced by an automatic retry:
+    /// positive <see cref="UnresolvedEvent.RetryCount"/> and
+    /// <see cref="UnresolvedEvent.OriginatingFrom"/> equal to <see cref="Constants.RetryId"/>
+    /// (stamped by the endpoint's <c>retry</c> subscription rule and echoed by
+    /// <c>ResponseService</c>). When either signal is absent or differs, the response is not
+    /// classified as an automatic retry and keeps its existing behavior.
+    /// </summary>
+    private static bool IsAutomaticRetryResolution(ResolutionStatus incomingStatus, UnresolvedEvent incoming) =>
+        incomingStatus == ResolutionStatus.Completed
+        && incoming.MessageType == MessageType.ResolutionResponse
+        && incoming.RetryCount > 0
+        && string.Equals(incoming.OriginatingFrom, Constants.RetryId, StringComparison.Ordinal);
+
+    /// <summary>
     /// True when the incoming write may replace <paramref name="current"/>.
     /// </summary>
     /// <param name="incomingStatus">The status the write would leave on the row.</param>
@@ -160,6 +175,20 @@ public static class StaleWriteGuard
         if (current is not null && IsDuplicateSkip(incoming))
         {
             return !IsTerminal(current.ResolutionStatus);
+        }
+
+        // A scheduled RetryRequest arriving after an operator skipped (or discarded) the event
+        // still emits a ResolutionResponse from the session-not-blocked catch path. That
+        // automatic retry resolution must not turn a non-duplicate Skipped row into Completed.
+        // DuplicateDetected skips remain replaceable, as do all other statuses (including
+        // DeadLettered, where a redelivered retry can genuinely succeed after a failed broker
+        // dead-letter settlement) and operator resubmissions (RetryCount = 0, OriginatingFrom = Manager).
+        if (current is not null
+            && IsAutomaticRetryResolution(incomingStatus, incoming)
+            && current.ResolutionStatus == ResolutionStatus.Skipped
+            && !IsDuplicateSkip(current))
+        {
+            return false;
         }
 
         if (current is null || !IsGuarded(incomingStatus, incoming.MessageType))
