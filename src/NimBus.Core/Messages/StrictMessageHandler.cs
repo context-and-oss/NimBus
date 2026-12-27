@@ -283,15 +283,6 @@ public partial class StrictMessageHandler : MessageHandler
                 return;
             }
 
-            // Standalone InboxMiddleware (without the upstream detector above) checks after the
-            // session guard. Inspect the block owner before UnblockSession clears it, and recover
-            // ResolutionResponse only when the middleware itself found a real inbox receipt (a
-            // customer handler setting HandlerOutcome.DuplicateDetected stays a duplicate skip).
-            var recoverStandaloneDuplicate = discardedFailure is null
-                && messageContext.HandlerOutcome == HandlerOutcome.DuplicateDetected
-                && InboxMiddleware.ConsumeGenuineDuplicateDetection(messageContext)
-                && MatchesRetrySourceBlock(messageContext, await messageContext.GetBlockedByMessageId(cancellationToken));
-
             await UnblockSession(messageContext);
             await ContinueWithAnyDeferredMessages(messageContext);
             if (discardedFailure is not null)
@@ -301,12 +292,6 @@ public partial class StrictMessageHandler : MessageHandler
             }
             if (messageContext.HandlerOutcome == HandlerOutcome.DuplicateDetected)
             {
-                if (recoverStandaloneDuplicate)
-                {
-                    await CompleteRecoveredRetryDuplicate(messageContext);
-                    return;
-                }
-
                 await SendDuplicateResponseAndComplete(messageContext, "RetryRequest DuplicateDetected");
                 return;
             }

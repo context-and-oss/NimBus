@@ -32,20 +32,16 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
     private const string SessionId = "sess-retry-crash-1";
 
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task Retry_succeeding_and_crashing_before_unblock_recovers_Completed_on_redelivery(bool checkInMessageHandler)
+    public async Task Retry_succeeding_and_crashing_before_unblock_recovers_Completed_on_redelivery()
     {
         var attempt = 0;
-        var harness = CreateHarness(
-            _ =>
-            {
-                attempt++;
-                if (attempt == 1)
-                    throw new InvalidOperationException("transient downstream outage");
-                return Task.CompletedTask;
-            },
-            checkInMessageHandler);
+        var harness = CreateHarness(_ =>
+        {
+            attempt++;
+            if (attempt == 1)
+                throw new InvalidOperationException("transient downstream outage");
+            return Task.CompletedTask;
+        });
 
         // 1. Initial EventRequest fails: session blocked by (EventId, "req-1"), ErrorResponse -> Failed,
         //    RetryRequest scheduled carrying InboxMessageId = "req-1".
@@ -166,13 +162,56 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
     }
 
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task Retry_reusing_source_message_id_when_only_source_receipt_exists_does_not_recover_resolution(bool checkInMessageHandler)
+    public async Task Retry_crashing_after_unblock_before_sending_resolution_sends_duplicate_skip_and_leaves_Failed()
     {
-        var harness = CreateHarness(
-            _ => throw new InvalidOperationException("initial failure"),
-            checkInMessageHandler);
+        var attempt = 0;
+        var harness = CreateHarness(_ =>
+        {
+            attempt++;
+            if (attempt == 1)
+                throw new InvalidOperationException("transient downstream outage");
+            return Task.CompletedTask;
+        });
+
+        var eventRequest = CreateEventRequest("req-1");
+        await harness.DeliverToResolver(eventRequest, PublisherEndpoint, "req-1");
+        await harness.DeliverToSubscriber(eventRequest, "req-1");
+
+        var errorResponse = harness.Sender.DequeueSingle(MessageType.ErrorResponse);
+        var scheduledRetry = harness.Sender.DequeueSingle(MessageType.RetryRequest);
+        await harness.DeliverFromEndpointToResolver(errorResponse, "err-rsp-1");
+
+        // Delivery 1: handler succeeds, inbox records req-1 & retry-1, UnblockSession succeeds,
+        // then SendResolutionResponse fails transiently (crash after unblock, before sending).
+        harness.Sender.SendResolutionException = new Core.Messages.Exceptions.TransientException("broker send failed");
+        await harness.DeliverScheduledRetryToSubscriber(scheduledRetry, "retry-1");
+        harness.Sender.SendResolutionException = null;
+
+        Assert.AreEqual(2, harness.HandlerCalls);
+        Assert.IsNull(harness.ReadSessionState().BlockedByEventId, "Session was already unblocked before the send failure.");
+        Assert.AreEqual(0, harness.Sender.PendingCount, "ResolutionResponse was never sent.");
+        Assert.AreEqual(ResolutionStatus.Failed, (await harness.Store.GetEvent(Endpoint, EventId))!.ResolutionStatus);
+
+        // Delivery 2: hosted pre-check runs ahead of the session guard, sees the session is already
+        // unblocked, emits duplicate telemetry, and sends DuplicateDetected skip (leaving Failed).
+        var redelivery = await harness.DeliverScheduledRetryToSubscriber(scheduledRetry, "retry-1");
+        var sent = harness.Sender.DequeueSingleToResolver();
+        await harness.DeliverFromEndpointToResolver(sent, "retry-dup-after-unblock-1");
+
+        Assert.AreEqual(2, harness.HandlerCalls, "Handler must not re-run.");
+        Assert.IsTrue(redelivery.WasCompleted);
+        Assert.AreEqual(HandlerOutcome.DuplicateDetected, redelivery.HandlerOutcome);
+        Assert.AreEqual(ConsumerOutcome.Duplicate, redelivery.SettledOutcome);
+        Assert.AreEqual(1, harness.Observer.Duplicates.Count);
+        Assert.AreEqual(MessageType.SkipResponse, sent.MessageType);
+        Assert.AreEqual(InboxMiddleware.DuplicateReason, sent.MessageContent.ErrorContent?.ErrorText);
+        Assert.AreEqual(ResolutionStatus.Failed, (await harness.Store.GetEvent(Endpoint, EventId))!.ResolutionStatus);
+    }
+
+    [TestMethod]
+    public async Task Retry_reusing_source_message_id_when_only_source_receipt_exists_does_not_recover_resolution()
+    {
+        var harness = CreateHarness(_ => throw new InvalidOperationException("initial failure"));
 
         var eventRequest = CreateEventRequest("req-1");
         await harness.DeliverToResolver(eventRequest, PublisherEndpoint, "req-1");
@@ -298,23 +337,19 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
     }
 
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task Customer_handler_setting_DuplicateDetected_without_inbox_receipt_answers_as_today(bool checkInMessageHandler)
+    public async Task Customer_handler_setting_DuplicateDetected_without_inbox_receipt_answers_as_today()
     {
         var attempt = 0;
-        var harness = CreateHarness(
-            ctx =>
-            {
-                attempt++;
-                if (attempt == 1)
-                    throw new InvalidOperationException("initial failure");
+        var harness = CreateHarness(ctx =>
+        {
+            attempt++;
+            if (attempt == 1)
+                throw new InvalidOperationException("initial failure");
 
-                // Customer's own handler sets DuplicateDetected without any inbox receipt.
-                ctx.HandlerOutcome = HandlerOutcome.DuplicateDetected;
-                return Task.CompletedTask;
-            },
-            checkInMessageHandler);
+            // Customer's own handler sets DuplicateDetected without any inbox receipt.
+            ctx.HandlerOutcome = HandlerOutcome.DuplicateDetected;
+            return Task.CompletedTask;
+        });
 
         var eventRequest = CreateEventRequest("req-1");
         await harness.DeliverToResolver(eventRequest, PublisherEndpoint, "req-1");
@@ -334,7 +369,7 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
         Assert.AreEqual(InboxMiddleware.DuplicateReason, sent.MessageContent.ErrorContent?.ErrorText);
     }
 
-    private static Harness CreateHarness(Func<IMessageContext, Task> onHandle, bool checkInMessageHandler = true)
+    private static Harness CreateHarness(Func<IMessageContext, Task> onHandle)
     {
         var endpointSub = TopologyDescriptor.EndpointSubscription(Endpoint);
         var retryRule = endpointSub.Rules.Single(r => r.Name == "retry");
@@ -350,9 +385,7 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
         var observer = new DuplicateRecordingObserver();
         var notifier = new MessageLifecycleNotifier([observer]);
         var inboxStore = new InMemoryInboxStore();
-        var duplicateDetector = checkInMessageHandler
-            ? new InboxDuplicateDetector(inboxStore, notifier, endpointScope: Endpoint)
-            : null;
+        var duplicateDetector = new InboxDuplicateDetector(inboxStore, notifier, endpointScope: Endpoint);
 
         IEventContextHandler handler = new InboxMiddleware(
             new DelegateEventContextHandler(ctx =>
@@ -362,7 +395,7 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
             }),
             inboxStore,
             notifier,
-            checkHandledUpstream: checkInMessageHandler,
+            checkHandledUpstream: true,
             endpointScope: Endpoint);
 
         var subscriber = new StrictMessageHandler(
@@ -573,10 +606,14 @@ public sealed class RetrySuccessAfterCrashEndToEndTests
     {
         private readonly List<IMessage> _pending = [];
 
+        public Exception? SendResolutionException { get; set; }
         public int PendingCount => _pending.Count;
 
         public Task Send(IMessage message, int messageEnqueueDelay = 0, CancellationToken cancellationToken = default)
         {
+            if (SendResolutionException is not null && message.MessageType == MessageType.ResolutionResponse)
+                throw SendResolutionException;
+
             _pending.Add(message);
             return Task.CompletedTask;
         }
