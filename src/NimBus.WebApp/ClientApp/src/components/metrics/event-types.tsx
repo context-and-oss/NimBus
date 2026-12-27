@@ -74,11 +74,13 @@ export function formatBucketLabel(
   if (!key) return "";
   const d = bucketKeyToDate(key);
   if (!d) return key;
+  if (bucketSize === "day") {
+    return `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  }
   const day = String(d.getDate()).padStart(2, "0");
   const mon = String(d.getMonth() + 1).padStart(2, "0");
   const hr = String(d.getHours()).padStart(2, "0");
   const min = String(d.getMinutes()).padStart(2, "0");
-  if (bucketSize === "day") return `${day}/${mon}`;
   if (bucketSize === "minute") return `${hr}:${min}`;
   return withDate ? `${day}/${mon} ${hr}:00` : `${hr}:00`;
 }
