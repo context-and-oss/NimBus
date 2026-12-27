@@ -258,7 +258,7 @@ export default function MessagesList() {
         <DataTable
           headCells={headCells}
           rows={rows}
-          noDataMessage="No messages found"
+          noDataMessage={error ? "Could not load messages." : "No messages found"}
           isLoading={loading}
           orderBy={Column.timestamp}
           order="desc"

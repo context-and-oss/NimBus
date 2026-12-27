@@ -629,6 +629,86 @@ describe("DataTable (table behavior)", () => {
     );
   });
 
+  it("moves focus to the page status label when both paging buttons become disabled after loading", () => {
+    const page1 = [makeRow("r1", "one", 1), makeRow("r2", "two", 2)];
+    const onNext = vi.fn();
+    const onPrevious = vi.fn();
+
+    const { rerender } = renderTable(
+      <DataTable
+        headCells={headCells}
+        rows={page1}
+        isLoading={false}
+        serverPaging={{
+          pageIndex: 0,
+          pageCount: 1,
+          hasLoaded: true,
+          hasMore: true,
+          canPrevious: false,
+          canNext: true,
+          rangeStart: 1,
+          rangeEnd: 2,
+          totalLoaded: 2,
+          onPrevious,
+          onNext,
+        }}
+      />,
+    );
+
+    const nextBtn = screen.getByRole("button", { name: "Next" });
+    nextBtn.focus();
+    fireEvent.click(nextBtn);
+
+    rerender(
+      <MemoryRouter>
+        <DataTable
+          headCells={headCells}
+          rows={page1}
+          isLoading={true}
+          serverPaging={{
+            pageIndex: 0,
+            pageCount: 1,
+            hasLoaded: true,
+            hasMore: true,
+            canPrevious: false,
+            canNext: true,
+            rangeStart: 1,
+            rangeEnd: 2,
+            totalLoaded: 2,
+            onPrevious,
+            onNext,
+          }}
+        />
+      </MemoryRouter>,
+    );
+    (document.activeElement as HTMLElement | null)?.blur?.();
+
+    // Terminal empty response leaves page 1 as the only page: both Previous and Next are disabled.
+    rerender(
+      <MemoryRouter>
+        <DataTable
+          headCells={headCells}
+          rows={page1}
+          isLoading={false}
+          serverPaging={{
+            pageIndex: 0,
+            pageCount: 1,
+            hasLoaded: true,
+            hasMore: false,
+            canPrevious: false,
+            canNext: false,
+            rangeStart: 1,
+            rangeEnd: 2,
+            totalLoaded: 2,
+            onPrevious,
+            onNext,
+          }}
+        />
+      </MemoryRouter>,
+    );
+    expect(document.activeElement).toBe(screen.getByText("Page 1 of 1"));
+  });
+
   it("keeps standard client-side hasMoreRows behavior when serverPaging is omitted", () => {
     const initial = [makeRow("r1", "one", 1)];
     const more = [makeRow("r2", "two", 2), makeRow("r3", "three", 3)];

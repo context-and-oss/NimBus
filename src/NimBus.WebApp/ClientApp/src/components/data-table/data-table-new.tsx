@@ -166,6 +166,7 @@ export function DataTable({
   const scopeNoteId = useId();
   const prevButtonRef = useRef<HTMLButtonElement>(null);
   const nextButtonRef = useRef<HTMLButtonElement>(null);
+  const pageStatusRef = useRef<HTMLSpanElement>(null);
   const pendingFocusNavRef = useRef<"previous" | "next" | null>(null);
 
   // Convert Map-based rows to column accessor format
@@ -404,6 +405,8 @@ export function DataTable({
       primary.focus();
     } else if (fallback && !fallback.disabled) {
       fallback.focus();
+    } else {
+      pageStatusRef.current?.focus();
     }
   }, [serverPaging, isLoading]);
 
@@ -599,7 +602,9 @@ export function DataTable({
             Previous
           </Button>
           <span
-            className="text-sm text-muted-foreground"
+            ref={pageStatusRef}
+            tabIndex={serverPaging ? -1 : undefined}
+            className="text-sm text-muted-foreground focus:outline-hidden"
             aria-live={serverPaging ? "polite" : undefined}
           >
             {serverPaging

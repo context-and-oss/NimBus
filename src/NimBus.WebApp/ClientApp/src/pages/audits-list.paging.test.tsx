@@ -419,4 +419,57 @@ describe("AuditsList server paging", () => {
     await waitFor(() => expect(screen.getByText("Page 1")).toBeDefined());
     expect(screen.getByText("operator-1")).toBeDefined();
   });
+
+  it("removes trailing empty pages and returns to the last populated page when the token runs out", async () => {
+    postAuditsSearchMock
+      .mockResolvedValueOnce({
+        audits: makeAudits(1, 50),
+        continuationToken: "audit-2",
+      })
+      .mockResolvedValueOnce({
+        audits: makeAudits(51, 50),
+        continuationToken: "audit-3",
+      })
+      .mockResolvedValueOnce({
+        audits: [],
+        continuationToken: "audit-4",
+      })
+      .mockResolvedValueOnce({
+        audits: [],
+        continuationToken: undefined,
+      });
+
+    render(
+      <MemoryRouter initialEntries={["/Audits"]}>
+        <AuditsList />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText("Showing 1 to 50")).toBeDefined(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(screen.getByText("Showing 51 to 100")).toBeDefined(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(screen.getByText("Page 3")).toBeDefined());
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(
+        screen.getByText("Showing 51 to 100 of 100 results"),
+      ).toBeDefined(),
+    );
+    expect(screen.getByText("Page 2 of 2")).toBeDefined();
+    expect(screen.getByText("operator-51")).toBeDefined();
+    expect(
+      (screen.getByRole("button", { name: "Next" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(screen.getByText("Showing 1 to 50 of 100 results")).toBeDefined();
+    expect(screen.getByText("Page 1 of 2")).toBeDefined();
+  });
 });

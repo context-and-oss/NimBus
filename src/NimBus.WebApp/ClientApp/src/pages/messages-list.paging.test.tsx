@@ -585,8 +585,64 @@ describe("MessagesList server paging", () => {
       await waitFor(() => expect(screen.getByRole("alert")).toBeDefined());
       expect(screen.queryByText(/Page 1 of 1/)).toBeNull();
       expect(screen.queryByText(/Showing /)).toBeNull();
+      expect(screen.queryByText("No messages found")).toBeNull();
     } finally {
       errorSpy.mockRestore();
     }
+  });
+
+  it("removes trailing empty pages and returns to the last populated page when the token runs out", async () => {
+    postMessagesSearchMock
+      .mockResolvedValueOnce({
+        messages: makeMessages(1, 50),
+        continuationToken: "tok-2",
+      })
+      .mockResolvedValueOnce({
+        messages: makeMessages(51, 50),
+        continuationToken: "tok-3",
+      })
+      .mockResolvedValueOnce({
+        messages: [],
+        continuationToken: "tok-4",
+      })
+      .mockResolvedValueOnce({
+        messages: [],
+        continuationToken: undefined,
+      });
+
+    render(
+      <MemoryRouter initialEntries={["/Messages"]}>
+        <MessagesList />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText("Showing 1 to 50")).toBeDefined(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(screen.getByText("Showing 51 to 100")).toBeDefined(),
+    );
+    // Intermediate empty page with a token still advances and keeps Next enabled.
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(screen.getByText("Page 3")).toBeDefined());
+
+    // Final empty page without a token trims the trailing empty page and returns to Page 2 of 2.
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(
+        screen.getByText("Showing 51 to 100 of 100 results"),
+      ).toBeDefined(),
+    );
+    expect(screen.getByText("Page 2 of 2")).toBeDefined();
+    expect(screen.getByText("EventType51")).toBeDefined();
+    expect(
+      (screen.getByRole("button", { name: "Next" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(screen.getByText("Showing 1 to 50 of 100 results")).toBeDefined();
+    expect(screen.getByText("Page 1 of 2")).toBeDefined();
   });
 });

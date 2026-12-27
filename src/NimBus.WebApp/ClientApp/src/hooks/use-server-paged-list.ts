@@ -34,8 +34,10 @@ export function useServerPagedList<T>({
   refreshNonce = 0,
   errorMessage,
 }: UseServerPagedListOptions<T>): UseServerPagedListResult<T> {
-  const [pages, setPages] = useState<T[][]>([]);
-  const [pageIndex, setPageIndex] = useState(0);
+  const [{ pages, pageIndex }, setPageState] = useState<{
+    pages: T[][];
+    pageIndex: number;
+  }>({ pages: [], pageIndex: 0 });
   const [continuationToken, setContinuationToken] = useState<
     string | undefined
   >(undefined);
@@ -58,8 +60,7 @@ export function useServerPagedList<T>({
   useEffect(() => {
     let active = true;
     const ticket = ++fetchTicket.current;
-    setPages([]);
-    setPageIndex(0);
+    setPageState({ pages: [], pageIndex: 0 });
     setContinuationToken(undefined);
     setError(null);
     setLoading(true);
@@ -69,8 +70,7 @@ export function useServerPagedList<T>({
         if (!active || !mountedRef.current || ticket !== fetchTicket.current) {
           return;
         }
-        setPages([result.items]);
-        setPageIndex(0);
+        setPageState({ pages: [result.items], pageIndex: 0 });
         setContinuationToken(result.continuationToken || undefined);
       })
       .catch((err) => {
@@ -94,7 +94,10 @@ export function useServerPagedList<T>({
   const goPrevious = useCallback(() => {
     if (loading) return;
     setError(null);
-    setPageIndex((prev) => (prev > 0 ? prev - 1 : 0));
+    setPageState((prev) => ({
+      pages: prev.pages,
+      pageIndex: prev.pageIndex > 0 ? prev.pageIndex - 1 : 0,
+    }));
   }, [loading]);
 
   const goNext = useCallback(() => {
@@ -102,7 +105,10 @@ export function useServerPagedList<T>({
 
     if (pageIndex + 1 < pages.length) {
       setError(null);
-      setPageIndex(pageIndex + 1);
+      setPageState((prev) => ({
+        pages: prev.pages,
+        pageIndex: prev.pageIndex + 1,
+      }));
       return;
     }
 
@@ -118,15 +124,28 @@ export function useServerPagedList<T>({
         if (!mountedRef.current || ticket !== fetchTicket.current) return;
         const nextToken = result.continuationToken || undefined;
         if (result.items.length === 0 && !nextToken) {
-          // Exact page-size multiples (e.g. 50 or 100 rows on SQL Server) emit
-          // a trailing token whose follow-up returns empty with no token. Drop
-          // the token and stay on the current page so the final total is shown
-          // without creating a phantom empty last page.
+          // When the continuation token runs out on an empty page (exact
+          // multiples on SQL Server, or trailing empty pages on Cosmos DB),
+          // drop all trailing empty pages and return to the last populated page
+          // so the final total matches the loaded pages with no blank tail.
+          setPageState((prev) => {
+            let lastPopulated = prev.pages.length - 1;
+            while (lastPopulated > 0 && prev.pages[lastPopulated].length === 0) {
+              lastPopulated--;
+            }
+            const trimmed = prev.pages.slice(0, lastPopulated + 1);
+            return {
+              pages: trimmed,
+              pageIndex: Math.max(0, trimmed.length - 1),
+            };
+          });
           setContinuationToken(undefined);
           return;
         }
-        setPages((prev) => [...prev, result.items]);
-        setPageIndex((prev) => prev + 1);
+        setPageState((prev) => ({
+          pages: [...prev.pages, result.items],
+          pageIndex: prev.pageIndex + 1,
+        }));
         setContinuationToken(nextToken);
       })
       .catch((err) => {

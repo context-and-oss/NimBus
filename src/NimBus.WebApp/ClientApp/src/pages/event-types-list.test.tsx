@@ -160,8 +160,6 @@ describe("EventTypesList", () => {
       </MemoryRouter>,
     );
 
-    // Wait for both event types and the platform status subtitle to settle so
-    // an async status re-render cannot reset pageIndex after clicking Next.
     await waitFor(() => {
       expect(screen.getByText("Event01")).toBeDefined();
       expect(screen.getByText(/Contoso\.Platform 1\.0\.1/)).toBeDefined();

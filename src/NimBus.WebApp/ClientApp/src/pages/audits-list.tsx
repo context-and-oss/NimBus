@@ -245,7 +245,9 @@ export default function AuditsList() {
         <DataTable
           headCells={headCells}
           rows={rows}
-          noDataMessage="No audit entries found"
+          noDataMessage={
+            error ? "Could not load audit entries." : "No audit entries found"
+          }
           isLoading={loading}
           orderBy={Column.createdAt}
           order="desc"
