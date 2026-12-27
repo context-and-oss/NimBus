@@ -1,5 +1,6 @@
 using Crm.Api;
 using CrmErpDemo.Contracts.E2E;
+using CrmErpDemo.Contracts.Http;
 using CrmErpDemo.Contracts.Security;
 using Crm.Api.Endpoints;
 using Crm.Api.Traffic;
@@ -83,7 +84,7 @@ app.UseCors();
 // UI's relative /api calls stay same-origin. Locally the Vite dev server serves the UI and
 // there is no wwwroot, so this is a no-op. "/" is served by the fallback below, which
 // requires sign-in; the static bundles carry no data.
-app.UseStaticFiles();
+app.UseSpaStaticFiles();
 app.MapDefaultEndpoints();
 if (signIn) app.UseDemoSignIn();
 
@@ -170,6 +171,6 @@ api.MapRegionalHubEndpoints();
 // Load-test probe: mapped only with LoadTest:Enabled (the AppHost's NIMBUS_LOADTEST switch).
 api.MapCrmLoadTestEndpoints(app.Configuration);
 
-api.MapFallbackToFile("index.html");
+api.MapSpaFallback();
 
 app.Run();
