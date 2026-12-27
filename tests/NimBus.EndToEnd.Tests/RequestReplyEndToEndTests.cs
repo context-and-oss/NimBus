@@ -285,18 +285,19 @@ public sealed class RequestReplyEndToEndTests
         var handler = new ApprovingHandler();
         var harness = new DeferredRequestHarness(() => handler);
 
-        // 1. First block + first deferral.
+        // 1. First blocker fails; a second failing event and the request both park behind it.
         await harness.BlockSessionWithFailedEventAsync("evt-blocker-1", "acc-1");
+        await harness.DeliverBlockingEventAsync("evt-blocker-2", "acc-1");
         var request = CreateWireRequest("evt-req-redefer", "msg-req-redefer", "acc-1", "corr-redefer", "RequesterEndpoint", "reply-session-redefer");
         await harness.DeliverToSubscriberAsync(request);
         await harness.SkipBlockingEventAsync("evt-blocker-1", "acc-1");
 
+        // 2. Drain 1 replays blocker-2 first; it fails and re-blocks the session before the request replay runs.
         var firstReplay = await harness.DrainDeferredAsync("acc-1");
-        Assert.AreEqual(1, firstReplay.Count);
+        Assert.AreEqual(2, firstReplay.Count);
 
-        // 2. A second event blocks the session before the replay executes -> replay parks a second time.
-        await harness.BlockSessionWithFailedEventAsync("evt-blocker-2", "acc-1");
-        await harness.DeliverToSubscriberAsync(firstReplay.Single());
+        await harness.DeliverToSubscriberAsync(firstReplay[0]); // blocker-2 fails and blocks session
+        await harness.DeliverToSubscriberAsync(firstReplay[1]); // request hits blocker-2 and parks a second time
         Assert.AreEqual(0, handler.Invocations, "Re-deferred request must not execute while second blocker holds the session.");
 
         // 3. Second blocker skipped -> second drain replays the re-parked copy with its original reply address.
@@ -481,7 +482,10 @@ public sealed class RequestReplyEndToEndTests
             _subscriber = new StrictMessageHandler(provider, responses, NullLogger.Instance);
         }
 
-        public async Task BlockSessionWithFailedEventAsync(string eventId, string sessionId)
+        public Task BlockSessionWithFailedEventAsync(string eventId, string sessionId) =>
+            DeliverBlockingEventAsync(eventId, sessionId);
+
+        public async Task DeliverBlockingEventAsync(string eventId, string sessionId)
         {
             var blocker = MessageHelper.ToServiceBusMessage(new Message
             {
