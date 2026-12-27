@@ -4,6 +4,7 @@ import {
   screen,
   cleanup,
   fireEvent,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -411,48 +412,101 @@ describe("DataTable (table behavior)", () => {
     expect(rowBoxes().some((b) => b.checked)).toBe(false);
   });
 
-  it("advances to the newly appended page after clicking Next on a full last page with hasMoreRows", () => {
+  it("shows truthful page labels and scope note in opt-in serverPaging mode", () => {
     const page1 = [makeRow("r1", "one", 1), makeRow("r2", "two", 2)];
     const page2 = [makeRow("r3", "three", 3)];
-    const onPageChange = vi.fn();
+    const onNext = vi.fn();
+    const onPrevious = vi.fn();
 
     const { rerender } = renderTable(
       <DataTable
         headCells={headCells}
         rows={page1}
-        dataRowsPerPage={2}
-        hasMoreRows={true}
-        onPageChange={onPageChange}
+        serverPaging={{
+          pageIndex: 0,
+          pageCount: 1,
+          hasMore: true,
+          canPrevious: false,
+          canNext: true,
+          rangeStart: 1,
+          rangeEnd: 2,
+          totalLoaded: 2,
+          onPrevious,
+          onNext,
+        }}
       />,
     );
 
-    const next = screen.getByRole("button", { name: "Next" }) as HTMLButtonElement;
-    expect(next.disabled).toBe(false);
+    expect(screen.getByText("Page 1")).toBeDefined();
+    expect(screen.queryByText("Page 1 of 1")).toBeNull();
+    expect(screen.getByText("Showing 1 to 2")).toBeDefined();
+    expect(
+      screen.getByText("Sorting and search apply to this page"),
+    ).toBeDefined();
 
-    fireEvent.click(next);
-    expect(onPageChange).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(onNext).toHaveBeenCalledTimes(1);
 
     rerender(
       <MemoryRouter>
         <DataTable
           headCells={headCells}
-          rows={[...page1, ...page2]}
-          dataRowsPerPage={2}
-          hasMoreRows={false}
-          onPageChange={onPageChange}
+          rows={page2}
+          serverPaging={{
+            pageIndex: 1,
+            pageCount: 2,
+            hasMore: false,
+            canPrevious: true,
+            canNext: false,
+            rangeStart: 3,
+            rangeEnd: 3,
+            totalLoaded: 3,
+            onPrevious,
+            onNext,
+          }}
         />
       </MemoryRouter>,
     );
 
     expect(firstCellText()).toEqual(["three"]);
-    expect(screen.getByText(/Page 2 of 2/)).toBeDefined();
-    expect(onPageChange).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Page 2 of 2")).toBeDefined();
+    expect(screen.getByText("Showing 3 to 3 of 3 results")).toBeDefined();
     expect(
       (screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled,
     ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Previous" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
   });
 
-  it("stays on a partially filled page when Next fetches more rows to extend it", () => {
+  it("hides the page-scope note in serverPaging mode when only one page exists", () => {
+    renderTable(
+      <DataTable
+        headCells={headCells}
+        rows={[makeRow("r1", "one", 1)]}
+        serverPaging={{
+          pageIndex: 0,
+          pageCount: 1,
+          hasMore: false,
+          canPrevious: false,
+          canNext: false,
+          rangeStart: 1,
+          rangeEnd: 1,
+          totalLoaded: 1,
+          onPrevious: vi.fn(),
+          onNext: vi.fn(),
+        }}
+      />,
+    );
+
+    expect(screen.getByText("Page 1 of 1")).toBeDefined();
+    expect(
+      screen.queryByText("Sorting and search apply to this page"),
+    ).toBeNull();
+  });
+
+  it("keeps standard client-side hasMoreRows behavior when serverPaging is omitted", () => {
     const initial = [makeRow("r1", "one", 1)];
     const more = [makeRow("r2", "two", 2), makeRow("r3", "three", 3)];
     const onPageChange = vi.fn();
@@ -482,29 +536,59 @@ describe("DataTable (table behavior)", () => {
       </MemoryRouter>,
     );
 
-    // Row 2 filled the empty slot on page 1, so staying on page 1 avoids skipping it.
     expect(firstCellText()).toEqual(["one", "two"]);
     expect(screen.getByText(/Page 1 of 2/)).toBeDefined();
   });
 
-  it("updates visible page size when dataRowsPerPage changes", () => {
-    const all = [
-      makeRow("r1", "one", 1),
-      makeRow("r2", "two", 2),
+  it("returns to page 1 when sorting from page 2", async () => {
+    renderTable(
+      <DataTable headCells={headCells} rows={rows()} dataRowsPerPage={2} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText(/Page 2 of 2/)).toBeDefined();
+
+    fireEvent.click(screen.getByRole("columnheader", { name: /Name/ }));
+    await waitFor(() => expect(screen.getByText(/Page 1 of 2/)).toBeDefined());
+  });
+
+  it("does not unexpectedly advance to page 2 when rows grow after a failed Next without isLoading", () => {
+    const initial = [makeRow("r1", "one", 1), makeRow("r2", "two", 2)];
+    const revealedByUnfilter = [
+      ...initial,
       makeRow("r3", "three", 3),
     ];
+    const onPageChange = vi.fn();
 
     const { rerender } = renderTable(
-      <DataTable headCells={headCells} rows={all} dataRowsPerPage={2} />,
+      <DataTable
+        headCells={headCells}
+        rows={initial}
+        dataRowsPerPage={2}
+        hasMoreRows={true}
+        isLoading={false}
+        onPageChange={onPageChange}
+      />,
     );
-    expect(bodyRows()).toHaveLength(2);
 
+    // Next fails silently without toggling isLoading (as Endpoint Events does).
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(onPageChange).toHaveBeenCalledTimes(1);
+
+    // Later, a client-side filter is removed, exposing row 3.
     rerender(
       <MemoryRouter>
-        <DataTable headCells={headCells} rows={all} dataRowsPerPage={3} />
+        <DataTable
+          headCells={headCells}
+          rows={revealedByUnfilter}
+          dataRowsPerPage={2}
+          hasMoreRows={true}
+          isLoading={false}
+          onPageChange={onPageChange}
+        />
       </MemoryRouter>,
     );
-    expect(bodyRows()).toHaveLength(3);
-    expect(screen.getByText(/Page 1 of 1/)).toBeDefined();
+
+    expect(screen.getByText(/Page 1 of 2/)).toBeDefined();
   });
 });

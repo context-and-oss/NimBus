@@ -68,6 +68,27 @@ const features = tableFeatures({
 
 type Features = typeof features;
 
+export interface ServerPagingProps {
+  /** 0-based index of the currently displayed server page. */
+  pageIndex: number;
+  /** Number of server pages loaded so far (at least 1). */
+  pageCount: number;
+  /** True while the server still has a continuation token for more pages. */
+  hasMore: boolean;
+  /** True when Previous can move to an earlier cached page. */
+  canPrevious: boolean;
+  /** True when Next can move to a cached page or load the next server page. */
+  canNext: boolean;
+  /** 1-based first row index across loaded pages (0 when current page is empty). */
+  rangeStart: number;
+  /** 1-based last row index across loaded pages. */
+  rangeEnd: number;
+  /** Total rows loaded across all pages (accurate once hasMore is false). */
+  totalLoaded: number;
+  onPrevious: () => void;
+  onNext: () => void;
+}
+
 interface DataTableProps {
   headCells: ITableHeadCell[];
   headActions?: ITableHeadAction[];
@@ -89,6 +110,12 @@ interface DataTableProps {
    * rows below the local page count.
    */
   hasMoreRows?: boolean;
+  /**
+   * Opt-in server-page paging mode: `rows` holds only the current server page,
+   * and Previous/Next delegate to the caller instead of client-side pagination.
+   * When omitted, the table keeps its standard client-side pagination behavior.
+   */
+  serverPaging?: ServerPagingProps;
   /**
    * How per-row actions are presented. "buttons" (default) renders one
    * outline button per action inline; "menu" renders a single "…" trigger on
@@ -120,6 +147,7 @@ export function DataTable({
   count,
   onPageChange,
   hasMoreRows = false,
+  serverPaging,
   rowActions = "buttons",
   endpointIds,
   checkedEndpointIds,
@@ -320,9 +348,7 @@ export function DataTable({
     onGlobalFilterChange: setGlobalFilter,
     globalFilterFn: (row, columnId, filterValue) =>
       globalFilterFn(row.original, filterValue),
-    // Keep the current page when server pagination appends rows at the end;
-    // dataset replacements and search filter changes reset explicitly below.
-    autoResetPageIndex: false,
+    manualPagination: Boolean(serverPaging),
     initialState: {
       pagination: {
         pageIndex: 0,
@@ -331,104 +357,26 @@ export function DataTable({
     },
   });
 
-  // Tracks an explicit Next click on the last full local page while the server
-  // has more rows, so the table advances onto the newly loaded page once rows
-  // append instead of requiring a second Next click.
-  const pendingNextPageRef = useRef<{
-    targetPageIndex: number;
-    sawLoading: boolean;
-  } | null>(null);
-  const skipPrefetchForPageRef = useRef<number | null>(null);
-  const prevPageIndex = useRef(0);
-
-  // Sync pageSize when the caller's rows-per-page selector changes.
-  useEffect(() => {
-    if (table.state.pagination.pageSize !== dataRowsPerPage) {
-      pendingNextPageRef.current = null;
-      skipPrefetchForPageRef.current = null;
-      prevPageIndex.current = 0;
-      table.setPageSize(dataRowsPerPage);
-    }
-  }, [dataRowsPerPage, table]);
-
-  // Reset to page 1 when the dataset is replaced (not appended) or clamp when
-  // filtering shrinks the total page count below the current page.
-  const prevRowsMetaRef = useRef<{ length: number; firstId?: string }>({
-    length: rows.length,
-    firstId: rows[0]?.id,
-  });
-  const pageCount = table.getPageCount();
-  const pageIndex = table.state.pagination.pageIndex;
-
-  useEffect(() => {
-    const prev = prevRowsMetaRef.current;
-    const firstId = rows[0]?.id;
-    const isAppend =
-      prev.length === 0 ||
-      (rows.length >= prev.length && firstId === prev.firstId);
-    prevRowsMetaRef.current = { length: rows.length, firstId };
-
-    if (!isAppend) {
-      pendingNextPageRef.current = null;
-      prevPageIndex.current = 0;
-      if (table.state.pagination.pageIndex !== 0) {
-        table.setPageIndex(0);
-      }
-      return;
-    }
-
-    if (pageCount > 0 && table.state.pagination.pageIndex >= pageCount) {
-      const clamped = pageCount - 1;
-      prevPageIndex.current = clamped;
-      table.setPageIndex(clamped);
-    }
-  }, [rows, pageCount, table]);
-
-  // Complete a pending Next-at-end advance as soon as the new page is available.
-  useEffect(() => {
-    const pending = pendingNextPageRef.current;
-    if (!pending) return;
-
-    if (isLoading) {
-      pending.sawLoading = true;
-      return;
-    }
-
-    if (pending.targetPageIndex < pageCount) {
-      pendingNextPageRef.current = null;
-      // Skip the prefetch effect for this automatic advance so landing on the
-      // newly fetched page does not immediately issue a second server fetch.
-      skipPrefetchForPageRef.current = pending.targetPageIndex;
-      table.setPageIndex(pending.targetPageIndex);
-      return;
-    }
-
-    if (pending.sawLoading || !hasMoreRows) {
-      pendingNextPageRef.current = null;
-    }
-  }, [isLoading, pageCount, hasMoreRows, table]);
-
   // Prefetch the next page when the user actually advances pageIndex. The previous
   // version also fired on `rows.length` changes, which produced a cascade: an initial
   // fetch of `pageSize` rows immediately satisfied the "≤ one page from the end"
   // condition, triggered onPageChange, that appended more rows, which fired the effect
   // again, etc. — so opening a list page issued 2–3 fetches without user input.
+  const prevPageIndex = useRef(0);
+  const pageIndex = table.state.pagination.pageIndex;
   useEffect(() => {
+    if (serverPaging) return;
     if (pageIndex <= prevPageIndex.current) {
       prevPageIndex.current = pageIndex;
       return;
     }
     prevPageIndex.current = pageIndex;
-    if (skipPrefetchForPageRef.current === pageIndex) {
-      skipPrefetchForPageRef.current = null;
-      return;
-    }
     if (!onPageChange) return;
     const pageSize = table.state.pagination.pageSize;
     if (rows.length - pageSize * (pageIndex + 1) <= pageSize) {
       onPageChange();
     }
-  }, [pageIndex, onPageChange, rows.length, table]);
+  }, [pageIndex, onPageChange, rows.length, serverPaging, table]);
 
   const selectedRows = useMemo(() => {
     return rows.filter((r) => rowSelection[r.id]);
@@ -444,12 +392,7 @@ export function DataTable({
               type="text"
               placeholder="Search..."
               value={globalFilter}
-              onChange={(e) => {
-                pendingNextPageRef.current = null;
-                prevPageIndex.current = 0;
-                setGlobalFilter(e.target.value);
-                table.setPageIndex(0);
-              }}
+              onChange={(e) => setGlobalFilter(e.target.value)}
               leftElement={
                 <svg
                   className="w-4 h-4"
@@ -467,13 +410,18 @@ export function DataTable({
               }
             />
           </div>
-          {endpointIds && checked && (
+          {endpointIds && checked ? (
             <EndpointFilter
               endpointIds={endpointIds}
               checkedEndpointIds={checkedEndpointIds}
               checked={checked}
             />
-          )}
+          ) : serverPaging &&
+            (serverPaging.hasMore || serverPaging.pageCount > 1) ? (
+            <span className="text-xs text-muted-foreground">
+              Sorting and search apply to this page
+            </span>
+          ) : null}
         </div>
       )}
 
@@ -555,66 +503,81 @@ export function DataTable({
       {/* Pagination */}
       <div className="flex items-center justify-between px-4 py-3 border-t border-border">
         <div className="text-sm text-muted-foreground">
-          {table.getFilteredRowModel().rows.length > 0 && (
-            <>
-              Showing{" "}
-              {table.state.pagination.pageIndex *
-                table.state.pagination.pageSize +
-                1}{" "}
-              to{" "}
-              {Math.min(
-                (table.state.pagination.pageIndex + 1) *
-                  table.state.pagination.pageSize,
-                table.getFilteredRowModel().rows.length,
-              )}{" "}
-              of {count ?? table.getFilteredRowModel().rows.length} results
-            </>
-          )}
+          {table.getFilteredRowModel().rows.length > 0 &&
+            (serverPaging ? (
+              globalFilter.trim().length > 0 ? (
+                <>
+                  Showing {table.getFilteredRowModel().rows.length} matching of{" "}
+                  {rows.length} on this page
+                </>
+              ) : serverPaging.hasMore ? (
+                <>
+                  Showing {serverPaging.rangeStart} to {serverPaging.rangeEnd}
+                </>
+              ) : (
+                <>
+                  Showing {serverPaging.rangeStart} to {serverPaging.rangeEnd}{" "}
+                  of {serverPaging.totalLoaded} results
+                </>
+              )
+            ) : (
+              <>
+                Showing{" "}
+                {table.state.pagination.pageIndex *
+                  table.state.pagination.pageSize +
+                  1}{" "}
+                to{" "}
+                {Math.min(
+                  (table.state.pagination.pageIndex + 1) *
+                    table.state.pagination.pageSize,
+                  table.getFilteredRowModel().rows.length,
+                )}{" "}
+                of {count ?? table.getFilteredRowModel().rows.length} results
+              </>
+            ))}
         </div>
         <div className="flex items-center gap-2">
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              pendingNextPageRef.current = null;
-              table.previousPage();
-            }}
-            disabled={!table.getCanPreviousPage()}
+            onClick={() =>
+              serverPaging ? serverPaging.onPrevious() : table.previousPage()
+            }
+            disabled={
+              serverPaging
+                ? !serverPaging.canPrevious || isLoading
+                : !table.getCanPreviousPage()
+            }
           >
             Previous
           </Button>
           <span className="text-sm text-muted-foreground">
-            Page {table.state.pagination.pageIndex + 1} of{" "}
-            {table.getPageCount()}
+            {serverPaging
+              ? serverPaging.hasMore
+                ? `Page ${serverPaging.pageIndex + 1}`
+                : `Page ${serverPaging.pageIndex + 1} of ${serverPaging.pageCount}`
+              : `Page ${table.state.pagination.pageIndex + 1} of ${table.getPageCount()}`}
           </span>
           <Button
             variant="outline"
             size="sm"
             onClick={() => {
-              if (table.getCanNextPage()) {
-                pendingNextPageRef.current = null;
+              if (serverPaging) {
+                serverPaging.onNext();
+              } else if (table.getCanNextPage()) {
                 table.nextPage();
               } else {
                 // Last local page but the server has more — fetch the next
-                // server page. When the current page is already full, advance
-                // onto the newly appended page automatically; when the current
-                // page is partially filled (e.g. thinned by a client filter),
-                // stay on it so appended rows extending it remain visible.
-                const currentSize = table.state.pagination.pageSize;
-                const currentIndex = table.state.pagination.pageIndex;
-                const filteredCount = table.getFilteredRowModel().rows.length;
-                if (filteredCount >= (currentIndex + 1) * currentSize) {
-                  pendingNextPageRef.current = {
-                    targetPageIndex: currentIndex + 1,
-                    sawLoading: isLoading,
-                  };
-                } else {
-                  pendingNextPageRef.current = null;
-                }
+                // server page; the appended rows extend the current page (or
+                // create the next one).
                 onPageChange?.();
               }
             }}
-            disabled={!table.getCanNextPage() && !hasMoreRows}
+            disabled={
+              serverPaging
+                ? !serverPaging.canNext || isLoading
+                : !table.getCanNextPage() && !hasMoreRows
+            }
           >
             Next
           </Button>

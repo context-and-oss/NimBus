@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useCallback, useMemo } from "react";
 import * as api from "api-client";
 import { formatMoment } from "functions/endpoint.functions";
 import DataTable, { ITableRow, ITableHeadCell } from "components/data-table";
@@ -14,6 +14,7 @@ import AuditFilterBar, {
   toAuditSearchFilter,
 } from "components/audits/audit-filter-bar";
 import { useUrlFilters } from "hooks/use-url-filters";
+import { useServerPagedList } from "hooks/use-server-paged-list";
 import { formatAuditType } from "functions/audit.functions";
 
 enum Column {
@@ -156,69 +157,37 @@ export default function AuditsList() {
   const { applied, applyFilters, resetFilters } =
     useUrlFilters<AuditFilterValues>(EMPTY_AUDIT_FILTER);
 
-  const [audits, setAudits] = useState<api.AuditEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [continuationToken, setContinuationToken] = useState<
-    string | undefined
-  >(undefined);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
   const apiFilter = useMemo(() => toAuditSearchFilter(applied), [applied]);
 
-  // Bumped on every fetch. A late (out-of-order) response only commits when its
-  // ticket is still the latest, so a slow older fetch can't overwrite a newer one.
-  const fetchTicket = useRef(0);
+  const fetchPage = useCallback(
+    async (continuationToken: string | undefined, size: number) => {
+      const client = new api.Client(api.CookieAuth());
+      const request = new api.AuditSearchRequest();
+      request.filter = apiFilter;
+      request.continuationToken = continuationToken;
+      request.maxItemCount = size;
 
-  const fetchAudits = useCallback(
-    async (
-      filter: api.AuditSearchFilter,
-      size: number,
-      token?: string,
-      append = false,
-    ) => {
-      const ticket = ++fetchTicket.current;
-      setLoading(true);
-      try {
-        const client = new api.Client(api.CookieAuth());
-        const request = new api.AuditSearchRequest();
-        request.filter = filter;
-        request.continuationToken = token;
-        request.maxItemCount = size;
-
-        const response = await client.postAuditsSearch(request);
-        const newAudits = response.audits ?? [];
-
-        if (ticket === fetchTicket.current) {
-          if (append) {
-            setAudits((prev) => [...prev, ...newAudits]);
-          } else {
-            setAudits(newAudits);
-          }
-          setContinuationToken(response.continuationToken ?? undefined);
-        }
-      } catch (err) {
-        if (ticket === fetchTicket.current) {
-          console.error("Failed to fetch audits", err);
-        }
-      } finally {
-        if (ticket === fetchTicket.current) {
-          setLoading(false);
-        }
-      }
+      const response = await client.postAuditsSearch(request);
+      return {
+        items: response.audits ?? [],
+        continuationToken: response.continuationToken ?? undefined,
+      };
     },
-    [],
+    [apiFilter],
   );
 
-  useEffect(() => {
-    setContinuationToken(undefined);
-    fetchAudits(apiFilter, pageSize);
-  }, [apiFilter, pageSize, fetchAudits]);
-
-  const handlePageChange = useCallback(() => {
-    if (continuationToken && !loading) {
-      fetchAudits(apiFilter, pageSize, continuationToken, true);
-    }
-  }, [continuationToken, loading, fetchAudits, apiFilter, pageSize]);
+  const {
+    items: audits,
+    loading,
+    error,
+    serverPaging,
+  } = useServerPagedList({
+    pageSize,
+    fetchPage,
+    errorMessage: "Failed to load audit entries. Try again.",
+  });
 
   const rows = useMemo(() => audits.map(mapAuditToRow), [audits]);
 
@@ -254,6 +223,14 @@ export default function AuditsList() {
             ))}
           </select>
         </div>
+        {error && (
+          <div
+            role="alert"
+            className="mb-2 bg-status-danger-50 border border-status-danger/30 dark:bg-red-950/30 dark:border-red-900/60 rounded-nb-md px-4 py-2.5 text-sm text-status-danger-ink dark:text-red-200"
+          >
+            {error}
+          </div>
+        )}
         <DataTable
           headCells={headCells}
           rows={rows}
@@ -263,8 +240,7 @@ export default function AuditsList() {
           order="desc"
           dataRowsPerPage={pageSize}
           count={rows.length}
-          onPageChange={handlePageChange}
-          hasMoreRows={!!continuationToken && !loading}
+          serverPaging={serverPaging}
         />
       </div>
     </Page>

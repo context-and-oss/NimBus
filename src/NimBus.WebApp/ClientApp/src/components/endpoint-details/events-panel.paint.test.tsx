@@ -660,4 +660,45 @@ describe("EventsPanel filter pills", () => {
 
     await waitFor(() => expect(lastFilter().payload).toBeUndefined());
   });
+
+  it("stays on page 1 when turning off Hide reported after a failed Next fetch", async () => {
+    window.sessionStorage.clear();
+    const events = Array.from({ length: 22 }, (_, i) =>
+      Object.assign(new api.Event(), {
+        eventId: `evt-${String(i + 1).padStart(2, "0")}`,
+        sessionId: `sess-${i + 1}`,
+        eventTypeId: `OrderEvent${i + 1}`,
+        lastMessageId: `msg-${i + 1}`,
+        resolutionStatus: api.ResolutionStatus.Failed,
+        isReported: i >= 20,
+      }),
+    );
+    getByFilterMock
+      .mockResolvedValueOnce({
+        events,
+        continuationToken: "ep-tok-2",
+      })
+      .mockRejectedValueOnce(new Error("transient network error"));
+
+    renderPanel();
+    await waitFor(() => expect(screen.getByText("OrderEvent1")).toBeTruthy());
+
+    // Hide the 2 reported rows so exactly 20 rows (1 full page) remain visible.
+    fireEvent.click(screen.getByRole("button", { name: "Add filter" }));
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Hide reported events" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/Page 1 of 1/)).toBeDefined());
+
+    // Clicking Next attempts a server fetch that fails without toggling isLoading.
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(getByFilterMock).toHaveBeenCalledTimes(2));
+
+    // Remove Reported pill -> 22 rows are now visible (2 local pages), must stay on Page 1.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove Reported" }),
+    );
+    await waitFor(() => expect(screen.getByText(/Page 1 of 2/)).toBeDefined());
+  });
 });
