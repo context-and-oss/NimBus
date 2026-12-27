@@ -115,8 +115,9 @@ public static class StaleWriteGuard
     /// a deferred replay redelivered after its handler and inbox record committed would otherwise
     /// turn the replay's Completed outcome into Skipped, and a late duplicate
     /// would replace an operator's skip, or a Failed row whose successful retry is still being
-    /// recorded. It still lands on a row that isn't settled. Providers read the current row
-    /// when evaluating it.
+    /// recorded. It still lands on a row that isn't settled unless its message id has already
+    /// been applied (an already-applied terminal response id is refused even on a non-settled
+    /// row such as Pending). Providers read the current row when evaluating it.
     /// </summary>
     public static bool IsDuplicateSkip(UnresolvedEvent incoming)
     {

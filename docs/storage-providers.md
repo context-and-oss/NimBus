@@ -157,9 +157,10 @@ terminal-write rules apply alongside identity tracking:
   a settled row;
 - an automatic retry resolution (`ResolutionResponse` with `RetryCount > 0` and
   `OriginatingFrom == "Retry"`) never replaces any non-duplicate `Skipped` row
-  (operator skip, classifier discard, or deferred skip), while `DuplicateDetected`
-  skips, operator resubmissions, and genuine retry resolutions over `DeadLettered`
-  still apply.
+  (operator skip, classifier discard, or deferred skip). A row skipped as
+  `DuplicateDetected` can still be replaced by an automatic retry's resolution, and
+  operator resubmissions and genuine retry resolutions over `DeadLettered` are
+  accepted as before.
 
 [ADR-019](adr/019-terminal-response-stale-write-guard.md) records why the guard is
 built this way.
