@@ -335,6 +335,8 @@ public class ResponseService : IResponseService
             // The replay gets a fresh MessageId; carry the source's so the inbox can check and
             // record it (see InboxDuplicateDetector).
             InboxMessageId = messageContext.GetSourceMessageIdOrDefault(),
+            ReplyTo = messageContext.ReplyTo,
+            ReplyToSessionId = messageContext.ReplyToSessionId,
         };
 
         var endpoint = messageContext.To;

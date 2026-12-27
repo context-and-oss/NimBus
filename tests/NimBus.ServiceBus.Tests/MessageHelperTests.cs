@@ -186,4 +186,30 @@ public class MessageHelperTests
         Assert.AreEqual("session-42", result.ApplicationProperties[UserPropertyName.OriginalSessionId.ToString()]);
         Assert.AreEqual(7, result.ApplicationProperties[UserPropertyName.DeferralSequence.ToString()]);
     }
+
+    [TestMethod]
+    [DataRow("RequesterEndpoint", "reply-session-9")]
+    [DataRow(null, null)]
+    public void CreateDeferredMessage_CopiesReplyToAndReplyToSessionId(string? replyTo, string? replyToSessionId)
+    {
+        var message = new Message
+        {
+            To = Constants.DeferredSubscriptionName,
+            SessionId = "ignored-session",
+            CorrelationId = "correlation-1",
+            EventId = "event-1",
+            MessageType = MessageType.EventRequest,
+            ReplyTo = replyTo,
+            ReplyToSessionId = replyToSessionId,
+            MessageContent = new MessageContent
+            {
+                EventContent = new EventContent { EventTypeId = "GetOrderStatus", EventJson = "{}" },
+            },
+        };
+
+        var result = MessageHelper.CreateDeferredMessage(message, "session-42", 1);
+
+        Assert.AreEqual(replyTo, result.ReplyTo);
+        Assert.AreEqual(replyToSessionId, result.ReplyToSessionId);
+    }
 }

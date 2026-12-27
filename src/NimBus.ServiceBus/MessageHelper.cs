@@ -188,6 +188,10 @@ public static class MessageHelper
 
         result.CorrelationId = message.CorrelationId;
         result.SessionId = originalSessionId;  // Session-enabled deferred subscription
+        if (!string.IsNullOrEmpty(message.ReplyTo))
+            result.ReplyTo = message.ReplyTo;
+        if (!string.IsNullOrEmpty(message.ReplyToSessionId))
+            result.ReplyToSessionId = message.ReplyToSessionId;
         return result;
     }
 }
