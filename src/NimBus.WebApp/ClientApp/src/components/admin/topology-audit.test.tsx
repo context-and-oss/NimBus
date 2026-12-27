@@ -269,7 +269,7 @@ describe("TopologyAudit topic-switch safety", () => {
     ).toBe("");
   });
 
-  it("does not overwrite endpoint B's audit when endpoint A's cleanup finishes late, toasts A (including partial failure), and marks A's summary row Not audited", async () => {
+  it("does not overwrite endpoint B's audit when endpoint A's cleanup finishes late, toasts A (including partial failure), and leaves the summary unchanged", async () => {
     configMock.mockResolvedValue({
       endpoints: [{ name: "CrmEndpoint" }, { name: "ErpEndpoint" }],
     });
@@ -336,7 +336,7 @@ describe("TopologyAudit topic-switch safety", () => {
     });
 
     // ErpEndpoint's inspector stays untouched, no refresh audit ran for CrmEndpoint,
-    // a toast names CrmEndpoint and the error count, and CrmEndpoint's summary row is Not audited.
+    // a toast names CrmEndpoint and the error count, and the summary row and total stay unchanged.
     expect(screen.getByRole("heading", { name: "erpendpoint" })).toBeDefined();
     expect(screen.queryByRole("heading", { name: "crmendpoint" })).toBeNull();
     expect(
@@ -348,8 +348,13 @@ describe("TopologyAudit topic-switch safety", () => {
         "Removed 1 deprecated item(s) with 1 error(s).",
       ),
     ).toBeDefined();
-    const crmRow = within(summary).getByText("CrmEndpoint").closest("tr")!;
-    expect(within(crmRow).getByText("Not audited")).toBeDefined();
+    expect(
+      screen.getByText("1 of 2 endpoints drift from the catalog."),
+    ).toBeDefined();
+    const crmRow = within(summary)
+      .getByRole("button", { name: "CrmEndpoint" })
+      .closest("tr")!;
+    expect(within(crmRow).getByText("1 deprecated")).toBeDefined();
   });
 
   it("toasts endpoint A's cleanup error without showing it on endpoint B", async () => {

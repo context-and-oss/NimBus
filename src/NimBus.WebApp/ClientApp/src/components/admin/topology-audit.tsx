@@ -243,7 +243,6 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
         const errs = result.errors?.length ?? 0;
         const description = errs > 0 ? `Removed ${deleted} deprecated item(s) with ${errs} error(s).` : `Removed ${deleted} deprecated item(s).`;
         emitToast({ variant: errs > 0 ? "warning" : "success", title: target, description });
-        setAllAudits((rows) => rows?.map((r) => (r.endpoint.toLowerCase() === target.toLowerCase() ? { endpoint: r.endpoint } : r)) ?? null);
         return;
       }
       setCleanupResult(result);
@@ -256,7 +255,7 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
         setAudit(auditResult);
         updateSummaryRow(target, auditResult);
       } finally {
-        if (isShown()) setLoading(false);
+        setLoading(false);
       }
     } catch (err: any) {
       const msg = err.message ?? "Failed to remove deprecated items";
@@ -384,9 +383,7 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
                     <td className="px-4 py-2">
                       {row.error !== undefined ? (
                         <span className="text-status-danger">{row.error}</span>
-                      ) : !row.result ? (
-                        <span className="text-muted-foreground">Not audited</span>
-                      ) : row.result.hasDeprecated ? (
+                      ) : row.result?.hasDeprecated ? (
                         <Badge variant="warning" size="sm">
                           {deprecatedCount(row.result)} deprecated
                         </Badge>
