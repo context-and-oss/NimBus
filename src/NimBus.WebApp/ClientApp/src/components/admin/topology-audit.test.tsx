@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useNavigate, useSearchParams } from "react-router-dom";
 import { ToastProvider } from "components/ui/toast";
 import TopologyAudit from "./topology-audit";
 
@@ -489,5 +490,296 @@ describe("TopologyAudit topic-switch safety", () => {
         })) as HTMLButtonElement
       ).disabled,
     ).toBe(false);
+  });
+
+  describe("completion during topic switch (before B finishes rendering)", () => {
+    // Run the switch under React's real async scheduler (not act's sync flush loop)
+    // so microtasks queued when B's audit starts run before B's passive-effect re-render,
+    // matching production React.
+    async function withoutActBatching(fn: () => Promise<void>) {
+      const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      const prev = env.IS_REACT_ACT_ENVIRONMENT;
+      env.IS_REACT_ACT_ENVIRONMENT = false;
+      try {
+        await fn();
+      } finally {
+        env.IS_REACT_ACT_ENVIRONMENT = prev;
+      }
+    }
+
+    function RoutedDriftHarness() {
+      const [searchParams] = useSearchParams();
+      const navigate = useNavigate();
+      const topic = searchParams.get("topic") || null;
+      const selectTopic = (next: string | null) =>
+        navigate(next ? `/Topology/drift?topic=${encodeURIComponent(next)}` : "/Topology/drift");
+      return (
+        <ToastProvider>
+          <div role="group" aria-label="Topic">
+            <button type="button" onClick={() => selectTopic("CrmEndpoint")}>
+              Chip CrmEndpoint
+            </button>
+            <button type="button" onClick={() => selectTopic("ErpEndpoint")}>
+              Chip ErpEndpoint
+            </button>
+            <button type="button" onClick={() => navigate(-1)}>
+              Browser Back
+            </button>
+          </div>
+          <TopologyAudit endpoint={topic} onEndpointChange={selectTopic} />
+        </ToastProvider>
+      );
+    }
+
+    it.each(["chip", "row", "back"] as const)(
+      "keeps A's post-cleanup refresh off B when it completes during switch via %s",
+      async (via) => {
+        configMock.mockResolvedValue({
+          endpoints: [{ name: "CrmEndpoint" }, { name: "ErpEndpoint" }],
+        });
+
+        let cleanupStarted = false;
+        let resolveRefreshA: ((value: unknown) => void) | undefined;
+        let resolveAuditB: ((value: unknown) => void) | undefined;
+        let switchingToB = false;
+
+        auditMock.mockImplementation((endpoint: string) => {
+          if (endpoint === "CrmEndpoint") {
+            if (cleanupStarted) {
+              return new Promise((resolve) => {
+                resolveRefreshA = resolve;
+              });
+            }
+            return Promise.resolve(drifting("crmendpoint"));
+          }
+          if (switchingToB) {
+            // A's post-cleanup refresh lands right when B's audit starts during the switch.
+            resolveRefreshA?.({
+              topicName: "crmendpoint",
+              hasDeprecated: true,
+              subscriptions: [
+                { name: "crmendpoint-stale-sub", isDeprecated: true, rules: [] },
+              ],
+            });
+            return new Promise((resolve) => {
+              resolveAuditB = resolve;
+            });
+          }
+          return Promise.resolve(inSync("erpendpoint"));
+        });
+
+        removeDeprecatedMock.mockImplementationOnce(async () => {
+          cleanupStarted = true;
+          return {
+            deletedSubscriptions: ["crmendpoint-old-sub"],
+            deletedRules: [],
+            errors: [],
+          };
+        });
+
+        const initialEntries =
+          via === "back"
+            ? ["/Topology/drift?topic=ErpEndpoint", "/Topology/drift?topic=CrmEndpoint"]
+            : via === "row"
+              ? ["/Topology/drift"]
+              : ["/Topology/drift?topic=CrmEndpoint"];
+
+        render(
+          <MemoryRouter initialEntries={initialEntries}>
+            <Routes>
+              <Route path="/Topology/drift" element={<RoutedDriftHarness />} />
+            </Routes>
+          </MemoryRouter>,
+        );
+
+        if (via === "row") {
+          await userEvent.click(await screen.findByRole("button", { name: "Audit all endpoints" }));
+          const summary = await screen.findByRole("table", { name: "Catalog drift by endpoint" });
+          await userEvent.click(within(summary).getByRole("button", { name: "CrmEndpoint" }));
+        }
+
+        // Start cleanup on CrmEndpoint; cleanup resolves immediately and enters post-cleanup refresh.
+        fireEvent.click(await screen.findByRole("button", { name: "Remove Deprecated" }));
+        const dialog = await screen.findByRole("dialog", { name: "Remove Deprecated Topology" });
+        fireEvent.change(within(dialog).getByPlaceholderText("CrmEndpoint"), {
+          target: { value: "CrmEndpoint" },
+        });
+        fireEvent.click(within(dialog).getByRole("button", { name: /Permanently/ }));
+        await waitFor(() => expect(resolveRefreshA).toBeDefined());
+
+        const switchTarget =
+          via === "chip"
+            ? screen.getByRole("button", { name: "Chip ErpEndpoint" })
+            : via === "row"
+              ? within(screen.getByRole("table", { name: "Catalog drift by endpoint" })).getByRole(
+                  "button",
+                  { name: "ErpEndpoint" },
+                )
+              : screen.getByRole("button", { name: "Browser Back" });
+
+        switchingToB = true;
+        await withoutActBatching(async () => {
+          switchTarget.click();
+          await waitFor(() => expect(resolveAuditB).toBeDefined());
+          await new Promise((r) => setTimeout(r, 20));
+        });
+
+        // While B's audit is still pending, A's deprecated subscriptions must NOT appear on B.
+        expect(screen.queryByRole("heading", { name: "crmendpoint" })).toBeNull();
+        expect(screen.queryByText("crmendpoint-stale-sub")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Remove Deprecated" })).toBeNull();
+
+        await act(async () => {
+          resolveAuditB?.(inSync("erpendpoint"));
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(await screen.findByRole("heading", { name: "erpendpoint" })).toBeDefined();
+      },
+    );
+
+    it.each(["chip", "row", "back"] as const)(
+      "toasts A's cleanup success instead of refreshing A onto B when cleanup settles during switch via %s",
+      async (via) => {
+        configMock.mockResolvedValue({
+          endpoints: [{ name: "CrmEndpoint" }, { name: "ErpEndpoint" }],
+        });
+
+        let resolveCleanupA: ((value: unknown) => void) | undefined;
+        let resolveAuditB: ((value: unknown) => void) | undefined;
+        let switchingToB = false;
+
+        auditMock.mockImplementation((endpoint: string) => {
+          if (endpoint === "CrmEndpoint") return Promise.resolve(drifting("crmendpoint"));
+          if (switchingToB) {
+            resolveCleanupA?.({
+              deletedSubscriptions: ["crmendpoint-old-sub"],
+              deletedRules: [],
+              errors: [],
+            });
+            return new Promise((resolve) => {
+              resolveAuditB = resolve;
+            });
+          }
+          return Promise.resolve(inSync("erpendpoint"));
+        });
+
+        removeDeprecatedMock.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveCleanupA = resolve;
+            }),
+        );
+
+        const initialEntries =
+          via === "back"
+            ? ["/Topology/drift?topic=ErpEndpoint", "/Topology/drift?topic=CrmEndpoint"]
+            : via === "row"
+              ? ["/Topology/drift"]
+              : ["/Topology/drift?topic=CrmEndpoint"];
+
+        render(
+          <MemoryRouter initialEntries={initialEntries}>
+            <Routes>
+              <Route path="/Topology/drift" element={<RoutedDriftHarness />} />
+            </Routes>
+          </MemoryRouter>,
+        );
+
+        if (via === "row") {
+          await userEvent.click(await screen.findByRole("button", { name: "Audit all endpoints" }));
+          const summary = await screen.findByRole("table", { name: "Catalog drift by endpoint" });
+          await userEvent.click(within(summary).getByRole("button", { name: "CrmEndpoint" }));
+        }
+
+        fireEvent.click(await screen.findByRole("button", { name: "Remove Deprecated" }));
+        const dialog = await screen.findByRole("dialog", { name: "Remove Deprecated Topology" });
+        fireEvent.change(within(dialog).getByPlaceholderText("CrmEndpoint"), {
+          target: { value: "CrmEndpoint" },
+        });
+        fireEvent.click(within(dialog).getByRole("button", { name: /Permanently/ }));
+        await waitFor(() => expect(resolveCleanupA).toBeDefined());
+
+        const crmAuditsBeforeSwitch = auditMock.mock.calls.filter(([ep]) => ep === "CrmEndpoint").length;
+        const switchTarget =
+          via === "chip"
+            ? screen.getByRole("button", { name: "Chip ErpEndpoint" })
+            : via === "row"
+              ? within(screen.getByRole("table", { name: "Catalog drift by endpoint" })).getByRole(
+                  "button",
+                  { name: "ErpEndpoint" },
+                )
+              : screen.getByRole("button", { name: "Browser Back" });
+
+        switchingToB = true;
+        await withoutActBatching(async () => {
+          switchTarget.click();
+          await waitFor(() => expect(resolveAuditB).toBeDefined());
+          await new Promise((r) => setTimeout(r, 20));
+        });
+
+        // Cleanup settled during switch to B: must toast A, not write cleanupResult or re-audit A on B.
+        expect(await screen.findByText("Removed 1 deprecated item(s).")).toBeDefined();
+        expect(auditMock.mock.calls.filter(([ep]) => ep === "CrmEndpoint").length).toBe(crmAuditsBeforeSwitch);
+        expect(screen.queryByRole("heading", { name: "crmendpoint" })).toBeNull();
+      },
+    );
+
+    it("toasts A's cleanup error instead of showing it on B when cleanup rejects during switch", async () => {
+      configMock.mockResolvedValue({
+        endpoints: [{ name: "CrmEndpoint" }, { name: "ErpEndpoint" }],
+      });
+
+      let rejectCleanupA: ((err: Error) => void) | undefined;
+      let resolveAuditB: ((value: unknown) => void) | undefined;
+      let switchingToB = false;
+
+      auditMock.mockImplementation((endpoint: string) => {
+        if (endpoint === "CrmEndpoint") return Promise.resolve(drifting("crmendpoint"));
+        if (switchingToB) {
+          rejectCleanupA?.(new Error("Service Bus timeout during switch"));
+          return new Promise((resolve) => {
+            resolveAuditB = resolve;
+          });
+        }
+        return Promise.resolve(inSync("erpendpoint"));
+      });
+
+      removeDeprecatedMock.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectCleanupA = reject;
+          }),
+      );
+
+      render(
+        <MemoryRouter initialEntries={["/Topology/drift?topic=CrmEndpoint"]}>
+          <Routes>
+            <Route path="/Topology/drift" element={<RoutedDriftHarness />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(await screen.findByRole("button", { name: "Remove Deprecated" }));
+      const dialog = await screen.findByRole("dialog", { name: "Remove Deprecated Topology" });
+      fireEvent.change(within(dialog).getByPlaceholderText("CrmEndpoint"), {
+        target: { value: "CrmEndpoint" },
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: /Permanently/ }));
+      await waitFor(() => expect(rejectCleanupA).toBeDefined());
+
+      const switchTarget = screen.getByRole("button", { name: "Chip ErpEndpoint" });
+      switchingToB = true;
+      await withoutActBatching(async () => {
+        switchTarget.click();
+        await waitFor(() => expect(resolveAuditB).toBeDefined());
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      // Must surface as a toast naming CrmEndpoint, not an inline error banner on ErpEndpoint.
+      expect(await screen.findByText("CrmEndpoint")).toBeDefined();
+      expect(screen.getByText("Service Bus timeout during switch")).toBeDefined();
+      expect(document.querySelector(".bg-red-50")).toBeNull();
+    });
   });
 });

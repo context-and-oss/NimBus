@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as api from "api-client";
 import { Inspector, InspectorBlock, InspectorPortal } from "components/workspace/workspace";
 import {
@@ -89,7 +89,9 @@ export default function TopologyAudit({ endpoint, onEndpointChange, onDriftCount
   const [auditingAll, setAuditingAll] = useState(false);
   const activeEndpoint = selectedEndpoint[0] ?? null;
   const selectedEndpointRef = useRef<string | null>(null);
-  selectedEndpointRef.current = activeEndpoint;
+  useLayoutEffect(() => {
+    selectedEndpointRef.current = controlled ? (endpoint ?? null) : activeEndpoint;
+  }, [controlled, endpoint, activeEndpoint]);
   useEffect(() => setShowConfirm(false), [activeEndpoint]);
 
   useEffect(() => {
