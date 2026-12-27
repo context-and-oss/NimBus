@@ -107,6 +107,9 @@ internal static class TopologyCommands
                     var recreate = recreateSubscriptions.Values.Select(value => value ?? string.Empty).ToList();
                     ServiceBusTopologyProvisioner.ValidateRecreateSubscriptions(recreate);
                     var dnsWait = NetworkSelection.ParseDnsWaitOption(topologyDnsWait.Value());
+                    var providerChoice = target.UsesResourceGroup
+                        ? ParseStorageProvider(storageProvider.Value())
+                        : StorageProviderChoice.Cosmos;
                     var az = deps.CreateAzureCli();
                     var platformFactory = await ResolvePlatformFactoryAsync(
                         topologyAssembly.Value(), topologyPackage.Value(), topologyFeed.Value(), topologyPlatform.Value(), cancellationToken).ConfigureAwait(false);
@@ -135,7 +138,7 @@ internal static class TopologyCommands
                     // because the deployed apps' Entra data-plane tokens cannot create
                     // containers lazily. Connection-string runs have no resource group
                     // to target, and the SQL provider has no per-endpoint containers.
-                    if (target.UsesResourceGroup && ParseStorageProvider(storageProvider.Value()) == StorageProviderChoice.Cosmos)
+                    if (target.UsesResourceGroup && providerChoice == StorageProviderChoice.Cosmos)
                     {
                         await new EndpointContainerProvisioner(az, platformFactory).ApplyAsync(options, cancellationToken).ConfigureAwait(false);
                     }
