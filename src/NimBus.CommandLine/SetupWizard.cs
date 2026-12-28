@@ -92,7 +92,8 @@ internal sealed record SetupWizardDefaults(
     string? ServiceBusNamespaceName = null,
     IReadOnlyList<string>? AdminUserObjectIds = null,
     IReadOnlyList<string>? AdminGroupObjectIds = null,
-    IReadOnlyList<string>? ExtraArguments = null);
+    IReadOnlyList<string>? ExtraArguments = null,
+    string? SqlSku = null);
 
 internal sealed record SetupWizardPlan(
     string SolutionId,
@@ -119,7 +120,8 @@ internal sealed record SetupWizardPlan(
     string? ServiceBusNamespaceName = null,
     IReadOnlyList<string>? AdminUserObjectIds = null,
     IReadOnlyList<string>? AdminGroupObjectIds = null,
-    IReadOnlyList<string>? ExtraArguments = null);
+    IReadOnlyList<string>? ExtraArguments = null,
+    string? SqlSku = null);
 
 /// <summary>
 /// Interactive setup wizard for <c>nb setup</c>. Prompts only for missing choices, validates
