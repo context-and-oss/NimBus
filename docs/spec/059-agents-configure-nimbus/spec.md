@@ -187,8 +187,10 @@ Each result carries `options`, as other tools do (Spec 046):
 
 - `nimbus_get_endpoint_configuration`: per finding, the WebApp page that fixes it, and where
   endpoint setup is switched on for the caller, `nimbus_set_endpoint_ownership` with the
-  `ownershipVersion` for `NoOwner`, `NoContacts`, `NoTicketLink` and `NoRepository`. `NoAlertRules`,
-  `NoSilenceRule` and `HeartbeatOff` point to the WebApp until alert-rule writes exist (§7).
+  `ownershipVersion` for `NoOwner`, `NoContacts`, `NoTicketLink` and `NoRepository`. `NoAlertRules`
+  and `NoSilenceRule` offer `nimbus_create_endpoint_alert_rule` when the caller may manage alert
+  rules, webhooks and at least one `BearerTokens` prefix are configured, and an alert-rule store is
+  available (keeping the WebApp link as fallback); `HeartbeatOff` points to the WebApp.
 - `nimbus_get_topology_drift`: the `nb topology apply` command, and "open a pull request to the
   contracts repository" when the catalog, not the namespace, is what's out of date.
 
@@ -221,21 +223,11 @@ setup are available alongside operational tools.
 
 ## 7. Phase 2: endpoint setup (implemented)
 
-Phase 2 is implemented (see [docs/mcp-server.md](../../mcp-server.md) and
-[ADR-021](../../adr/021-mcp-operator-access-model.md)). In short:
-
-- Seven tools: `nimbus_set_endpoint_ownership` (a partial merge guarded by `ownershipVersion` and
-  atomic conditional metadata writes), `nimbus_subscribe_endpoint_alerts` and
-  `nimbus_unsubscribe_endpoint_alerts` (webhook URLs under a `BearerTokens` prefix only, no secret
-  in or out), `nimbus_list_endpoint_alert_subscriptions`, and `nimbus_create_endpoint_alert_rule` /
-  `nimbus_update_endpoint_alert_rule` / `nimbus_delete_endpoint_alert_rule` (guarded by `ruleVersion`
-  definition hashes and atomic store version checks, with bearer-token webhook targets only).
-- A delegated caller with the `nimbus.setup` scope and endpoint Owner; never a workload or an agent
-  key. One switch, **Set up endpoints** (`McpCapabilitySettings.SetupEndpoints`), off by default.
-- Required audit rows before each write, shared with REST.
-- `nimbus_get_endpoint_configuration` offers `nimbus_create_endpoint_alert_rule` for `NoAlertRules`
-  and `NoSilenceRule` when the caller may manage alert rules and `BearerTokens` prefixes are
-  configured, keeping the WebApp link as fallback.
+Phase 2 is implemented: delegated endpoint Owners with the `nimbus.setup` scope and the opt-in
+**Set up endpoints** switch can manage endpoint ownership, webhook alert subscriptions, and alert
+rules over `/mcp` without secrets crossing MCP. See [docs/mcp-server.md](../../mcp-server.md) for
+the tool reference and [ADR-021](../../adr/021-mcp-operator-access-model.md) for the access,
+destination, audit, and concurrency decisions.
 
 ## 8. Phases 3 to 5
 
@@ -262,8 +254,8 @@ Phase 2 is implemented (see [docs/mcp-server.md](../../mcp-server.md) and
 - **Findings as pressure.** A finding such as `NoSilenceRule` invites an agent to propose a rule on
   every endpoint. Findings are advisory and Phase 1 changes nothing; every later write is a
   delegated call by a person's agent, behind an Owner switch.
-- **Lost updates.** Endpoint metadata and access lists are last-writer-wins today, in the WebApp as
-  well. Phase 1 doesn't make that worse. Endpoint metadata now uses conditional writes; Phase 3 adds
+- **Lost updates.** Endpoint metadata now uses conditional writes; access lists remain
+  last-writer-wins today, in the WebApp as well. Phase 1 doesn't make that worse, and Phase 3 adds
   a revision to access lists before any agent can change them.
 
 ## 10. Decisions (answered by the repo owner, 2026-12-16)

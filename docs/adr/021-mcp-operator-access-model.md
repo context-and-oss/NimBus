@@ -84,47 +84,45 @@ to be something a site Owner can restrict, and switch off in a hurry, without Az
 ## Update — 2026-12-29 — Endpoint setup, secrets, and definition versions
 
 Endpoint configuration for ownership, webhook alert subscriptions, and alert rules was added to `/mcp`
-(`OperatorEndpointSetupTools`, `OperatorAlertRuleTools`) rather than split into a separate MCP server
-or REST-only client tooling, so configuration calls share the WebApp's authorization, validation
-(`EndpointOwnershipEditor`, `EndpointAlertSubscriptionRules`, `AlertRuleEditor`), rate limiting, and
-audit path.
+rather than split into a separate MCP server or REST-only client tooling, so configuration calls share
+the WebApp's authorization, validation, and audit path under MCP's own per-caller mutation limit.
 
-- **One opt-in switch and one delegated scope.** Every endpoint setup tool requires a delegated caller
-  with the `nimbus.setup` scope (with no matching workload app role), endpoint Owner (or site Owner),
-  and the site Owner's **Set up endpoints** switch (`McpCapabilitySettings.SetupEndpoints`, off by
-  default). Unattended workloads and MCP agent keys are refused, and `nimbus_list_endpoint_alert_subscriptions`
-  is hidden alongside the write tools because it exposes webhook addresses restricted to Owners. Access
-  control, MCP policy, agent keys, and deployment webhook settings (`SigningKey`, `BearerTokens`) remain
-  outside MCP.
-- **No secrets over MCP; destination fence for webhooks and mail.** An MCP server cannot enforce a
-  boundary on whether tool arguments or results enter a model's context, whether the caller is a person
-  or a workload. No MCP setup tool derives, returns, or accepts a webhook signing secret, and every
-  webhook URL added or changed over MCP must fall under an administrator-configured
-  `NimBus:Alerts:Webhook:BearerTokens` prefix (`AlertWebhookOptions.CarriesBearerToken`), where the
-  receiver authenticates requests using the sender's Entra bearer token. Mail subscriptions and new
-  mail alert-rule targets stay Web UI only because mail addresses are personal data without an
-  administrator-configured destination fence; editing an alert rule over MCP can preserve existing mail
-  targets by target ID (`{ id }`) without adding or redirecting mail targets.
-- **Required pre-write audit and audit redaction.** Ownership (`UpdateEndpointMetadata`), alert
-  subscription (`AlertSubscriptionCreated`, `AlertSubscriptionDeleted`), and alert rule
-  (`AlertRuleCreated`, `AlertRuleUpdated`, `AlertRuleDeleted`) writes all record a required audit row
-  before persisting, shared across REST and MCP; if the audit write fails, nothing is stored. For
-  subscription creation, the store assigns the subscription ID after the write, so the pre-write audit
-  records the endpoint, type, frequency, event types, channel, reason, and webhook scheme and host
-  without a store-assigned ID (avoiding post-write compensating deletes or cross-provider ID-assignment
-  changes). Audit rows never record full webhook URLs, mail addresses, or secrets.
-- **Definition hashes separate optimistic concurrency from background state writes.** Both ownership
-  (`ownershipVersion` via `EndpointOwnershipEditor.Version`) and alert rules (`ruleVersion` via
-  `AlertRuleEditor.RuleVersion`) expose a `base64url(SHA-256)` hash over the canonical definition
-  rather than the raw store revision. The alert-rule evaluator increments `AlertRule.Version` on every
-  state write, and heartbeat and subscription probes update `EndpointMetadata.Revision`, so exposing
-  raw store revisions would cause routine background updates to reject confirmed edits. Store writes
-  still check the store revision atomically (`EndpointMetadataWriter.TrySaveOwnershipAsync` retries up
-  to 5 times via `IEndpointMetadataStore.TrySetEndpointMetadata`; `OperatorAlertRuleTools` retries up
-  to 3 times via `IAlertRuleStore.TrySaveAlertRuleDefinition` and `DeleteAlertRule`) when only
-  non-definition state changed, and return `[StaleEndpoint]` when the definition itself changed.
+- **One opt-in switch and one delegated scope.** Endpoint setup requires a delegated caller holding
+  `nimbus.setup` (supplementing the existing `nimbus.observe` permission under Entra, with no matching
+  workload app role), endpoint Owner (or site Owner), and the site Owner's **Set up endpoints** switch
+  (off by default). Unattended workloads and MCP agent keys are refused, and listing alert
+  subscriptions is hidden alongside the write tools because it shows webhook addresses restricted to
+  Owners. Access lists, policy summaries, and agent-key summaries are readable over MCP; managing
+  access control, MCP policy, agent keys, and deployment webhook settings (`SigningKey`,
+  `BearerTokens`) stays outside MCP.
+- **No secrets over MCP; destination and frequency fences.** An MCP server cannot enforce whether tool
+  arguments or results enter a model's context, whether the caller is a person or a workload. No setup
+  tool derives, returns, or accepts a webhook signing secret, and every webhook URL added or changed
+  over MCP must fall under an administrator-configured `NimBus:Alerts:Webhook:BearerTokens` prefix so
+  the receiver authenticates delivery with the sender's Entra bearer token; destinations outside those
+  prefixes are refused because a receiver could not verify them without a signing secret. Creating mail
+  subscriptions and adding or redirecting mail alert-rule targets stay Web UI only because mail
+  addresses are personal data with no administrator-configured destination fence; MCP can still list
+  and remove existing mail subscriptions and preserve existing mail rule targets by target ID during an
+  update. Alert subscriptions created over MCP are restricted to the Web UI's fixed frequency set plus
+  `0`, while REST continues to accept any non-negative number of seconds.
+- **Required pre-write audit and target redaction.** Ownership, alert-subscription, and alert-rule
+  writes record a required audit row before persisting, shared across REST and MCP; if the audit write
+  fails, nothing is stored. For subscription creation, the store assigns the subscription ID after the
+  audit and before storing the subscription, so the pre-write audit omits the store-assigned ID rather
+  than introducing post-write compensating deletes or cross-provider ID-assignment changes. Subscription
+  and alert-rule target audits record webhook scheme and host only — omitting mail addresses, secrets,
+  and URL paths or query strings that may carry tokens, since endpoint Readers can read scoped audits.
+  Ownership audits continue to record owner and technical-contact email addresses.
+- **Definition hashes separate optimistic concurrency from background state writes.** Ownership
+  (`ownershipVersion`) and alert rules (`ruleVersion`) expose a `base64url(SHA-256)` hash over the
+  canonical definition rather than the raw store revision. Because the alert-rule evaluator increments
+  an alert rule's store version on state writes and heartbeat or subscription probes update endpoint
+  metadata revisions, exposing raw store revisions would cause routine background updates to reject
+  confirmed edits. Store writes still check the store revision atomically, retrying when only
+  non-definition state changed and returning `[StaleEndpoint]` when the definition itself changed.
 - **Ownership fields consumed by other agents.** Ownership fields such as `adapterMcpUrl`,
   `repositoryUrl`, and `ticketLinkTemplate` direct downstream agent behavior. Changes to those fields
   are governed by the off-by-default **Set up endpoints** switch, delegated endpoint-Owner
   authorization, before-and-after required auditing, and server instructions requiring user
-  confirmation with user-supplied values; no separate host allowlist is enforced on those fields.
+  confirmation with user-supplied values.
