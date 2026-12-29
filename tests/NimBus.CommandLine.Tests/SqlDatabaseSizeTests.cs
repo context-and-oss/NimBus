@@ -46,9 +46,9 @@ public sealed class SqlDatabaseSizeTests
         var dbList = Assert.ContainsSingle(IsDbList, fake.Commands);
         Assert.AreEqual(SqlDeploymentFake.ResourceGroup, SqlDeploymentFake.ValueOf(dbList, "--resource-group"));
         Assert.AreEqual(SqlDeploymentFake.ServerName, SqlDeploymentFake.ValueOf(dbList, "--server"));
-        var dbListQuery = SqlDeploymentFake.ValueOf(dbList, "--query") ?? string.Empty;
-        Assert.DoesNotContain("name==", dbListQuery, StringComparison.Ordinal);
-        Assert.Contains("currentServiceObjectiveName", dbListQuery, StringComparison.Ordinal);
+        Assert.AreEqual(
+            "map(&{name:name, currentServiceObjectiveName:currentServiceObjectiveName}, @)",
+            SqlDeploymentFake.ValueOf(dbList, "--query"));
 
         var core = fake.CoreDeployments.Single();
         Assert.AreNotEqual("false", SqlDeploymentFake.Parameter(core, "deploySqlDatabase"));
@@ -278,7 +278,7 @@ public sealed class SqlDatabaseSizeTests
     }
 
     [TestMethod]
-    public async Task Failed_sql_db_update_fails_command_and_reports_deployment_done_and_size_unchanged()
+    public async Task Failed_sql_db_update_fails_command_and_reports_deployment_done_and_size_unconfirmed()
     {
         var fake = new SqlDeploymentFake().WithEntraOnlyServer().WithExistingDatabase("S3");
         fake.FailWhen = IsDbUpdate;
@@ -570,10 +570,32 @@ public sealed class SqlDatabaseSizeTests
 
         var output = await CaptureOutputAsync(() => fake.Deployer().ApplyAsync(SqlDeploymentFake.Options(), CancellationToken.None));
 
+        var dbList = Assert.ContainsSingle(IsDbList, fake.Commands);
+        Assert.AreEqual(
+            "map(&{name:name, currentServiceObjectiveName:currentServiceObjectiveName}, @)",
+            SqlDeploymentFake.ValueOf(dbList, "--query"));
         var core = fake.CoreDeployments.Single();
         Assert.AreEqual("false", SqlDeploymentFake.Parameter(core, "deploySqlDatabase"));
         Assert.DoesNotContain(IsDbUpdate, fake.Commands);
         Assert.Contains($"Keeping the size of '{SqlDeploymentFake.DatabaseName}' (S3).", output, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task Database_with_leading_space_in_name_does_not_match_MessageDatabase()
+    {
+        var fake = new SqlDeploymentFake().WithEntraOnlyServer();
+        var previousResponder = fake.Cli.Responder!;
+        fake.Cli.Responder = arguments => IsDbList(arguments)
+            ? """[{"name":"master","currentServiceObjectiveName":"System0"},{"name":" MessageDatabase","currentServiceObjectiveName":"S3"}]"""
+            : previousResponder(arguments);
+
+        var output = await CaptureOutputAsync(() => fake.Deployer().ApplyAsync(SqlDeploymentFake.Options(), CancellationToken.None));
+
+        var core = fake.CoreDeployments.Single();
+        Assert.AreNotEqual("false", SqlDeploymentFake.Parameter(core, "deploySqlDatabase"));
+        Assert.IsTrue(SqlDeploymentFake.Parameter(core, "sqlDatabaseSku") is null or "S0");
+        Assert.DoesNotContain(IsDbUpdate, fake.Commands);
+        AssertLineContains(output, SqlDeploymentFake.DatabaseName, "S0");
     }
 
     [TestMethod]
@@ -886,6 +908,30 @@ public sealed class SqlDatabaseSizeTests
         {
             Directory.Delete(tempRoot, recursive: true);
         }
+    }
+
+    [TestMethod]
+    [DataRow(true, null)]
+    [DataRow(false, "S3")]
+    public async Task Missing_core_template_file_stops_before_recording_tags_with_path(
+        bool existingDatabase,
+        string? requestedSku)
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "nimbus-missing-bicep-" + Guid.NewGuid().ToString("N"));
+        var context = new CommandContext(tempRoot);
+        var fake = existingDatabase
+            ? new SqlDeploymentFake().WithEntraOnlyServer().WithExistingDatabase("S3")
+            : new SqlDeploymentFake();
+        var deployer = new InfrastructureDeployer(context, fake.Cli, sql: fake.Database);
+
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
+            deployer.ApplyAsync(SqlDeploymentFake.Options() with { SqlSku = requestedSku }, CancellationToken.None));
+
+        Assert.Contains(context.CoreBicepPath, error.Message, StringComparison.Ordinal);
+        Assert.Contains("nothing was deployed", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.IsEmpty(fake.Deployments);
+        Assert.DoesNotContain(c => c.Contains("tag") && c.Contains("update"), fake.Commands);
+        Assert.DoesNotContain(IsDbUpdate, fake.Commands);
     }
 
     private sealed class RecordingChoicePrompter : ISetupPrompter

@@ -172,7 +172,7 @@ internal static class SqlDatabaseSize
                     }
                 }
 
-                if (string.Equals(nameProperty.GetString()!.Trim(), databaseName, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(nameProperty.GetString()!, databaseName, StringComparison.OrdinalIgnoreCase))
                 {
                     if (matched)
                     {
@@ -202,9 +202,16 @@ internal static class SqlDatabaseSize
             : plan.CreateSku is not null
                 ? "sqlDatabaseSku"
                 : null;
-        if (requiredParameter is null || !File.Exists(coreBicepPath))
+        if (requiredParameter is null)
         {
             return;
+        }
+
+        if (!File.Exists(coreBicepPath))
+        {
+            throw new CommandException(
+                $"The core deployment template '{coreBicepPath}' was not found, so nothing was deployed. " +
+                "Check --repo-root or run outside a partial checkout so nb uses its built-in templates.");
         }
 
         var template = File.ReadAllText(coreBicepPath);

@@ -189,9 +189,11 @@ internal sealed class SqlDeploymentFake
 
     public static NetworkOptions PublicSubnets { get; } = new(ResolverSubnetId: ResolverSubnet, WebAppSubnetId: WebAppSubnet);
 
+    private static readonly Lazy<string> TestTemplateRoot = new(CreateTestTemplateRoot, LazyThreadSafetyMode.ExecutionAndPublication);
+
     public InfrastructureDeployer Deployer(TimeProvider? time = null) =>
         new(
-            new CommandContext(Path.GetTempPath()),
+            new CommandContext(TestTemplateRoot.Value),
             Cli,
             new PrivateEndpointDnsCheck(
                 Cli,
@@ -199,6 +201,20 @@ internal sealed class SqlDeploymentFake
                 (_, _) => Task.CompletedTask),
             Database,
             time ?? TimeProvider.System);
+
+    private static string CreateTestTemplateRoot()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nimbus-sql-fake-templates", Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var corePath = Path.Combine(root, "deploy", "bicep", "deploy.core.bicep");
+        Directory.CreateDirectory(Path.GetDirectoryName(corePath)!);
+        var assembly = typeof(InfrastructureDeployer).Assembly;
+        var resourceName = assembly.GetManifestResourceNames()
+            .Single(name => name.Replace('\\', '/').Equals("deploy/bicep/deploy.core.bicep", StringComparison.OrdinalIgnoreCase));
+        using var stream = assembly.GetManifestResourceStream(resourceName)!;
+        using var file = File.Create(corePath);
+        stream.CopyTo(file);
+        return root;
+    }
 
     public static string? ValueOf(IReadOnlyList<string> arguments, string option)
     {
