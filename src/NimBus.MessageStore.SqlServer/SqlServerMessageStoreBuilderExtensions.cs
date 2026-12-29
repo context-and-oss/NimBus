@@ -15,8 +15,8 @@ namespace NimBus.MessageStore.SqlServer;
 /// <summary>
 /// Provider-aware registration for the SQL Server-backed message store. This is the
 /// single entry point consumers should call when running NimBus with SQL Server.
-/// Registers the four storage contracts (via <see cref="INimBusMessageStore"/>),
-/// the storage-provider marker (consumed by builder validation), capabilities,
+/// Registers the storage contracts (via <see cref="INimBusMessageStore"/> and the
+/// optional store interfaces), the storage-provider marker, capabilities,
 /// the schema initializer hosted service, and a health check.
 /// </summary>
 public static class SqlServerMessageStoreBuilderExtensions

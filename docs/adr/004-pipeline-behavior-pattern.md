@@ -34,3 +34,9 @@ A separate `IMessageLifecycleObserver` interface provides passive observation (O
 - Middleware registered globally — cannot target specific message types (must check `context.MessageType` inside the behavior)
 - No attribute-based middleware (must register in DI)
 - Pipeline adds overhead for each message (minimal — delegate invocation is fast)
+
+## Update — 2026-12-29
+
+`MetricsMiddleware` is no longer present. As of 2026-12-29, the built-in `IMessagePipelineBehavior` implementations are `LoggingMiddleware`, `ValidationMiddleware` (`src/NimBus.Core/Pipeline/`), and `CircuitBreakerRecorderBehavior` (`src/NimBus.Core/CircuitBreaker/`).
+
+Metrics now live in `System.Diagnostics.Metrics` instruments defined in `NimBusMeters` (`src/NimBus.Core/Diagnostics/NimBusMeters.cs`) across six meters as of 2026-12-29 (`NimBus.Publisher`, `NimBus.Consumer`, `NimBus.Outbox`, `NimBus.DeferredProcessor`, `NimBus.Resolver`, and `NimBus.Store`, listed on `NimBusInstrumentation`). Consumer message counters and processing duration (`nimbus.message.received`, `nimbus.message.processed`, `nimbus.message.process.duration`) are recorded outside the middleware pipeline by `NimBusConsumerInstrumentation.RunAsync`, invoked from `ServiceBusAdapter` so every subscriber path emits them regardless of pipeline registration. Publisher, message-store, and gauge instrumentation is wired via `AddNimBusInstrumentation()` in `NimBus.OpenTelemetry`, while outbox, inbox, circuit breaker, deferred processor, resolver, and SQL retention record directly to `NimBusMeters`. See [pipeline-middleware.md](../pipeline-middleware.md).

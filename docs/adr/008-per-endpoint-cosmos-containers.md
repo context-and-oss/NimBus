@@ -39,3 +39,11 @@ would mean dynamic DDL at runtime per endpoint). The SQL provider introduced in
 ADR-010 uses a single-table-per-concern layout with `EndpointId` as a
 discriminator and composite indexes. See `docs/adr/010-pluggable-message-storage.md`
 and `docs/storage-providers.md` for details.
+
+## Update — 2026-12-29
+
+`CosmosDbMessageTrackingStore.PurgeMessages(string endpointId)` deletes the documents in the endpoint container (`SELECT c.id FROM c` with bounded concurrent `DeleteItemAsync`, ignoring `404 NotFound`) instead of calling `DeleteContainerAsync()`. Deleting a container is a Cosmos control-plane operation that Cosmos refuses for Entra ID data-plane tokens (so the WebApp's managed identity cannot run it), and deleting the container would leave cached container handles in other running processes pointing at a container that no longer exists.
+
+Per-endpoint tracking containers are created via `CosmosContainerDefaults.EndpointContainer` with `DefaultTimeToLive = -1` so item-level TTL values take effect.
+
+Beyond `messages` and `audits`, `CosmosContainerDefaults.ReservedContainerIds` (`src/NimBus.MessageStore.CosmosDb/CosmosContainerDefaults.cs`) reserves 16 shared store-owned container IDs as of 2026-12-29: `subscriptions`, `messages`, `audits`, `eventschemas`, `eventreports`, `accesscontrol`, `Metadata`, `inbox`, `settings`, `servicehealth`, `heartbeatuptimedays`, `heartbeatgaps`, `endpointacknowledgements`, `operatoroperations`, `alertrules`, and `approvalrequests`. `CosmosContainerDefaults.EnsureNotReservedEndpointId` rejects endpoint IDs matching any of these names (ordinal comparison).
