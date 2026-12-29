@@ -225,7 +225,7 @@ setup are available alongside operational tools.
 
 Phase 2 is implemented: delegated endpoint Owners with the `nimbus.setup` scope and the opt-in
 **Set up endpoints** switch can manage endpoint ownership, webhook alert subscriptions, and alert
-rules over `/mcp` without secrets crossing MCP. See [docs/mcp-server.md](../../mcp-server.md) for
+rules over `/mcp` without webhook signing secrets crossing MCP. See [docs/mcp-server.md](../../mcp-server.md) for
 the tool reference and [ADR-021](../../adr/021-mcp-operator-access-model.md) for the access,
 destination, audit, and concurrency decisions.
 
