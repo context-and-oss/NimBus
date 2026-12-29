@@ -1,4 +1,7 @@
 using System;
+using System.ComponentModel;
+using System.IO;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Transactions;
@@ -40,7 +43,7 @@ internal static partial class SqlServerExceptionTranslation
         }
         catch (SqlException ex) when (IsTransient(ex))
         {
-            throw Translated(ex, logger);
+            throw Translated(UnwrapReconnectWrapper(ex), logger);
         }
         catch (AuthenticationFailedException ex)
         {
@@ -56,7 +59,7 @@ internal static partial class SqlServerExceptionTranslation
         }
         catch (SqlException ex) when (IsTransient(ex))
         {
-            throw Translated(ex, logger);
+            throw Translated(UnwrapReconnectWrapper(ex), logger);
         }
         catch (AuthenticationFailedException ex)
         {
@@ -65,15 +68,16 @@ internal static partial class SqlServerExceptionTranslation
     }
 
     /// <summary>
-    /// Translates transient failures from <c>SqlConnection.OpenAsync</c>. In addition to the
-    /// query-path rules, translates a pool-exhaustion <see cref="InvalidOperationException"/>
-    /// (which SqlClient throws with no non-localized code) only when the open waited at least
-    /// the connection's connect timeout minus a small margin and no ambient transaction is active.
-    /// Immediate configuration or programming errors stay untranslated.
+    /// Translates transient failures from <c>SqlConnection.OpenAsync</c>. Any fatal-connection
+    /// <see cref="SqlException"/> (Class 20+), <see cref="TimeoutException"/>, and a pool-exhaustion
+    /// <see cref="InvalidOperationException"/> (only when pooling is enabled, the open waited at
+    /// least the connect timeout minus a small margin, and no ambient transaction is active)
+    /// translate to <see cref="StorageProviderTransientException"/>.
     /// </summary>
     public static async Task TranslateOpenAsync(
         Func<Task> action,
         int connectionTimeoutSeconds,
+        bool poolingEnabled = true,
         ILogger? logger = null,
         TimeProvider? timeProvider = null)
     {
@@ -83,52 +87,92 @@ internal static partial class SqlServerExceptionTranslation
         {
             await action().ConfigureAwait(false);
         }
-        catch (SqlException ex) when (IsTransient(ex))
+        catch (SqlException ex) when (IsTransientOnOpen(ex))
         {
-            throw Translated(ex, logger);
+            throw Translated(UnwrapReconnectWrapper(ex), logger);
         }
         catch (AuthenticationFailedException ex)
         {
             throw TranslatedExceptionType(ex, logger);
         }
-        catch (InvalidOperationException ex) when (IsPoolTimeoutCandidate(connectionTimeoutSeconds, clock.GetElapsedTime(started)))
+        catch (TimeoutException ex)
+        {
+            throw TranslatedExceptionType(ex, logger);
+        }
+        catch (InvalidOperationException ex) when (IsPoolTimeoutCandidate(connectionTimeoutSeconds, poolingEnabled, clock.GetElapsedTime(started)))
         {
             throw TranslatedExceptionType(ex, logger);
         }
     }
 
+    // Classification rule: distinguish store unavailability from bad messages or statements.
+    // Failures that affect every message alike (network, DNS, TLS/certificate, proxy, sign-in,
+    // wrong server or port, connection-pool exhaustion) translate so callers reschedule and raise
+    // store-unavailable signals. Failures tied to a specific message or statement (such as 2627,
+    // 547, or SQL statement errors 258/11001 below Class 20) remain untranslated.
     internal static bool IsTransient(SqlException exception) =>
-        exception.Number switch
-        {
-            -2 or      // Command timeout.
-            2 or       // Named Pipes file not found / SNI connection terminated.
+        IsTransientStatementCore(UnwrapReconnectWrapper(exception));
+
+    internal static bool IsTransientOnOpen(SqlException exception)
+    {
+        var effective = UnwrapReconnectWrapper(exception);
+        return effective.Class >= FatalConnectionErrorClass || IsTransientStatementCore(effective);
+    }
+
+    private static bool IsTransientStatementCore(SqlException exception)
+    {
+        if (exception.Number is
+            -2 or      // Command timeout (Class 11).
             20 or      // The instance does not support encryption (seen during failover).
-            35 or      // SNI internal transport/connect exception.
-            40 or      // SNI could not open a connection to SQL Server.
-            53 or      // Network path was not found.
             64 or      // Connection was terminated (network name no longer available).
             121 or     // Semaphore timeout on the transport.
             233 or     // Connection initialization failure.
-            258 or     // SNI wait timeout (refused port or unresponsive host).
             1105 or    // Filegroup full.
-            1205 or    // Deadlock victim.
+            1205 or    // Deadlock victim (Class 13).
             4060 or    // Cannot open database (failover, restore, or missing permission).
             18456 or   // Login failed (rotated credential or removed principal).
             10928 or 10929 or
             40197 or 40501 or 40613 or
             40540 or 40544 or 40549 or 40550 or
             49918 or 49919 or 49920 or
-            10053 or 10054 or 10060 or 10061 or
-            11001 => true, // Host not found (DNS resolution failure).
-            // Client-side SNI/transport errors with no native error code use 0 or -1 at
-            // fatal severity (Class 20); user cancellation and command errors use Class 11.
-            0 or -1 => exception.Class >= FatalConnectionErrorClass,
-            _ => false,
-        };
+            10053 or 10054 or 10060 or 10061)
+        {
+            return true;
+        }
 
-    private static bool IsPoolTimeoutCandidate(int connectionTimeoutSeconds, TimeSpan elapsed)
+        if (exception.Class < FatalConnectionErrorClass)
+        {
+            return false;
+        }
+
+        // Fatal connection severity (Class 20+): SNI/OS connection codes (SQL Server reuses
+        // 258 at Class 15 and 11001 at Class 16 for statement errors, and Number 0 Class 11
+        // for user cancellation) or an underlying transport exception (covers Linux errno
+        // values such as 111 ECONNREFUSED or 104 ECONNRESET).
+        return exception.Number is -1 or 0 or 2 or 35 or 40 or 53 or 258 or 11001
+            || HasTransportInnerException(exception);
+    }
+
+    private static SqlException UnwrapReconnectWrapper(SqlException exception)
     {
-        if (connectionTimeoutSeconds <= 0 || Transaction.Current is not null)
+        // After exhausted reconnects, SqlClient wraps the underlying SqlException in a
+        // Number 0, Class 11 outer SqlException; classify and log based on the inner cause.
+        var current = exception;
+        while (current.Number == 0 && current.Class == 11 && current.InnerException is SqlException inner)
+        {
+            current = inner;
+        }
+
+        return current;
+    }
+
+    private static bool HasTransportInnerException(SqlException exception) =>
+        exception.InnerException is SocketException or Win32Exception
+            or IOException { InnerException: SocketException or Win32Exception };
+
+    private static bool IsPoolTimeoutCandidate(int connectionTimeoutSeconds, bool poolingEnabled, TimeSpan elapsed)
+    {
+        if (!poolingEnabled || connectionTimeoutSeconds <= 0 || Transaction.Current is not null)
         {
             return false;
         }

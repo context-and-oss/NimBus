@@ -1,8 +1,9 @@
 #pragma warning disable CA1707, CA2007
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
 using System.Linq;
-using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -111,6 +112,109 @@ public sealed class SqlServerExceptionTranslationTests
     }
 
     [TestMethod]
+    [DataRow(258, (byte)15)]
+    [DataRow(11001, (byte)16)]
+    [DataRow(53, (byte)16)]
+    [DataRow(40, (byte)16)]
+    [DataRow(35, (byte)16)]
+    [DataRow(2, (byte)16)]
+    public void IsTransient_does_not_classify_new_connection_numbers_below_class_20(int number, byte errorClass)
+    {
+        Assert.IsFalse(SqlServerExceptionTranslation.IsTransient(CreateSqlException(number, "failure", errorClass)));
+    }
+
+    [TestMethod]
+    public void IsTransient_classifies_statement_class_20_with_socket_or_win32_inner_exception()
+    {
+        Assert.IsTrue(SqlServerExceptionTranslation.IsTransient(
+            CreateSqlException(111, Secret, errorClass: 20, innerException: new SocketException(111))));
+        Assert.IsTrue(SqlServerExceptionTranslation.IsTransient(
+            CreateSqlException(111, Secret, errorClass: 20, innerException: new Win32Exception(111))));
+        Assert.IsTrue(SqlServerExceptionTranslation.IsTransient(
+            CreateSqlException(104, Secret, errorClass: 20, innerException: new IOException("reset", new SocketException(104)))));
+        Assert.IsFalse(SqlServerExceptionTranslation.IsTransient(
+            CreateSqlException(111, Secret, errorClass: 16, innerException: new SocketException(111))));
+        Assert.IsFalse(SqlServerExceptionTranslation.IsTransient(
+            CreateSqlException(99999, Secret, errorClass: 20, innerException: null)));
+    }
+
+    [TestMethod]
+    public async Task TranslateOpenAsync_classifies_any_class_20_sql_exception_as_transient()
+    {
+        var logger = new CapturingLogger();
+        var linuxSocketError = CreateSqlException(111, Secret, errorClass: 20);
+
+        var translated = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
+            () => SqlServerExceptionTranslation.TranslateOpenAsync(
+                () => Task.FromException(linuxSocketError),
+                connectionTimeoutSeconds: 15,
+                poolingEnabled: true,
+                logger));
+
+        AssertSanitized(translated);
+        var entry = logger.Entries.Single();
+        Assert.IsTrue(entry.Values.Any(v => Equals(v.Value, 111)));
+        AssertNoSecret(entry);
+
+        var nonFatal = CreateSqlException(2627, Secret, errorClass: 14);
+        var thrown = await Assert.ThrowsExactlyAsync<SqlException>(
+            () => SqlServerExceptionTranslation.TranslateOpenAsync(
+                () => Task.FromException(nonFatal),
+                connectionTimeoutSeconds: 15,
+                poolingEnabled: true,
+                logger));
+        Assert.AreSame(nonFatal, thrown);
+    }
+
+    [TestMethod]
+    public async Task Reconnect_wrapper_number_0_class_11_inherits_inner_sql_exception_classification()
+    {
+        var transientInner = CreateSqlException(64, Secret, errorClass: 20);
+        var transientWrapper = CreateSqlException(0, Secret, errorClass: 11, innerException: transientInner);
+        Assert.IsTrue(SqlServerExceptionTranslation.IsTransient(transientWrapper));
+        AssertSanitized(await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
+            () => SqlServerExceptionTranslation.TranslateAsync(() => Task.FromException(transientWrapper))));
+
+        var openOnlyInner = CreateSqlException(111, Secret, errorClass: 20);
+        var openWrapper = CreateSqlException(0, Secret, errorClass: 11, innerException: openOnlyInner);
+        AssertSanitized(await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
+            () => SqlServerExceptionTranslation.TranslateOpenAsync(
+                () => Task.FromException(openWrapper),
+                connectionTimeoutSeconds: 15)));
+
+        var nonTransientInner = CreateSqlException(2627, Secret, errorClass: 14);
+        var nonTransientWrapper = CreateSqlException(0, Secret, errorClass: 11, innerException: nonTransientInner);
+        Assert.IsFalse(SqlServerExceptionTranslation.IsTransient(nonTransientWrapper));
+        var plainCancel = CreateSqlException(0, Secret, errorClass: 11);
+        Assert.IsFalse(SqlServerExceptionTranslation.IsTransient(plainCancel));
+    }
+
+    [TestMethod]
+    public async Task TranslateOpenAsync_translates_timeout_exception_without_details()
+    {
+        var logger = new CapturingLogger();
+
+        var exception = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
+            () => SqlServerExceptionTranslation.TranslateOpenAsync(
+                () => Task.FromException(new TimeoutException(Secret)),
+                connectionTimeoutSeconds: 15,
+                poolingEnabled: true,
+                logger));
+
+        AssertSanitized(exception);
+        var entry = logger.Entries.Single();
+        Assert.AreEqual(LogLevel.Warning, entry.Level);
+        Assert.IsTrue(entry.Message.Contains(nameof(TimeoutException), StringComparison.Ordinal));
+        AssertNoSecret(entry);
+
+        var queryTimeout = new TimeoutException(Secret);
+        var thrown = await Assert.ThrowsExactlyAsync<TimeoutException>(
+            () => SqlServerExceptionTranslation.TranslateAsync(() => Task.FromException(queryTimeout), logger));
+        Assert.AreSame(queryTimeout, thrown);
+        Assert.AreEqual(1, logger.Entries.Count);
+    }
+
+    [TestMethod]
     [DataRow(0, (byte)20, true)]
     [DataRow(-1, (byte)20, true)]
     [DataRow(0, (byte)11, false)]
@@ -124,10 +228,9 @@ public sealed class SqlServerExceptionTranslationTests
     [TestMethod]
     public async Task StoreMessage_refused_port_translates_to_storage_provider_transient()
     {
-        var port = GetUnusedLoopbackPort();
         var store = new SqlServerMessageStore(Options.Create(new SqlServerMessageStoreOptions
         {
-            ConnectionString = $"Server=tcp:127.0.0.1,{port};Database=master;User Id=sa;Password=secret-password;Connect Timeout=2;Encrypt=False;Pooling=False;",
+            ConnectionString = "Server=tcp:127.0.0.1,1;Database=master;User Id=sa;Password=secret-password;Connect Timeout=2;Encrypt=False;Pooling=False;",
         }));
 
         var exception = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
@@ -225,6 +328,7 @@ public sealed class SqlServerExceptionTranslationTests
                     return Task.FromException(new InvalidOperationException(Secret));
                 },
                 connectionTimeoutSeconds: 15,
+                poolingEnabled: true,
                 logger,
                 clock));
 
@@ -236,13 +340,15 @@ public sealed class SqlServerExceptionTranslationTests
     }
 
     [TestMethod]
-    [DataRow(15, 0)]
-    [DataRow(15, 13000)]
-    [DataRow(1, 0)]
-    [DataRow(0, 15000)]
-    public async Task TranslateOpenAsync_does_not_translate_immediate_or_unbounded_invalid_operation(
+    [DataRow(15, 0, true)]
+    [DataRow(15, 13000, true)]
+    [DataRow(1, 0, true)]
+    [DataRow(0, 15000, true)]
+    [DataRow(15, 15000, false)]
+    public async Task TranslateOpenAsync_does_not_translate_immediate_unbounded_or_unpooled_invalid_operation(
         int connectionTimeoutSeconds,
-        int elapsedMs)
+        int elapsedMs,
+        bool poolingEnabled)
     {
         var clock = new FakeTimeProvider();
         var logger = new CapturingLogger();
@@ -256,11 +362,22 @@ public sealed class SqlServerExceptionTranslationTests
                     return Task.FromException(failure);
                 },
                 connectionTimeoutSeconds,
+                poolingEnabled,
                 logger,
                 clock));
 
         Assert.AreSame(failure, thrown);
         Assert.AreEqual(0, logger.Entries.Count);
+    }
+
+    [TestMethod]
+    [DataRow("Server=tcp:127.0.0.1,1;Database=master;", true)]
+    [DataRow("Server=tcp:127.0.0.1,1;Database=master;Pooling=True;", true)]
+    [DataRow("Server=tcp:127.0.0.1,1;Database=master;Pooling=False;", false)]
+    [DataRow("", false)]
+    public void ParsePoolingEnabled_reads_pooling_setting_from_connection_string(string connectionString, bool expected)
+    {
+        Assert.AreEqual(expected, SqlServerMessageStore.ParsePoolingEnabled(connectionString));
     }
 
     [TestMethod]
@@ -279,6 +396,7 @@ public sealed class SqlServerExceptionTranslationTests
                     return Task.FromException(failure);
                 },
                 connectionTimeoutSeconds: 15,
+                poolingEnabled: true,
                 logger,
                 clock));
 
@@ -353,15 +471,6 @@ public sealed class SqlServerExceptionTranslationTests
                 state as IReadOnlyList<KeyValuePair<string, object?>> ?? Array.Empty<KeyValuePair<string, object?>>()));
     }
 
-    private static int GetUnusedLoopbackPort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
-
     private static MessageEntity CreateMessageEntity() => new()
     {
         EventId = "evt-1",
@@ -376,7 +485,7 @@ public sealed class SqlServerExceptionTranslationTests
         MessageContent = new MessageContent(),
     };
 
-    internal static SqlException CreateSqlException(int number, string message, byte errorClass = 0)
+    internal static SqlException CreateSqlException(int number, string message, byte errorClass = 0, Exception? innerException = null)
     {
         var error = (SqlError)Activator.CreateInstance(
             typeof(SqlError),
@@ -394,7 +503,7 @@ public sealed class SqlServerExceptionTranslationTests
             typeof(SqlException),
             BindingFlags.Instance | BindingFlags.NonPublic,
             binder: null,
-            args: new object?[] { message, errors, null, Guid.NewGuid() },
+            args: new object?[] { message, errors, innerException, Guid.NewGuid() },
             culture: null)!;
     }
 }

@@ -1,7 +1,9 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Azure.Identity;
@@ -21,6 +23,11 @@ internal static partial class CosmosExceptionTranslation
 {
     private const string TransientFailureMessage = "Cosmos DB message store is temporarily unavailable.";
 
+    // Classification rule: distinguish store unavailability from bad messages or requests.
+    // Failures that affect every message alike (network, DNS, TLS/certificate, proxy, sign-in,
+    // wrong host or port, client timeouts) translate so callers reschedule and raise
+    // store-unavailable signals. Failures tied to a specific request or document (400, 404, 409,
+    // 412, 413, etc.) remain untranslated.
     internal static bool IsTransient(CosmosException exception) =>
         IsTransientStatusCode(exception.StatusCode);
 
@@ -111,6 +118,10 @@ internal static partial class CosmosExceptionTranslation
         {
             throw TranslateClientFailure(ex, logger, operation);
         }
+        catch (AggregateException ex) when (IsTransientAggregate(ex, includeNonCallerCancellation: false, CancellationToken.None))
+        {
+            throw TranslateAggregateFailure(ex, logger, operation);
+        }
     }
 
     public static async Task<T> TranslateTransientAsync<T>(
@@ -144,6 +155,15 @@ internal static partial class CosmosExceptionTranslation
         {
             throw TranslateClientFailure(ex, logger, operation);
         }
+        catch (AggregateException ex) when (TryGetCallerCancellation(ex, cancellationToken, out var callerCancellation))
+        {
+            ExceptionDispatchInfo.Capture(callerCancellation).Throw();
+            throw;
+        }
+        catch (AggregateException ex) when (IsTransientAggregate(ex, includeNonCallerCancellation: true, cancellationToken))
+        {
+            throw TranslateAggregateFailure(ex, logger, operation);
+        }
     }
 
     public static async Task TranslateTransientAsync(
@@ -176,6 +196,15 @@ internal static partial class CosmosExceptionTranslation
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             throw TranslateClientFailure(ex, logger, operation);
+        }
+        catch (AggregateException ex) when (TryGetCallerCancellation(ex, cancellationToken, out var callerCancellation))
+        {
+            ExceptionDispatchInfo.Capture(callerCancellation).Throw();
+            throw;
+        }
+        catch (AggregateException ex) when (IsTransientAggregate(ex, includeNonCallerCancellation: true, cancellationToken))
+        {
+            throw TranslateAggregateFailure(ex, logger, operation);
         }
     }
 
@@ -250,6 +279,15 @@ internal static partial class CosmosExceptionTranslation
         {
             throw TranslateClientFailure(ex, logger, operation);
         }
+        catch (AggregateException ex) when (TryGetCallerCancellation(ex, cancellationToken, out var callerCancellation))
+        {
+            ExceptionDispatchInfo.Capture(callerCancellation).Throw();
+            throw;
+        }
+        catch (AggregateException ex) when (IsTransientAggregate(ex, includeNonCallerCancellation: true, cancellationToken))
+        {
+            throw TranslateAggregateFailure(ex, logger, operation);
+        }
     }
 
     public static async Task TranslateAsync(
@@ -288,7 +326,74 @@ internal static partial class CosmosExceptionTranslation
         {
             throw TranslateClientFailure(ex, logger, operation);
         }
+        catch (AggregateException ex) when (TryGetCallerCancellation(ex, cancellationToken, out var callerCancellation))
+        {
+            ExceptionDispatchInfo.Capture(callerCancellation).Throw();
+            throw;
+        }
+        catch (AggregateException ex) when (IsTransientAggregate(ex, includeNonCallerCancellation: true, cancellationToken))
+        {
+            throw TranslateAggregateFailure(ex, logger, operation);
+        }
     }
+
+    private static bool TryGetCallerCancellation(
+        AggregateException exception,
+        CancellationToken cancellationToken,
+        [NotNullWhen(true)] out OperationCanceledException? callerCancellation)
+    {
+        callerCancellation = null;
+        if (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        foreach (var inner in exception.Flatten().InnerExceptions)
+        {
+            if (inner is OperationCanceledException oce)
+            {
+                callerCancellation = oce;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsTransientAggregate(
+        AggregateException exception,
+        bool includeNonCallerCancellation,
+        CancellationToken cancellationToken)
+    {
+        var innerExceptions = exception.Flatten().InnerExceptions;
+        if (innerExceptions.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var inner in innerExceptions)
+        {
+            if (!IsTransientInner(inner, includeNonCallerCancellation, cancellationToken))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsTransientInner(
+        Exception exception,
+        bool includeNonCallerCancellation,
+        CancellationToken cancellationToken) => exception switch
+    {
+        CosmosException cosmos => IsTransient(cosmos),
+        AuthenticationFailedException => true,
+        HttpRequestException http => IsTransient(http),
+        TimeoutException => true,
+        OperationCanceledException => includeNonCallerCancellation && !cancellationToken.IsCancellationRequested,
+        _ => false,
+    };
 
     // Native exception messages can carry account hosts, authority URLs, or tenant ids, so only
     // safe classification fields are logged and the native exception is never attached.
@@ -298,6 +403,16 @@ internal static partial class CosmosExceptionTranslation
         string operation)
     {
         LogCosmosTransientExceptionType(logger ?? NullLogger.Instance, operation, exception.GetType().Name);
+        return new StorageProviderTransientException(TransientFailureMessage, retryAfter: null);
+    }
+
+    private static StorageProviderTransientException TranslateAggregateFailure(
+        AggregateException exception,
+        ILogger? logger,
+        string operation)
+    {
+        var innerCount = exception.Flatten().InnerExceptions.Count;
+        LogCosmosAggregateFailure(logger ?? NullLogger.Instance, operation, exception.GetType().Name, innerCount);
         return new StorageProviderTransientException(TransientFailureMessage, retryAfter: null);
     }
 
@@ -321,6 +436,9 @@ internal static partial class CosmosExceptionTranslation
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "COSMOS TRANSIENT: Operation: {Operation}, ExceptionType: {ExceptionType}")]
     private static partial void LogCosmosTransientExceptionType(ILogger logger, string operation, string exceptionType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "COSMOS TRANSIENT: Operation: {Operation}, ExceptionType: {ExceptionType}, InnerCount: {InnerCount}")]
+    private static partial void LogCosmosAggregateFailure(ILogger logger, string operation, string exceptionType, int innerCount);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "COSMOS TRANSIENT: Operation: {Operation}, ExceptionType: {ExceptionType}, HttpStatusCode: {StatusCode}")]
     private static partial void LogCosmosHttpStatusFailure(ILogger logger, string operation, string exceptionType, int statusCode);

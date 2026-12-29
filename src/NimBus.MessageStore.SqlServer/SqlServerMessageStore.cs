@@ -28,6 +28,7 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
     private readonly SqlServerMessageStoreOptions _options;
     private readonly string _schema;
     private readonly int _commandTimeout;
+    private readonly bool _poolingEnabled;
     private readonly SqlServerMetricsStore _metrics;
     private readonly SqlServerEventSchemaStore _eventSchemas;
     private readonly SqlServerAccessControlStore _accessControl;
@@ -66,6 +67,7 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
         _options = options.Value;
         _schema = _options.Schema;
         _commandTimeout = _options.CommandTimeoutSeconds;
+        _poolingEnabled = ParsePoolingEnabled(_options.ConnectionString);
 
         var context = new SqlServerStoreContext
         {
@@ -103,6 +105,7 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
             await SqlServerExceptionTranslation.TranslateOpenAsync(
                 () => conn.OpenAsync(),
                 conn.ConnectionTimeout,
+                _poolingEnabled,
                 _logger).ConfigureAwait(false);
             return conn;
         }
@@ -110,6 +113,23 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
         {
             await conn.DisposeAsync().ConfigureAwait(false);
             throw;
+        }
+    }
+
+    internal static bool ParsePoolingEnabled(string? connectionString)
+    {
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return false;
+        }
+
+        try
+        {
+            return new SqlConnectionStringBuilder(connectionString).Pooling;
+        }
+        catch (ArgumentException)
+        {
+            return false;
         }
     }
 

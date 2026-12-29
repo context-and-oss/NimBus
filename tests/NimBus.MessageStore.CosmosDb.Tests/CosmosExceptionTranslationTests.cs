@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Azure.Identity;
@@ -320,10 +319,66 @@ public sealed class CosmosExceptionTranslationTests
     }
 
     [TestMethod]
+    public async Task AggregateException_translates_only_when_non_empty_and_every_inner_is_transient()
+    {
+        var logger = new CapturingLogger();
+        var allTransient = new AggregateException(
+            Secret,
+            new HttpRequestException(HttpRequestError.ConnectionError, Secret, inner: null, statusCode: null),
+            new AggregateException(Secret, new TimeoutException(Secret)));
+
+        var translated = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
+            () => CosmosExceptionTranslation.TranslateTransientAsync(
+                () => Task.FromException<int>(allTransient),
+                CancellationToken.None,
+                logger));
+
+        AssertSanitized(translated);
+        var entry = logger.Entries.Single();
+        Assert.AreEqual(LogLevel.Warning, entry.Level);
+        AssertNoSecret(entry);
+
+        AssertSanitized(await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
+            () => CosmosExceptionTranslation.TranslateAsync(
+                () => Task.FromException(new AggregateException(Secret, new TaskCanceledException(Secret))),
+                CancellationToken.None)));
+
+        var empty = new AggregateException(Secret);
+        var thrownEmpty = await Assert.ThrowsExactlyAsync<AggregateException>(
+            () => CosmosExceptionTranslation.TranslateTransientAsync(
+                () => Task.FromException<int>(empty),
+                CancellationToken.None,
+                logger));
+        Assert.AreSame(empty, thrownEmpty);
+
+        var mixed = new AggregateException(
+            Secret,
+            new HttpRequestException(HttpRequestError.ConnectionError, Secret, inner: null, statusCode: null),
+            CreateCosmosException(HttpStatusCode.BadRequest, Secret));
+        var thrownMixed = await Assert.ThrowsExactlyAsync<AggregateException>(
+            () => CosmosExceptionTranslation.TranslateTransientAsync(
+                () => Task.FromException<int>(mixed),
+                CancellationToken.None,
+                logger));
+        Assert.AreSame(mixed, thrownMixed);
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var innerCancel = new TaskCanceledException(Secret, null, cts.Token);
+        var callerCancelled = new AggregateException(Secret, innerCancel);
+        var thrownCancel = await Assert.ThrowsExactlyAsync<TaskCanceledException>(
+            () => CosmosExceptionTranslation.TranslateTransientAsync(
+                () => Task.FromException<int>(callerCancelled),
+                cts.Token,
+                logger));
+        Assert.AreSame(innerCancel, thrownCancel);
+        Assert.AreEqual(1, logger.Entries.Count);
+    }
+
+    [TestMethod]
     public async Task StoreMessage_gateway_refused_port_translates_to_storage_provider_transient()
     {
-        var port = GetUnusedLoopbackPort();
-        using var cosmosClient = CreateUnreachableGatewayClient($"https://127.0.0.1:{port}");
+        using var cosmosClient = CreateUnreachableGatewayClient("https://127.0.0.1:1");
         var store = new CosmosDbClient(cosmosClient);
 
         var exception = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
@@ -356,15 +411,6 @@ public sealed class CosmosExceptionTranslationTests
             RequestTimeout = TimeSpan.FromSeconds(3),
             MaxRetryAttemptsOnRateLimitedRequests = 0,
         });
-
-    private static int GetUnusedLoopbackPort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
 
     private static MessageEntity CreateMessageEntity() => new()
     {

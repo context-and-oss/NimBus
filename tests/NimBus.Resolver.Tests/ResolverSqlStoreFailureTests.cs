@@ -1,6 +1,4 @@
 #pragma warning disable CA1707, CA1515, CA2007
-using System.Net;
-using System.Net.Sockets;
 using System.Reflection;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Data.SqlClient;
@@ -55,10 +53,9 @@ public sealed class ResolverSqlStoreFailureTests
     [TestMethod]
     public async Task Handle_UnreachableSqlStore_IsRescheduledNotDeadLettered()
     {
-        var port = GetUnusedLoopbackPort();
         var store = new SqlServerMessageStore(Options.Create(new SqlServerMessageStoreOptions
         {
-            ConnectionString = $"Server=tcp:127.0.0.1,{port};Database=master;User Id=sa;Password=secret-password;Connect Timeout=2;Encrypt=False;Pooling=False;",
+            ConnectionString = "Server=tcp:127.0.0.1,1;Database=master;User Id=sa;Password=secret-password;Connect Timeout=2;Encrypt=False;Pooling=False;",
         }));
         var message = CreateMessageContext(messageType: MessageType.EventRequest);
 
@@ -74,9 +71,8 @@ public sealed class ResolverSqlStoreFailureTests
     [TestMethod]
     public async Task Handle_UnreachableCosmosGatewayStore_IsRescheduledNotDeadLettered()
     {
-        var port = GetUnusedLoopbackPort();
         using var cosmosClient = new CosmosClient(
-            $"https://127.0.0.1:{port}",
+            "https://127.0.0.1:1",
             Convert.ToBase64String(new byte[64]),
             new CosmosClientOptions
             {
@@ -95,15 +91,6 @@ public sealed class ResolverSqlStoreFailureTests
         Assert.AreEqual(0, message.DeadLetterCalls);
         Assert.AreEqual(0, message.CompletedCalls);
         Assert.AreEqual(0, message.AbandonCalls);
-    }
-
-    private static int GetUnusedLoopbackPort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
     }
 
     private static async Task<Exception> CaptureTranslated(SqlException native)
