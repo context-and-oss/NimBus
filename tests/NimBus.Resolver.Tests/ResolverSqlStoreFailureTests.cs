@@ -1,8 +1,13 @@
 #pragma warning disable CA1707, CA1515, CA2007
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
+using Microsoft.Azure.Cosmos;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.Core.Messages;
+using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.SqlServer;
 using NimBus.Resolver.Services;
@@ -45,6 +50,60 @@ public sealed class ResolverSqlStoreFailureTests
 
         Assert.AreEqual(1, message.DeadLetterCalls);
         Assert.AreEqual(0, message.ScheduleRedeliveryCalls);
+    }
+
+    [TestMethod]
+    public async Task Handle_UnreachableSqlStore_IsRescheduledNotDeadLettered()
+    {
+        var port = GetUnusedLoopbackPort();
+        var store = new SqlServerMessageStore(Options.Create(new SqlServerMessageStoreOptions
+        {
+            ConnectionString = $"Server=tcp:127.0.0.1,{port};Database=master;User Id=sa;Password=secret-password;Connect Timeout=2;Encrypt=False;Pooling=False;",
+        }));
+        var message = CreateMessageContext(messageType: MessageType.EventRequest);
+
+        await new ResolverService(store, new NoopMessageStateChangeNotifier()).Handle(message);
+
+        Assert.AreEqual(1, message.ScheduleRedeliveryCalls);
+        Assert.AreEqual(TimeSpan.FromSeconds(5), message.LastScheduledDelay);
+        Assert.AreEqual(0, message.DeadLetterCalls);
+        Assert.AreEqual(0, message.CompletedCalls);
+        Assert.AreEqual(0, message.AbandonCalls);
+    }
+
+    [TestMethod]
+    public async Task Handle_UnreachableCosmosGatewayStore_IsRescheduledNotDeadLettered()
+    {
+        var port = GetUnusedLoopbackPort();
+        using var cosmosClient = new CosmosClient(
+            $"https://127.0.0.1:{port}",
+            Convert.ToBase64String(new byte[64]),
+            new CosmosClientOptions
+            {
+                ConnectionMode = ConnectionMode.Gateway,
+                LimitToEndpoint = true,
+                RequestTimeout = TimeSpan.FromSeconds(3),
+                MaxRetryAttemptsOnRateLimitedRequests = 0,
+            });
+        var store = new CosmosDbClient(cosmosClient);
+        var message = CreateMessageContext(messageType: MessageType.EventRequest);
+
+        await new ResolverService(store, new NoopMessageStateChangeNotifier()).Handle(message);
+
+        Assert.AreEqual(1, message.ScheduleRedeliveryCalls);
+        Assert.AreEqual(TimeSpan.FromSeconds(5), message.LastScheduledDelay);
+        Assert.AreEqual(0, message.DeadLetterCalls);
+        Assert.AreEqual(0, message.CompletedCalls);
+        Assert.AreEqual(0, message.AbandonCalls);
+    }
+
+    private static int GetUnusedLoopbackPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
     }
 
     private static async Task<Exception> CaptureTranslated(SqlException native)

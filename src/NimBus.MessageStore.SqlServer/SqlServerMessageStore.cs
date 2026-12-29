@@ -91,11 +91,19 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
 
     private async Task<SqlConnection> OpenAsync()
     {
+        if (string.IsNullOrWhiteSpace(_options.ConnectionString))
+        {
+            throw new InvalidOperationException("SqlServerMessageStoreOptions.ConnectionString is required.");
+        }
+
         var conn = new SqlConnection(_options.ConnectionString);
         SqlServerExceptionTranslation.AssociateLogger(conn, _logger);
         try
         {
-            await SqlServerExceptionTranslation.TranslateAsync(() => conn.OpenAsync(), _logger).ConfigureAwait(false);
+            await SqlServerExceptionTranslation.TranslateOpenAsync(
+                () => conn.OpenAsync(),
+                conn.ConnectionTimeout,
+                _logger).ConfigureAwait(false);
             return conn;
         }
         catch

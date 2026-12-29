@@ -2,12 +2,18 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Threading.Tasks;
+using System.Transactions;
 using Azure.Identity;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using NimBus.Core.Messages;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.SqlServer;
 
@@ -93,6 +99,60 @@ public sealed class SqlServerExceptionTranslationTests
     }
 
     [TestMethod]
+    [DataRow(258)]
+    [DataRow(11001)]
+    [DataRow(53)]
+    [DataRow(40)]
+    [DataRow(35)]
+    [DataRow(2)]
+    public void IsTransient_classifies_connection_errors_as_transient(int number)
+    {
+        Assert.IsTrue(SqlServerExceptionTranslation.IsTransient(CreateSqlException(number, "failure", errorClass: 20)));
+    }
+
+    [TestMethod]
+    [DataRow(0, (byte)20, true)]
+    [DataRow(-1, (byte)20, true)]
+    [DataRow(0, (byte)11, false)]
+    [DataRow(0, (byte)16, false)]
+    [DataRow(-1, (byte)11, false)]
+    public void IsTransient_classifies_zero_and_minus_one_only_for_fatal_connection_class(int number, byte errorClass, bool expected)
+    {
+        Assert.AreEqual(expected, SqlServerExceptionTranslation.IsTransient(CreateSqlException(number, "failure", errorClass)));
+    }
+
+    [TestMethod]
+    public async Task StoreMessage_refused_port_translates_to_storage_provider_transient()
+    {
+        var port = GetUnusedLoopbackPort();
+        var store = new SqlServerMessageStore(Options.Create(new SqlServerMessageStoreOptions
+        {
+            ConnectionString = $"Server=tcp:127.0.0.1,{port};Database=master;User Id=sa;Password=secret-password;Connect Timeout=2;Encrypt=False;Pooling=False;",
+        }));
+
+        var exception = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
+            () => store.StoreMessage(CreateMessageEntity()));
+
+        AssertSanitized(exception);
+        Assert.IsFalse(exception.ToString().Contains("127.0.0.1", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task StoreMessage_unknown_host_translates_to_storage_provider_transient()
+    {
+        var store = new SqlServerMessageStore(Options.Create(new SqlServerMessageStoreOptions
+        {
+            ConnectionString = "Server=tcp:nimbus-unreachable.invalid,1433;Database=master;User Id=sa;Password=secret-password;Connect Timeout=2;Encrypt=False;Pooling=False;",
+        }));
+
+        var exception = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
+            () => store.StoreMessage(CreateMessageEntity()));
+
+        AssertSanitized(exception);
+        Assert.IsFalse(exception.ToString().Contains("nimbus-unreachable.invalid", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     [DataRow(2627)]
     [DataRow(547)]
     public void IsTransient_does_not_classify_unlisted_errors(int number)
@@ -149,6 +209,81 @@ public sealed class SqlServerExceptionTranslationTests
         Assert.AreEqual(LogLevel.Warning, entry.Level);
         Assert.IsTrue(entry.Message.Contains(nameof(AuthenticationFailedException), StringComparison.Ordinal));
         AssertNoSecret(entry);
+    }
+
+    [TestMethod]
+    public async Task TranslateOpenAsync_translates_slow_invalid_operation_as_pool_exhaustion_without_details()
+    {
+        var clock = new FakeTimeProvider();
+        var logger = new CapturingLogger();
+
+        var exception = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
+            () => SqlServerExceptionTranslation.TranslateOpenAsync(
+                () =>
+                {
+                    clock.Advance(TimeSpan.FromSeconds(15));
+                    return Task.FromException(new InvalidOperationException(Secret));
+                },
+                connectionTimeoutSeconds: 15,
+                logger,
+                clock));
+
+        AssertSanitized(exception);
+        var entry = logger.Entries.Single();
+        Assert.AreEqual(LogLevel.Warning, entry.Level);
+        Assert.IsTrue(entry.Message.Contains(nameof(InvalidOperationException), StringComparison.Ordinal));
+        AssertNoSecret(entry);
+    }
+
+    [TestMethod]
+    [DataRow(15, 0)]
+    [DataRow(15, 13000)]
+    [DataRow(1, 0)]
+    [DataRow(0, 15000)]
+    public async Task TranslateOpenAsync_does_not_translate_immediate_or_unbounded_invalid_operation(
+        int connectionTimeoutSeconds,
+        int elapsedMs)
+    {
+        var clock = new FakeTimeProvider();
+        var logger = new CapturingLogger();
+        var failure = new InvalidOperationException(Secret);
+
+        var thrown = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => SqlServerExceptionTranslation.TranslateOpenAsync(
+                () =>
+                {
+                    clock.Advance(TimeSpan.FromMilliseconds(elapsedMs));
+                    return Task.FromException(failure);
+                },
+                connectionTimeoutSeconds,
+                logger,
+                clock));
+
+        Assert.AreSame(failure, thrown);
+        Assert.AreEqual(0, logger.Entries.Count);
+    }
+
+    [TestMethod]
+    public async Task TranslateOpenAsync_does_not_translate_invalid_operation_inside_ambient_transaction()
+    {
+        var clock = new FakeTimeProvider();
+        var logger = new CapturingLogger();
+        var failure = new InvalidOperationException(Secret);
+
+        using var scope = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled);
+        var thrown = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => SqlServerExceptionTranslation.TranslateOpenAsync(
+                () =>
+                {
+                    clock.Advance(TimeSpan.FromSeconds(15));
+                    return Task.FromException(failure);
+                },
+                connectionTimeoutSeconds: 15,
+                logger,
+                clock));
+
+        Assert.AreSame(failure, thrown);
+        Assert.AreEqual(0, logger.Entries.Count);
     }
 
     [TestMethod]
@@ -218,13 +353,36 @@ public sealed class SqlServerExceptionTranslationTests
                 state as IReadOnlyList<KeyValuePair<string, object?>> ?? Array.Empty<KeyValuePair<string, object?>>()));
     }
 
-    internal static SqlException CreateSqlException(int number, string message)
+    private static int GetUnusedLoopbackPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    private static MessageEntity CreateMessageEntity() => new()
+    {
+        EventId = "evt-1",
+        MessageId = "msg-1",
+        EndpointId = "endpoint-1",
+        SessionId = "session-1",
+        EventTypeId = "OrderCreated",
+        MessageType = MessageType.EventRequest,
+        From = "producer",
+        To = "endpoint-1",
+        EnqueuedTimeUtc = DateTime.UtcNow,
+        MessageContent = new MessageContent(),
+    };
+
+    internal static SqlException CreateSqlException(int number, string message, byte errorClass = 0)
     {
         var error = (SqlError)Activator.CreateInstance(
             typeof(SqlError),
             BindingFlags.Instance | BindingFlags.NonPublic,
             binder: null,
-            args: new object?[] { number, (byte)0, (byte)0, "server", message, "procedure", 0, 0, null },
+            args: new object?[] { number, (byte)0, errorClass, "server", message, "procedure", 0, 0, null },
             culture: null)!;
         var errors = (SqlErrorCollection)Activator.CreateInstance(
             typeof(SqlErrorCollection), nonPublic: true)!;

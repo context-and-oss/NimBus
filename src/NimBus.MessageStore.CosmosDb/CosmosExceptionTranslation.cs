@@ -1,5 +1,6 @@
 using System;
 using System.Net;
+using System.Net.Http;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,7 +21,23 @@ internal static partial class CosmosExceptionTranslation
 {
     private const string TransientFailureMessage = "Cosmos DB message store is temporarily unavailable.";
 
-    internal static bool IsTransient(CosmosException exception) => exception.StatusCode switch
+    internal static bool IsTransient(CosmosException exception) =>
+        IsTransientStatusCode(exception.StatusCode);
+
+    internal static bool IsTransient(HttpRequestException exception)
+    {
+        if (exception.StatusCode is { } statusCode)
+        {
+            return IsTransientStatusCode(statusCode);
+        }
+
+        return exception.HttpRequestError is not (
+            HttpRequestError.ConfigurationLimitExceeded or
+            HttpRequestError.ExtendedConnectNotSupported or
+            HttpRequestError.VersionNegotiationError);
+    }
+
+    private static bool IsTransientStatusCode(HttpStatusCode statusCode) => statusCode switch
     {
         // A rotated key, an expired token or a removed role assignment: retry under the
         // caller's attempt budget rather than dead-letter on the first delivery.
@@ -84,12 +101,21 @@ internal static partial class CosmosExceptionTranslation
         }
         catch (AuthenticationFailedException ex)
         {
-            throw TranslateAuthenticationFailure(ex, logger, operation);
+            throw TranslateClientFailure(ex, logger, operation);
+        }
+        catch (HttpRequestException ex) when (IsTransient(ex))
+        {
+            throw TranslateHttpFailure(ex, logger, operation);
+        }
+        catch (TimeoutException ex)
+        {
+            throw TranslateClientFailure(ex, logger, operation);
         }
     }
 
     public static async Task<T> TranslateTransientAsync<T>(
         Func<Task<T>> action,
+        CancellationToken cancellationToken,
         ILogger? logger = null,
         [CallerMemberName] string operation = "")
     {
@@ -104,12 +130,25 @@ internal static partial class CosmosExceptionTranslation
         }
         catch (AuthenticationFailedException ex)
         {
-            throw TranslateAuthenticationFailure(ex, logger, operation);
+            throw TranslateClientFailure(ex, logger, operation);
+        }
+        catch (HttpRequestException ex) when (IsTransient(ex))
+        {
+            throw TranslateHttpFailure(ex, logger, operation);
+        }
+        catch (TimeoutException ex)
+        {
+            throw TranslateClientFailure(ex, logger, operation);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw TranslateClientFailure(ex, logger, operation);
         }
     }
 
     public static async Task TranslateTransientAsync(
         Func<Task> action,
+        CancellationToken cancellationToken,
         ILogger? logger = null,
         [CallerMemberName] string operation = "")
     {
@@ -124,7 +163,19 @@ internal static partial class CosmosExceptionTranslation
         }
         catch (AuthenticationFailedException ex)
         {
-            throw TranslateAuthenticationFailure(ex, logger, operation);
+            throw TranslateClientFailure(ex, logger, operation);
+        }
+        catch (HttpRequestException ex) when (IsTransient(ex))
+        {
+            throw TranslateHttpFailure(ex, logger, operation);
+        }
+        catch (TimeoutException ex)
+        {
+            throw TranslateClientFailure(ex, logger, operation);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw TranslateClientFailure(ex, logger, operation);
         }
     }
 
@@ -150,7 +201,7 @@ internal static partial class CosmosExceptionTranslation
         public override bool HasMoreResults => _inner.HasMoreResults;
 
         public override Task<FeedResponse<T>> ReadNextAsync(CancellationToken cancellationToken = default) =>
-            TranslateTransientAsync(() => _inner.ReadNextAsync(cancellationToken), _logger, _operation);
+            TranslateTransientAsync(() => _inner.ReadNextAsync(cancellationToken), cancellationToken, _logger, _operation);
 
         protected override void Dispose(bool disposing)
         {
@@ -165,6 +216,7 @@ internal static partial class CosmosExceptionTranslation
 
     public static async Task<T> TranslateAsync<T>(
         Func<Task<T>> action,
+        CancellationToken cancellationToken,
         string? endpointId = null,
         ILogger? logger = null,
         [CallerMemberName] string operation = "")
@@ -184,12 +236,25 @@ internal static partial class CosmosExceptionTranslation
         }
         catch (AuthenticationFailedException ex)
         {
-            throw TranslateAuthenticationFailure(ex, logger, operation);
+            throw TranslateClientFailure(ex, logger, operation);
+        }
+        catch (HttpRequestException ex) when (IsTransient(ex))
+        {
+            throw TranslateHttpFailure(ex, logger, operation);
+        }
+        catch (TimeoutException ex)
+        {
+            throw TranslateClientFailure(ex, logger, operation);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw TranslateClientFailure(ex, logger, operation);
         }
     }
 
     public static async Task TranslateAsync(
         Func<Task> action,
+        CancellationToken cancellationToken,
         string? endpointId = null,
         ILogger? logger = null,
         [CallerMemberName] string operation = "")
@@ -209,23 +274,59 @@ internal static partial class CosmosExceptionTranslation
         }
         catch (AuthenticationFailedException ex)
         {
-            throw TranslateAuthenticationFailure(ex, logger, operation);
+            throw TranslateClientFailure(ex, logger, operation);
+        }
+        catch (HttpRequestException ex) when (IsTransient(ex))
+        {
+            throw TranslateHttpFailure(ex, logger, operation);
+        }
+        catch (TimeoutException ex)
+        {
+            throw TranslateClientFailure(ex, logger, operation);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw TranslateClientFailure(ex, logger, operation);
         }
     }
 
-    // Azure.Identity messages carry authority hosts and tenant ids, so only the type name is
-    // logged and the native exception is neither attached to the entry nor to the result.
-    private static StorageProviderTransientException TranslateAuthenticationFailure(
-        AuthenticationFailedException exception,
+    // Native exception messages can carry account hosts, authority URLs, or tenant ids, so only
+    // safe classification fields are logged and the native exception is never attached.
+    private static StorageProviderTransientException TranslateClientFailure(
+        Exception exception,
         ILogger? logger,
         string operation)
     {
-        LogCosmosAuthenticationFailure(logger ?? NullLogger.Instance, operation, exception.GetType().Name);
+        LogCosmosTransientExceptionType(logger ?? NullLogger.Instance, operation, exception.GetType().Name);
+        return new StorageProviderTransientException(TransientFailureMessage, retryAfter: null);
+    }
+
+    private static StorageProviderTransientException TranslateHttpFailure(
+        HttpRequestException exception,
+        ILogger? logger,
+        string operation)
+    {
+        var effectiveLogger = logger ?? NullLogger.Instance;
+        if (exception.StatusCode is { } statusCode)
+        {
+            LogCosmosHttpStatusFailure(effectiveLogger, operation, exception.GetType().Name, (int)statusCode);
+        }
+        else
+        {
+            LogCosmosHttpTransportFailure(effectiveLogger, operation, exception.GetType().Name, exception.HttpRequestError);
+        }
+
         return new StorageProviderTransientException(TransientFailureMessage, retryAfter: null);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "COSMOS TRANSIENT: Operation: {Operation}, ExceptionType: {ExceptionType}")]
-    private static partial void LogCosmosAuthenticationFailure(ILogger logger, string operation, string exceptionType);
+    private static partial void LogCosmosTransientExceptionType(ILogger logger, string operation, string exceptionType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "COSMOS TRANSIENT: Operation: {Operation}, ExceptionType: {ExceptionType}, HttpStatusCode: {StatusCode}")]
+    private static partial void LogCosmosHttpStatusFailure(ILogger logger, string operation, string exceptionType, int statusCode);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "COSMOS TRANSIENT: Operation: {Operation}, ExceptionType: {ExceptionType}, HttpRequestError: {HttpRequestError}")]
+    private static partial void LogCosmosHttpTransportFailure(ILogger logger, string operation, string exceptionType, HttpRequestError httpRequestError);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "COSMOS TRANSIENT: Operation: {Operation}, HttpStatusCode: {StatusCode}, RetryAfter: {RetryAfter}")]
     private static partial void LogCosmosTransientOperation(ILogger logger, string operation, int statusCode, TimeSpan? retryAfter);
