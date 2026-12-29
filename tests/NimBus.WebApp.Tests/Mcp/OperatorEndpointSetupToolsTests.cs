@@ -34,9 +34,9 @@ using McpChangeScope = NimBus.MessageStore.States.McpChangeScope;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 058 §6.2–§6.5 & §11: end-to-end tests over the real MCP pipeline for the four endpoint
-/// setup tools, expanded <c>nimbus_get_capabilities</c>, validation parity with REST, zero-secret
-/// guarantee, audit ordering, and full access enforcement.
+/// End-to-end tests over the real MCP pipeline for the four endpoint setup tools, expanded
+/// <c>nimbus_get_capabilities</c>, validation parity with REST, zero-secret guarantee, audit
+/// ordering, and full access enforcement.
 /// </summary>
 [TestClass]
 public class OperatorEndpointSetupToolsTests
