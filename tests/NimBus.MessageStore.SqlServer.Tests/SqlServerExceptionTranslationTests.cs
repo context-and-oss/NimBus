@@ -241,18 +241,27 @@ public sealed class SqlServerExceptionTranslationTests
     }
 
     [TestMethod]
-    public async Task StoreMessage_unknown_host_translates_to_storage_provider_transient()
+    public async Task TranslateOpenAsync_unknown_host_translates_to_storage_provider_transient()
     {
-        var store = new SqlServerMessageStore(Options.Create(new SqlServerMessageStoreOptions
-        {
-            ConnectionString = "Server=tcp:nimbus-unreachable.invalid,1433;Database=master;User Id=sa;Password=secret-password;Connect Timeout=2;Encrypt=False;Pooling=False;",
-        }));
+        var logger = new CapturingLogger();
+        var dnsFailure = CreateSqlException(
+            11001,
+            "No such host is known (nimbus-unreachable.invalid).",
+            errorClass: 20,
+            innerException: new SocketException((int)SocketError.HostNotFound));
 
         var exception = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
-            () => store.StoreMessage(CreateMessageEntity()));
+            () => SqlServerExceptionTranslation.TranslateOpenAsync(
+                () => Task.FromException(dnsFailure),
+                connectionTimeoutSeconds: 15,
+                poolingEnabled: true,
+                logger));
 
         AssertSanitized(exception);
         Assert.IsFalse(exception.ToString().Contains("nimbus-unreachable.invalid", StringComparison.Ordinal));
+        var entry = logger.Entries.Single();
+        Assert.AreEqual(LogLevel.Warning, entry.Level);
+        Assert.IsFalse(entry.Message.Contains("nimbus-unreachable.invalid", StringComparison.Ordinal));
     }
 
     [TestMethod]

@@ -33,6 +33,11 @@ internal static partial class CosmosExceptionTranslation
 
     internal static bool IsTransient(HttpRequestException exception)
     {
+        if (exception.HttpRequestError == HttpRequestError.ProxyTunnelError)
+        {
+            return true;
+        }
+
         if (exception.StatusCode is { } statusCode)
         {
             return IsTransientStatusCode(statusCode);

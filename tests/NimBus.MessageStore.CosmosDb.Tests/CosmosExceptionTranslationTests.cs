@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Azure.Identity;
@@ -230,6 +231,27 @@ public sealed class CosmosExceptionTranslationTests
     }
 
     [TestMethod]
+    [DataRow(HttpStatusCode.ProxyAuthenticationRequired)]
+    [DataRow(HttpStatusCode.BadRequest)]
+    [DataRow(HttpStatusCode.Forbidden)]
+    public async Task TranslateTransientAsync_translates_proxy_tunnel_error_regardless_of_http_status(HttpStatusCode statusCode)
+    {
+        var logger = new CapturingLogger();
+        var ex = new HttpRequestException(HttpRequestError.ProxyTunnelError, Secret, inner: null, statusCode: statusCode);
+
+        var translated = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
+            () => CosmosExceptionTranslation.TranslateTransientAsync(
+                () => Task.FromException<int>(ex),
+                CancellationToken.None,
+                logger));
+
+        AssertSanitized(translated);
+        var entry = logger.Entries.Single();
+        Assert.AreEqual(LogLevel.Warning, entry.Level);
+        AssertNoSecret(entry);
+    }
+
+    [TestMethod]
     [DataRow(HttpRequestError.ConfigurationLimitExceeded)]
     [DataRow(HttpRequestError.ExtendedConnectNotSupported)]
     [DataRow(HttpRequestError.VersionNegotiationError)]
@@ -391,14 +413,24 @@ public sealed class CosmosExceptionTranslationTests
     [TestMethod]
     public async Task StoreMessage_gateway_unknown_host_translates_to_storage_provider_transient()
     {
-        using var cosmosClient = CreateUnreachableGatewayClient("https://nimbus-unreachable.invalid:443");
-        var store = new CosmosDbClient(cosmosClient);
+        var logger = new CapturingLogger();
+        var dnsFailure = new HttpRequestException(
+            HttpRequestError.NameResolutionError,
+            "No such host is known (nimbus-unreachable.invalid:443)",
+            new SocketException((int)SocketError.HostNotFound),
+            statusCode: null);
 
         var exception = await Assert.ThrowsExactlyAsync<StorageProviderTransientException>(
-            () => store.StoreMessage(CreateMessageEntity()));
+            () => CosmosExceptionTranslation.TranslateTransientAsync(
+                () => Task.FromException<int>(dnsFailure),
+                CancellationToken.None,
+                logger));
 
         AssertSanitized(exception);
         Assert.IsFalse(exception.ToString().Contains("nimbus-unreachable.invalid", StringComparison.Ordinal));
+        var entry = logger.Entries.Single();
+        Assert.AreEqual(LogLevel.Warning, entry.Level);
+        Assert.IsFalse(entry.Message.Contains("nimbus-unreachable.invalid", StringComparison.Ordinal));
     }
 
     private static CosmosClient CreateUnreachableGatewayClient(string endpoint) => new(
