@@ -655,6 +655,43 @@ instance may run** against them. Provider authors can verify an
 `SqlServerOutboxOptions.PurgeBatchSize` rows (default 1,000), each its own short
 statement, so a large backlog is not purged by one long-running `DELETE`.
 
+### Opt-in cleanup of dispatched rows
+
+Dispatched rows are kept until you opt in to periodic cleanup with
+`AddNimBusOutboxCleanup`, which registers `OutboxCleanupHostedService` to call
+`IOutboxCleanup.PurgeDispatchedAsync` on a timer:
+
+```csharp
+services.AddNimBusOutboxCleanup(options =>
+{
+    options.RetentionPeriod = TimeSpan.FromDays(7);  // default; 1 hour to 3,650 days
+    options.CleanupInterval = TimeSpan.FromHours(1); // default; 1 ms to 49 days
+});
+```
+
+- **Opt-in and singleton resolution.** Without `AddNimBusOutboxCleanup`, no
+  dispatched rows are deleted. The default overload resolves `IOutboxCleanup`
+  (or `IOutbox` when it implements `IOutboxCleanup`) in either registration
+  order and fails host startup with `InvalidOperationException` if no
+  compatible outbox is registered. Calling the default overload twice registers
+  one hosted service.
+- **Multiple outboxes.** `AddNimBusSqlServerOutbox` uses `TryAddSingleton`, so
+  two calls resolve to the first registration. When a host manages more than
+  one outbox (for example via keyed registrations), register cleanup per outbox
+  with the factory overload:
+  `services.AddNimBusOutboxCleanup(sp => sp.GetRequiredKeyedService<IOutboxCleanup>("orders"), options => ...)`.
+  Each factory call registers its own `OutboxCleanupHostedService` with its own
+  captured `OutboxCleanupOptions`.
+- **Safety and retries.** Each tick runs outside any ambient `TransactionScope`.
+  Only dispatched rows (`DispatchedAtUtc IS NOT NULL`) older than
+  `RetentionPeriod` (compared against the host's UTC clock in `SqlServerOutbox`)
+  are deleted; pending, claimed, retrying, parked, and sent-but-unconfirmed
+  rows stay. A failed tick logs a warning and retries on the next tick.
+- **Checkpoints and replicas.** Repeating a checkpoint is recognised as
+  idempotent only while the dispatched row is kept. Running cleanup across
+  multiple replicas is safe (deletes are idempotent), though with a large
+  backlog it is cleaner to run cleanup on a single host.
+
 `EnsureTableExistsAsync` migrates the table in one transaction under a per-table
 `sp_getapplock`, so replicas that start together upgrade it one at a time. The
 claim and pending queries pair `READPAST` with `READCOMMITTEDLOCK`, so they also

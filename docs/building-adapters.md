@@ -503,6 +503,26 @@ builder.Services.AddNimBusOutboxDispatcher(TimeSpan.FromSeconds(1));
 builder.Services.AddNimBusPublisher("CrmEndpoint");
 ```
 
+Dispatched rows stay in the outbox table by default. To purge dispatched rows
+periodically through `IOutboxCleanup`, opt in with `AddNimBusOutboxCleanup`:
+
+```csharp
+builder.Services.AddNimBusOutboxCleanup(options =>
+{
+    options.RetentionPeriod = TimeSpan.FromDays(7); // default; allowed range: 1 hour to 3,650 days
+    options.CleanupInterval = TimeSpan.FromHours(1); // default; allowed range: 1 ms to 49 days
+});
+```
+
+Cleanup runs outside any ambient `TransactionScope`, logs a warning on failure,
+and retries on the next tick. It works for singleton outboxes; because a second
+`AddNimBusSqlServerOutbox` call resolves to the first registration, hosts with
+more than one outbox should pass a factory (`AddNimBusOutboxCleanup(sp => ..., ...)`)
+so each outbox gets its own cleanup hosted service. Repeating a dispatch
+checkpoint is recognised only while the dispatched row is still in the table.
+When clearing a large backlog, run cleanup on one host rather than across every
+replica.
+
 When `IOutbox` is registered, `AddNimBusPublisher` writes outgoing messages to
 the outbox instead of sending directly. The dispatcher reads committed outbox
 rows and sends them to Service Bus.

@@ -15,6 +15,7 @@ using NimBus.SDK.Hosting;
 using NimBus.ServiceBus;
 using Microsoft.Extensions.Hosting;
 using System;
+using System.Linq;
 
 namespace NimBus.SDK.Extensions;
 
@@ -552,6 +553,123 @@ public static class ServiceCollectionExtensions
     }
 
     private sealed record OutboxDispatcherConfiguration(Action<OutboxDispatcherOptions> Configure);
+
+    /// <summary>
+    /// Opt-in registration of <see cref="OutboxCleanupHostedService"/> to periodically purge
+    /// dispatched rows from the default singleton outbox through <see cref="IOutboxCleanup"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Resolves <see cref="IOutboxCleanup"/> from the container, or falls back to
+    /// <see cref="IOutbox"/> when it implements <see cref="IOutboxCleanup"/>. Registration order
+    /// relative to the outbox does not matter; if no compatible outbox is registered, host
+    /// startup fails with an <see cref="InvalidOperationException"/>.
+    /// </para>
+    /// <para>
+    /// Idempotent: calling this default overload more than once registers a single hosted
+    /// service. Hosts that run more than one outbox should use
+    /// <see cref="AddNimBusOutboxCleanup(IServiceCollection, Func{IServiceProvider, IOutboxCleanup}, Action{OutboxCleanupOptions}?)"/>
+    /// so each outbox gets its own cleanup hosted service.
+    /// </para>
+    /// </remarks>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configure">Optional callback to configure <see cref="OutboxCleanupOptions"/>.</param>
+    /// <returns>The service collection for chaining.</returns>
+    public static IServiceCollection AddNimBusOutboxCleanup(
+        this IServiceCollection services,
+        Action<OutboxCleanupOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        var options = new OutboxCleanupOptions();
+        configure?.Invoke(options);
+        options.Validate();
+        var captured = options.Clone();
+
+        if (services.Any(descriptor => descriptor.ServiceType == typeof(DefaultOutboxCleanupMarker)))
+            return services;
+
+        services.AddSingleton<DefaultOutboxCleanupMarker>();
+        services.TryAddSingleton(TimeProvider.System);
+        // NOT AddHostedService: TryAddEnumerable keys on implementation type and would drop
+        // additional OutboxCleanupHostedService instances registered via the factory overload.
+        services.AddSingleton<IHostedService>(sp =>
+            new OutboxCleanupHostedService(
+                ResolveDefaultOutboxCleanup(sp),
+                captured,
+                sp.GetRequiredService<TimeProvider>(),
+                sp.GetService<ILogger<OutboxCleanupHostedService>>()));
+
+        return services;
+    }
+
+    /// <summary>
+    /// Opt-in registration of <see cref="OutboxCleanupHostedService"/> for a specific
+    /// <see cref="IOutboxCleanup"/> instance resolved by <paramref name="cleanupFactory"/>.
+    /// </summary>
+    /// <remarks>
+    /// Each call registers its own <see cref="OutboxCleanupHostedService"/> with its own captured
+    /// <see cref="OutboxCleanupOptions"/>, so a host with multiple outboxes (for example keyed
+    /// registrations or separate databases) can purge each one independently.
+    /// </remarks>
+    /// <param name="services">The service collection.</param>
+    /// <param name="cleanupFactory">Resolves the <see cref="IOutboxCleanup"/> instance for this cleanup loop.</param>
+    /// <param name="configure">Optional callback to configure <see cref="OutboxCleanupOptions"/>.</param>
+    /// <returns>The service collection for chaining.</returns>
+    public static IServiceCollection AddNimBusOutboxCleanup(
+        this IServiceCollection services,
+        Func<IServiceProvider, IOutboxCleanup> cleanupFactory,
+        Action<OutboxCleanupOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(cleanupFactory);
+
+        var options = new OutboxCleanupOptions();
+        configure?.Invoke(options);
+        options.Validate();
+        var captured = options.Clone();
+
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<IHostedService>(sp =>
+        {
+            var cleanup = cleanupFactory(sp)
+                ?? throw new InvalidOperationException(
+                    "The cleanupFactory passed to AddNimBusOutboxCleanup returned null.");
+            return new OutboxCleanupHostedService(
+                cleanup,
+                captured,
+                sp.GetRequiredService<TimeProvider>(),
+                sp.GetService<ILogger<OutboxCleanupHostedService>>());
+        });
+
+        return services;
+    }
+
+    private static IOutboxCleanup ResolveDefaultOutboxCleanup(IServiceProvider serviceProvider)
+    {
+        var cleanup = serviceProvider.GetService<IOutboxCleanup>();
+        if (cleanup is not null)
+            return cleanup;
+
+        var outbox = serviceProvider.GetService<IOutbox>();
+        if (outbox is IOutboxCleanup outboxCleanup)
+            return outboxCleanup;
+
+        if (outbox is not null)
+        {
+            throw new InvalidOperationException(
+                $"The registered {nameof(IOutbox)} ('{outbox.GetType().FullName}') does not implement " +
+                $"{nameof(IOutboxCleanup)}, and no {nameof(IOutboxCleanup)} is registered. Implement " +
+                $"{nameof(IOutboxCleanup)}, register one explicitly, or remove AddNimBusOutboxCleanup().");
+        }
+
+        throw new InvalidOperationException(
+            $"No {nameof(IOutboxCleanup)} (or {nameof(IOutbox)} implementing {nameof(IOutboxCleanup)}) is registered. " +
+            "Register an outbox such as AddNimBusSqlServerOutbox(...) before host startup, or use the " +
+            "cleanupFactory overload of AddNimBusOutboxCleanup().");
+    }
+
+    private sealed class DefaultOutboxCleanupMarker;
 
     /// <summary>
     /// Registers the Worker-side deferred-processor host as an

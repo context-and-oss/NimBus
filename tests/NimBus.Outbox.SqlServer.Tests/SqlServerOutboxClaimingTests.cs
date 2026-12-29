@@ -136,10 +136,36 @@ public sealed class SqlServerOutboxClaimingTests
         var old = Enumerable.Range(0, 10).Select(position => CreateRow($"old-{position}")).ToList();
         var recent = CreateRow("recent");
         var pending = CreateRow("pending");
-        await outbox.StoreBatchAsync(old.Append(recent).Append(pending).ToList());
+        var claimed = CreateRow("claimed");
+        var parked = CreateRow("parked");
+        var retrying = CreateRow("retrying");
+        var sentNotConfirmed = CreateRow("sent-not-confirmed");
+        await outbox.StoreBatchAsync(old
+            .Append(recent)
+            .Append(pending)
+            .Append(claimed)
+            .Append(parked)
+            .Append(retrying)
+            .Append(sentNotConfirmed)
+            .ToList());
         await outbox.MarkAsDispatchedAsync(old.Select(row => row.Id).Append(recent.Id));
+
+        // Claim the remaining non-dispatched rows into distinct live states so the purge proves
+        // none of them are deleted even when their CreatedAtUtc is older than the cutoff.
+        var batch = await outbox.ClaimPendingAsync(10, "replica-1", TimeSpan.FromMinutes(5));
+        CollectionAssert.AreEquivalent(
+            new[] { "pending", "claimed", "parked", "retrying", "sent-not-confirmed" },
+            batch.Select(r => r.Id).ToArray());
+        await outbox.ReleaseClaimsAsync("replica-1", ["pending"]);
+        await outbox.RecordDispatchFailureAsync("parked", "replica-1", "poison", TimeSpan.Zero, park: true);
+        await outbox.RecordDispatchFailureAsync("retrying", "replica-1", "transient", TimeSpan.FromMinutes(10), park: false);
+        // "claimed" stays leased; "sent-not-confirmed" simulates a row sent to the broker whose
+        // checkpoint never ran (lease expired / cleared without setting DispatchedAtUtc).
+        await outbox.ReleaseClaimsAsync("replica-1", ["sent-not-confirmed"]);
+
         await ExecuteAsync(options, $@"
-            UPDATE {FullTableName(options)} SET [DispatchedAtUtc] = DATEADD(DAY, -2, SYSUTCDATETIME()) WHERE [Id] LIKE N'old-%';");
+            UPDATE {FullTableName(options)} SET [DispatchedAtUtc] = DATEADD(DAY, -2, SYSUTCDATETIME()) WHERE [Id] LIKE N'old-%';
+            UPDATE {FullTableName(options)} SET [CreatedAtUtc] = DATEADD(DAY, -2, SYSUTCDATETIME()) WHERE [Id] IN (N'pending', N'claimed', N'parked', N'retrying', N'sent-not-confirmed');");
 
         // A statement-level trigger logs how many rows each DELETE statement removed, so the test
         // sees the batch boundaries: one unbounded DELETE would log a single 10.
@@ -155,8 +181,9 @@ public sealed class SqlServerOutboxClaimingTests
 
         Assert.AreEqual(old.Count, purged);
         CollectionAssert.AreEqual(new[] { 3, 3, 3, 1 }, await ReadPurgeLogAsync(options), "Each DELETE statement must remove at most PurgeBatchSize rows.");
-        Assert.AreEqual(2L, await CountRowsAsync(options));
-        Assert.AreEqual(1L, await outbox.GetPendingCountAsync());
+        Assert.AreEqual(6L, await CountRowsAsync(options), "Recent, pending, claimed, parked, retrying and sent-not-confirmed rows must all stay.");
+        Assert.AreEqual(5L, await outbox.GetPendingCountAsync());
+        Assert.AreEqual(1L, await outbox.GetParkedCountAsync());
     }
 
     [TestMethod]
