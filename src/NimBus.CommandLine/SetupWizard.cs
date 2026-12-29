@@ -149,6 +149,13 @@ internal sealed class SetupWizard
     public async Task<SetupWizardPlan> RunAsync(SetupWizardDefaults defaults, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(defaults);
+        if (defaults.SqlSku is not null
+            && (defaults.StorageProvider == StorageProviderChoice.Cosmos || defaults.SqlMode == SqlProvisioningMode.External))
+        {
+            throw new CommandException($"{SqlDatabaseSize.Option} applies only with --storage-provider sqlserver --sql-mode provision.");
+        }
+
+        var sqlSku = SqlDatabaseSize.ParseOption(defaults.SqlSku);
         await _az.EnsureLoggedInAsync(cancellationToken).ConfigureAwait(false);
 
         var (_, account) = await AzureBootstrapService.TryReadAccountInfoAsync(_az, cancellationToken).ConfigureAwait(false);
@@ -198,15 +205,17 @@ internal sealed class SetupWizard
             }
         }
 
-        var storageProvider = defaults.StorageProvider ?? _prompter.Choose(
-            "Select message store:",
-            [
-                (StorageProviderChoice.SqlServer, "Azure SQL Server (recommended — ~$15/mo S0, supports built-in Identity or Entra)"),
-                (StorageProviderChoice.Cosmos, "Azure Cosmos DB (~$300+/mo provisioned floor, Entra sign-in only)"),
-            ]);
+        var storageProvider = defaults.StorageProvider
+            ?? (sqlSku is not null
+                ? StorageProviderChoice.SqlServer
+                : _prompter.Choose(
+                    "Select message store:",
+                    [
+                        (StorageProviderChoice.SqlServer, "Azure SQL Server (recommended — ~$15/mo S0, supports built-in Identity or Entra)"),
+                        (StorageProviderChoice.Cosmos, "Azure Cosmos DB (~$300+/mo provisioned floor, Entra sign-in only)"),
+                    ]));
 
         var sqlMode = defaults.SqlMode ?? SqlProvisioningMode.Provision;
-        var sqlSku = SqlDatabaseSize.ParseOption(defaults.SqlSku);
         var createNetwork = defaults.CreateNetwork;
         var vnetPrefix = defaults.VnetAddressPrefix;
         var resolverSubnetId = defaults.ResolverSubnetId;
@@ -217,13 +226,19 @@ internal sealed class SetupWizard
         {
             if (defaults.SqlMode is null && !createNetwork && string.IsNullOrWhiteSpace(resolverSubnetId) && string.IsNullOrWhiteSpace(webAppSubnetId))
             {
+                var sqlNetworkChoices = new List<(string Value, string Label)>
+                {
+                    (SqlNetworkStarter, "Provision starter VNet + delegated subnets + NAT Gateway (recommended quick start, ~$35/mo NAT)"),
+                    (SqlNetworkExisting, "Use existing delegated subnets in your VNet"),
+                };
+                if (sqlSku is null)
+                {
+                    sqlNetworkChoices.Add((SqlNetworkExternal, "Connect to an external SQL Server (provide connection string)"));
+                }
+
                 var sqlNetworkChoice = _prompter.Choose(
                     "How should Azure SQL Server be networked?",
-                    [
-                        (SqlNetworkStarter, "Provision starter VNet + delegated subnets + NAT Gateway (recommended quick start, ~$35/mo NAT)"),
-                        (SqlNetworkExisting, "Use existing delegated subnets in your VNet"),
-                        (SqlNetworkExternal, "Connect to an external SQL Server (provide connection string)"),
-                    ]);
+                    sqlNetworkChoices);
 
                 switch (sqlNetworkChoice)
                 {
@@ -590,10 +605,14 @@ internal sealed class SetupWizard
             return "External SQL Server";
         }
 
-        var effectiveSku = string.IsNullOrWhiteSpace(sqlSku) ? SqlDatabaseSize.DefaultSku : sqlSku;
-        var skuDetail = string.Equals(effectiveSku, SqlDatabaseSize.DefaultSku, StringComparison.OrdinalIgnoreCase)
+        if (string.IsNullOrWhiteSpace(sqlSku))
+        {
+            return $"Azure SQL Server ({Markup.Escape(sqlServerName)}, keeps the size of an existing database, otherwise {SqlDatabaseSize.DefaultSku} ~$15/mo if new)";
+        }
+
+        var skuDetail = string.Equals(sqlSku, SqlDatabaseSize.DefaultSku, StringComparison.OrdinalIgnoreCase)
             ? $"{SqlDatabaseSize.DefaultSku} ~$15/mo"
-            : Markup.Escape(effectiveSku);
+            : Markup.Escape(sqlSku);
         return $"Azure SQL Server ({Markup.Escape(sqlServerName)}, {skuDetail})";
     }
 

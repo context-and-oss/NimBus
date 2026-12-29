@@ -46,7 +46,9 @@ public sealed class SqlDatabaseSizeTests
         var dbList = Assert.ContainsSingle(IsDbList, fake.Commands);
         Assert.AreEqual(SqlDeploymentFake.ResourceGroup, SqlDeploymentFake.ValueOf(dbList, "--resource-group"));
         Assert.AreEqual(SqlDeploymentFake.ServerName, SqlDeploymentFake.ValueOf(dbList, "--server"));
-        Assert.MatchesRegex(@"name\s*==\s*'MessageDatabase'", SqlDeploymentFake.ValueOf(dbList, "--query") ?? string.Empty);
+        var dbListQuery = SqlDeploymentFake.ValueOf(dbList, "--query") ?? string.Empty;
+        Assert.DoesNotContain("name==", dbListQuery, StringComparison.Ordinal);
+        Assert.Contains("currentServiceObjectiveName", dbListQuery, StringComparison.Ordinal);
 
         var core = fake.CoreDeployments.Single();
         Assert.AreNotEqual("false", SqlDeploymentFake.Parameter(core, "deploySqlDatabase"));
@@ -286,7 +288,11 @@ public sealed class SqlDatabaseSizeTests
 
         Assert.ContainsSingle(IsDbUpdate, fake.Commands);
         Assert.Contains("deploy", error.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("unchanged", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("unchanged", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("could not be confirmed", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("az sql db show", error.Message, StringComparison.Ordinal);
+        Assert.Contains(SqlDeploymentFake.ServerName, error.Message, StringComparison.Ordinal);
+        Assert.Contains(SqlDeploymentFake.DatabaseName, error.Message, StringComparison.Ordinal);
         Assert.AreEqual("S3", fake.DatabaseServiceObjective);
     }
 
@@ -511,10 +517,12 @@ public sealed class SqlDatabaseSizeTests
         var originalOut = Console.Out;
         var originalConsole = AnsiConsole.Console;
         Console.SetOut(writer);
-        AnsiConsole.Console = AnsiConsole.Create(new AnsiConsoleSettings
+        var testConsole = AnsiConsole.Create(new AnsiConsoleSettings
         {
             Out = new AnsiConsoleOutput(writer),
         });
+        testConsole.Profile.Width = 200;
+        AnsiConsole.Console = testConsole;
         SetupWizardPlan plan;
         try
         {
@@ -544,6 +552,363 @@ public sealed class SqlDatabaseSizeTests
         Assert.DoesNotContain("~$15/mo", summary, StringComparison.Ordinal);
         Assert.DoesNotContain("S0", summary, StringComparison.Ordinal);
         Assert.Contains("--sql-sku S3", plan.ReproducibleCommand, StringComparison.Ordinal);
+    }
+
+    // ---- Case-insensitive local matching, master/other DBs, entry validation ----
+
+    [TestMethod]
+    [DataRow("messagedatabase")]
+    [DataRow("MESSAGEDATABASE")]
+    [DataRow("MessageDatabase")]
+    public async Task Existing_database_with_different_casing_and_other_databases_is_preserved(string reportedName)
+    {
+        var fake = new SqlDeploymentFake().WithEntraOnlyServer();
+        var previousResponder = fake.Cli.Responder!;
+        fake.Cli.Responder = arguments => IsDbList(arguments)
+            ? $$"""[{"name":"master","currentServiceObjectiveName":"System0"},{"name":"OtherAppDb","currentServiceObjectiveName":"S2"},{"name":"{{reportedName}}","currentServiceObjectiveName":"S3"}]"""
+            : previousResponder(arguments);
+
+        var output = await CaptureOutputAsync(() => fake.Deployer().ApplyAsync(SqlDeploymentFake.Options(), CancellationToken.None));
+
+        var core = fake.CoreDeployments.Single();
+        Assert.AreEqual("false", SqlDeploymentFake.Parameter(core, "deploySqlDatabase"));
+        Assert.DoesNotContain(IsDbUpdate, fake.Commands);
+        Assert.Contains($"Keeping the size of '{SqlDeploymentFake.DatabaseName}' (S3).", output, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task Existing_server_with_master_and_other_databases_only_creates_MessageDatabase()
+    {
+        var fake = new SqlDeploymentFake().WithEntraOnlyServer();
+        var previousResponder = fake.Cli.Responder!;
+        fake.Cli.Responder = arguments => IsDbList(arguments)
+            ? """[{"name":"master","currentServiceObjectiveName":"System0"},{"name":"OtherAppDb","currentServiceObjectiveName":"S2"}]"""
+            : previousResponder(arguments);
+
+        var output = await CaptureOutputAsync(() => fake.Deployer().ApplyAsync(SqlDeploymentFake.Options(), CancellationToken.None));
+
+        var core = fake.CoreDeployments.Single();
+        Assert.AreNotEqual("false", SqlDeploymentFake.Parameter(core, "deploySqlDatabase"));
+        Assert.IsTrue(SqlDeploymentFake.Parameter(core, "sqlDatabaseSku") is null or "S0");
+        Assert.DoesNotContain(IsDbUpdate, fake.Commands);
+        AssertLineContains(output, SqlDeploymentFake.DatabaseName, "S0");
+    }
+
+    [TestMethod]
+    [DataRow("[null]")]
+    [DataRow("""[{"name":"master","currentServiceObjectiveName":"System0"},{}]""")]
+    [DataRow("""[{"name":"master","currentServiceObjectiveName":"System0"},{"name":"   ","currentServiceObjectiveName":"S3"}]""")]
+    [DataRow("""[{"name":"master","currentServiceObjectiveName":"System0"},{"name":123,"currentServiceObjectiveName":"S3"}]""")]
+    [DataRow("""[{"name":"master","currentServiceObjectiveName":"System0"},{"name":"MessageDatabase","currentServiceObjectiveName":42}]""")]
+    public async Task Database_list_with_malformed_entry_stops_before_deployment(string jsonResponse)
+    {
+        var fake = new SqlDeploymentFake().WithEntraOnlyServer();
+        var previousResponder = fake.Cli.Responder!;
+        fake.Cli.Responder = arguments => IsDbList(arguments) ? jsonResponse : previousResponder(arguments);
+
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
+            fake.Deployer().ApplyAsync(SqlDeploymentFake.Options(), CancellationToken.None));
+
+        Assert.Contains("nothing was deployed", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.IsEmpty(fake.Deployments);
+        Assert.DoesNotContain(c => c.Contains("tag") && c.Contains("update"), fake.Commands);
+        Assert.DoesNotContain(IsDbUpdate, fake.Commands);
+    }
+
+    // ---- Empty/blank --sql-sku refused before sign-in ----
+
+    [TestMethod]
+    [DataRow("infra", "sqlserver", "provision", "")]
+    [DataRow("infra", "sqlserver", "provision", "   ")]
+    [DataRow("infra", "cosmos", "provision", "")]
+    [DataRow("infra", "cosmos", "provision", "   ")]
+    [DataRow("infra", "sqlserver", "external", "")]
+    [DataRow("infra", "sqlserver", "external", "   ")]
+    [DataRow("setup", "sqlserver", "provision", "")]
+    [DataRow("setup", "sqlserver", "provision", "   ")]
+    [DataRow("setup", "cosmos", "provision", "")]
+    [DataRow("setup", "cosmos", "provision", "   ")]
+    [DataRow("setup", "sqlserver", "external", "")]
+    [DataRow("setup", "sqlserver", "external", "   ")]
+    public async Task Both_commands_reject_empty_or_whitespace_sql_sku_before_sign_in(
+        string commandGroup,
+        string storageProvider,
+        string sqlMode,
+        string sqlSku)
+    {
+        var previousInteractive = Confirmation.IsInteractive;
+        var previousConnection = Environment.GetEnvironmentVariable(DeploymentSecrets.SqlConnectionStringEnvironmentVariable);
+        Confirmation.IsInteractive = () => false;
+        if (sqlMode == "external")
+        {
+            Environment.SetEnvironmentVariable(
+                DeploymentSecrets.SqlConnectionStringEnvironmentVariable,
+                "Server=tcp:external.example.net;Password=x;");
+        }
+
+        try
+        {
+            using var app = CliApplicationFactory.Create();
+            app.Out = TextWriter.Null;
+            app.Error = TextWriter.Null;
+
+            var args = commandGroup == "infra"
+                ? new[]
+                {
+                    "infra", "apply",
+                    "--solution-id", "acme",
+                    "--environment", "dev",
+                    "--resource-group", "rg-acme-dev",
+                    "--storage-provider", storageProvider,
+                    "--sql-mode", sqlMode,
+                    "--sql-sku", sqlSku,
+                }
+                : new[]
+                {
+                    "setup",
+                    "--solution-id", "acme",
+                    "--environment", "dev",
+                    "--resource-group", "rg-acme-dev",
+                    "--storage-provider", storageProvider,
+                    "--sql-mode", sqlMode,
+                    "--sql-sku", sqlSku,
+                };
+
+            var error = await Assert.ThrowsExactlyAsync<CommandException>(() => app.ExecuteAsync(args));
+            Assert.Contains("--sql-sku", error.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Confirmation.IsInteractive = previousInteractive;
+            Environment.SetEnvironmentVariable(DeploymentSecrets.SqlConnectionStringEnvironmentVariable, previousConnection);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("sqlserver", "provision", "")]
+    [DataRow("sqlserver", "provision", "   ")]
+    [DataRow("cosmos", "provision", "")]
+    [DataRow("sqlserver", "external", "   ")]
+    public async Task Deployer_rejects_empty_or_whitespace_sql_sku_before_any_azure_call(
+        string storageProvider,
+        string sqlModeName,
+        string sqlSku)
+    {
+        var provider = storageProvider == "cosmos" ? StorageProviderChoice.Cosmos : StorageProviderChoice.SqlServer;
+        var sqlMode = sqlModeName == "external" ? SqlProvisioningMode.External : SqlProvisioningMode.Provision;
+        var fake = new SqlDeploymentFake();
+        var options = SqlDeploymentFake.Options(NetworkOptions.None) with
+        {
+            StorageProvider = provider,
+            SqlMode = sqlMode,
+            SqlConnectionString = sqlMode == SqlProvisioningMode.External ? "Server=tcp:external.example.net;Password=x;" : null,
+            SqlSku = sqlSku,
+        };
+
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() => fake.Deployer().ApplyAsync(options, CancellationToken.None));
+
+        Assert.Contains("--sql-sku", error.Message, StringComparison.Ordinal);
+        Assert.IsEmpty(fake.Commands);
+    }
+
+    // ---- Wizard summary without --sql-sku and wizard choices with --sql-sku ----
+
+    [TestMethod]
+    public async Task Setup_wizard_summary_without_sql_sku_states_existing_size_kept_otherwise_S0_if_new()
+    {
+        var az = new RecordingAzureCliRunner
+        {
+            Responder = args => args switch
+            {
+                ["account", "show", ..] => """{"name":"Sandbox","id":"sub-1","tenantId":"ten-1","user":{"name":"dev@contoso.com","type":"user"}}""",
+                ["group", "show", ..] => "westeurope",
+                _ => null,
+            },
+        };
+
+        using var writer = new StringWriter();
+        var originalOut = Console.Out;
+        var originalConsole = AnsiConsole.Console;
+        Console.SetOut(writer);
+        var testConsole = AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Out = new AnsiConsoleOutput(writer),
+        });
+        testConsole.Profile.Width = 200;
+        AnsiConsole.Console = testConsole;
+        SetupWizardPlan plan;
+        try
+        {
+            var wizard = new SetupWizard(az, new AcceptingPrompter());
+            plan = await wizard.RunAsync(
+                new SetupWizardDefaults(
+                    SolutionId: "acme",
+                    Environment: "prod",
+                    ResourceGroupName: "rg-acme-prod",
+                    StorageProvider: StorageProviderChoice.SqlServer,
+                    SqlMode: SqlProvisioningMode.Provision,
+                    CreateNetwork: true,
+                    AuthMode: SetupAuthMode.EntraAuto,
+                    PlatformPackage: "Acme.Contracts@1.0.0",
+                    AssumeYes: true,
+                    SqlSku: null),
+                CancellationToken.None);
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            AnsiConsole.Console = originalConsole;
+        }
+
+        var summary = writer.ToString();
+        Assert.Contains("keeps the size of an existing database, otherwise S0", summary, StringComparison.Ordinal);
+        Assert.Contains("~$15/mo", summary, StringComparison.Ordinal);
+        Assert.Contains("if new", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("--sql-sku", plan.ReproducibleCommand, StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task Setup_wizard_with_sql_sku_does_not_offer_cosmos_or_external_sql()
+    {
+        var az = new RecordingAzureCliRunner
+        {
+            Responder = args => args switch
+            {
+                ["account", "show", ..] => """{"name":"Sandbox","id":"sub-1","tenantId":"ten-1","user":{"name":"dev@contoso.com","type":"user"}}""",
+                ["group", "show", ..] => "westeurope",
+                _ => null,
+            },
+        };
+        var prompter = new RecordingChoicePrompter();
+
+        using var writer = new StringWriter();
+        var originalOut = Console.Out;
+        var originalConsole = AnsiConsole.Console;
+        Console.SetOut(writer);
+        var testConsole = AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Out = new AnsiConsoleOutput(writer),
+        });
+        testConsole.Profile.Width = 200;
+        AnsiConsole.Console = testConsole;
+        SetupWizardPlan plan;
+        try
+        {
+            var wizard = new SetupWizard(az, prompter);
+            plan = await wizard.RunAsync(
+                new SetupWizardDefaults(
+                    SolutionId: "acme",
+                    Environment: "prod",
+                    ResourceGroupName: "rg-acme-prod",
+                    AuthMode: SetupAuthMode.EntraAuto,
+                    PlatformPackage: "Acme.Contracts@1.0.0",
+                    AssumeYes: true,
+                    SqlSku: "S3"),
+                CancellationToken.None);
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            AnsiConsole.Console = originalConsole;
+        }
+
+        Assert.AreEqual(StorageProviderChoice.SqlServer, plan.StorageProvider);
+        Assert.AreEqual(SqlProvisioningMode.Provision, plan.SqlMode);
+        Assert.AreEqual("S3", plan.SqlSku);
+        Assert.DoesNotContain(StorageProviderChoice.Cosmos, prompter.OfferedValues);
+        Assert.DoesNotContain("external", prompter.OfferedValues);
+    }
+
+    [TestMethod]
+    [DataRow("cosmos", null)]
+    [DataRow("sqlserver", "external")]
+    public async Task Setup_wizard_with_sql_sku_rejects_incompatible_defaults_before_sign_in(
+        string storageProvider,
+        string? sqlModeName)
+    {
+        var provider = storageProvider == "cosmos" ? StorageProviderChoice.Cosmos : StorageProviderChoice.SqlServer;
+        var sqlMode = sqlModeName == "external" ? SqlProvisioningMode.External : (SqlProvisioningMode?)null;
+        var az = new RecordingAzureCliRunner();
+        var wizard = new SetupWizard(az, new AcceptingPrompter());
+
+        var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
+            wizard.RunAsync(
+                new SetupWizardDefaults(
+                    SolutionId: "acme",
+                    Environment: "prod",
+                    ResourceGroupName: "rg-acme-prod",
+                    StorageProvider: provider,
+                    SqlMode: sqlMode,
+                    AssumeYes: true,
+                    SqlSku: "S3"),
+                CancellationToken.None));
+
+        Assert.Contains("--sql-sku", error.Message, StringComparison.Ordinal);
+        Assert.IsEmpty(az.Commands);
+    }
+
+    // ---- Older Bicep template missing new parameters ----
+
+    [TestMethod]
+    [DataRow(true, null, "deploySqlDatabase")]
+    [DataRow(false, "S3", "sqlDatabaseSku")]
+    public async Task Older_core_template_missing_sql_database_parameters_stops_before_recording_tags(
+        bool existingDatabase,
+        string? requestedSku,
+        string expectedMissingParameter)
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "nimbus-older-bicep-" + Guid.NewGuid().ToString("N"));
+        var bicepDir = Path.Combine(tempRoot, "deploy", "bicep");
+        Directory.CreateDirectory(bicepDir);
+        File.WriteAllText(
+            Path.Combine(bicepDir, "deploy.core.bicep"),
+            "param solutionId string\nparam environment string = 'dev'\nparam sqlMode string = 'provision'\n");
+        try
+        {
+            var fake = existingDatabase
+                ? new SqlDeploymentFake().WithEntraOnlyServer().WithExistingDatabase("S3")
+                : new SqlDeploymentFake();
+            var deployer = new InfrastructureDeployer(
+                new CommandContext(tempRoot),
+                fake.Cli,
+                sql: fake.Database);
+
+            var error = await Assert.ThrowsExactlyAsync<CommandException>(() =>
+                deployer.ApplyAsync(SqlDeploymentFake.Options() with { SqlSku = requestedSku }, CancellationToken.None));
+
+            Assert.Contains(expectedMissingParameter, error.Message, StringComparison.Ordinal);
+            Assert.Contains("nothing was deployed", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.IsEmpty(fake.Deployments);
+            Assert.DoesNotContain(c => c.Contains("tag") && c.Contains("update"), fake.Commands);
+            Assert.DoesNotContain(IsDbUpdate, fake.Commands);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    private sealed class RecordingChoicePrompter : ISetupPrompter
+    {
+        public List<object> OfferedValues { get; } = new();
+
+        public bool Confirm(string prompt, bool defaultValue = true) => true;
+
+        public string AskText(string prompt, string? defaultValue = null, Func<string, string?>? validate = null) =>
+            defaultValue ?? string.Empty;
+
+        public string AskSecret(string prompt, Func<string, string?>? validate = null) => string.Empty;
+
+        public T Choose<T>(string prompt, IReadOnlyList<(T Value, string Label)> choices)
+            where T : notnull
+        {
+            foreach (var choice in choices)
+            {
+                OfferedValues.Add(choice.Value);
+            }
+
+            return choices[0].Value;
+        }
     }
 
     private static bool IsDbList(IReadOnlyList<string> arguments) =>

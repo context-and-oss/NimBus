@@ -82,7 +82,8 @@ internal static class InfraCommands
                     var monitor = monitorOptions.Build();
                     var keyVault = keyVaultOptions.Build();
                     var costVisibilityValue = CostVisibilitySelection.Parse(costVisibility.Value());
-                    var sqlSkuValue = SqlDatabaseSize.ValidateAndParse(sqlSku.Value(), providerChoice, sqlProvisioningMode);
+                    var rawSqlSku = sqlSku.HasValue() ? (sqlSku.Value() ?? string.Empty) : null;
+                    var sqlSkuValue = SqlDatabaseSize.ValidateAndParse(rawSqlSku, providerChoice, sqlProvisioningMode);
 
                     if (providerChoice == StorageProviderChoice.SqlServer)
                     {

@@ -103,12 +103,14 @@ internal static class SetupCommand
                 var effectiveVnetPrefix = vnetAddressPrefix.Value();
                 var effectiveStorageProvider = setupStorageProvider.HasValue() ? ParseStorageProvider(setupStorageProvider.Value()) : (StorageProviderChoice?)null;
                 var effectiveSqlMode = setupSqlMode.HasValue() ? ParseSqlMode(setupSqlMode.Value()) : (SqlProvisioningMode?)null;
-                var effectiveSqlSku = SqlDatabaseSize.ParseOption(setupSqlSku.Value());
-                if (effectiveSqlSku is not null
+                var rawSqlSku = setupSqlSku.HasValue() ? (setupSqlSku.Value() ?? string.Empty) : null;
+                if (rawSqlSku is not null
                     && (effectiveStorageProvider == StorageProviderChoice.Cosmos || effectiveSqlMode == SqlProvisioningMode.External))
                 {
                     throw new CommandException($"{SqlDatabaseSize.Option} applies only with --storage-provider sqlserver --sql-mode provision.");
                 }
+
+                var effectiveSqlSku = SqlDatabaseSize.ParseOption(rawSqlSku);
                 var effectiveAuthMode = auth.HasValue() ? EntraAuthSetupService.ParseAuthMode(auth.Value()) : (SetupAuthMode?)null;
                 var effectiveIdentityEmail = setupIdentityAdminEmail.Value();
                 var effectiveIdentityPassword = secrets.IdentityAdminPassword;

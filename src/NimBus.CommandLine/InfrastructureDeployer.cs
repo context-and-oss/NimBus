@@ -309,6 +309,7 @@ internal sealed class InfrastructureDeployer
                 ? await SqlDatabaseSize.ReadDatabaseStateAsync(_az, options.ResourceGroupName, sqlServerName, SqlDatabaseName, cancellationToken).ConfigureAwait(false)
                 : new SqlDatabaseState(Exists: false, CurrentServiceObjective: null);
             sqlDatabaseSize = SqlDatabaseSize.Resolve(SqlDatabaseName, sqlServerName, databaseState, requestedSqlSku);
+            SqlDatabaseSize.EnsureCoreTemplateSupports(_context.CoreBicepPath, sqlDatabaseSize);
         }
 
         // Pass 2 locks everything, so this is the last chance to stop: the endpoints exist
@@ -591,6 +592,7 @@ internal sealed class InfrastructureDeployer
                 CliOutput.WriteLine(resizeMessage);
             }
 
+            var inspectCommand = $"az sql db show --resource-group {options.ResourceGroupName} --server {sqlServerName} --name {SqlDatabaseName} --query currentServiceObjectiveName --output tsv";
             await _az.EnsureSuccessAsync(
                 new[]
                 {
@@ -601,7 +603,8 @@ internal sealed class InfrastructureDeployer
                     "--service-objective", targetSqlSku,
                 },
                 cancellationToken,
-                $"Could not change the size of SQL database '{SqlDatabaseName}' on '{sqlServerName}' from {sql.DatabaseSize.FromServiceObjective} to {targetSqlSku}. The deployment is done and the database size is unchanged.").ConfigureAwait(false);
+                $"Infrastructure deployment succeeded, but changing the size of SQL database '{SqlDatabaseName}' on '{sqlServerName}' from {sql.DatabaseSize.FromServiceObjective} to {targetSqlSku} failed and the database size could not be confirmed. " +
+                $"Check the current size with: {inspectCommand}").ConfigureAwait(false);
         }
     }
 

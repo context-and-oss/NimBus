@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace NimBus.CommandLine;
 
@@ -36,16 +37,23 @@ internal static class SqlDatabaseSize
     private static readonly string[] AllowedSkus = ["Basic", "S0", "S1", "S2", "S3", "S4"];
 
     /// <summary>
-    /// Validates and canonicalizes <c>--sql-sku</c> syntax (case-insensitive). Returns null when omitted.
+    /// Validates and canonicalizes <c>--sql-sku</c> syntax (case-insensitive). Returns null only when
+    /// the option was omitted (<paramref name="value"/> is null); explicit empty or whitespace values fail.
     /// </summary>
     public static string? ParseOption(string? value)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (value is null)
         {
             return null;
         }
 
         var trimmed = value.Trim();
+        if (trimmed.Length == 0)
+        {
+            throw new CommandException(
+                $"Invalid {Option} value: SKU cannot be empty. Allowed values: {string.Join(", ", AllowedSkus)}.");
+        }
+
         foreach (var allowed in AllowedSkus)
         {
             if (string.Equals(trimmed, allowed, StringComparison.OrdinalIgnoreCase))
@@ -59,11 +67,12 @@ internal static class SqlDatabaseSize
     }
 
     /// <summary>
-    /// Validates both compatibility with the storage mode and the SKU syntax. Returns null when omitted.
+    /// Validates both compatibility with the storage mode and the SKU syntax. Returns null only when
+    /// the option was omitted (<paramref name="value"/> is null); explicit empty or whitespace values fail.
     /// </summary>
     public static string? ValidateAndParse(string? value, StorageProviderChoice storageProvider, SqlProvisioningMode sqlMode)
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (value is null)
         {
             return null;
         }
@@ -77,8 +86,10 @@ internal static class SqlDatabaseSize
     }
 
     /// <summary>
-    /// Reads the target database from an existing Azure SQL server strictly. An empty list means the
-    /// database does not exist yet; any CLI failure or unexpected JSON stops before anything deploys.
+    /// Reads all databases on an existing Azure SQL server, validates every returned entry, and
+    /// matches <paramref name="databaseName"/> case-insensitively in code. An empty list (or a list
+    /// with only <c>master</c> and other databases) means the target database does not exist yet;
+    /// any CLI failure, non-JSON, non-array, or malformed entry stops before anything deploys.
     /// </summary>
     public static async Task<SqlDatabaseState> ReadDatabaseStateAsync(
         IAzureCliRunner az,
@@ -93,7 +104,8 @@ internal static class SqlDatabaseSize
                 "sql", "db", "list",
                 "--resource-group", resourceGroupName,
                 "--server", serverName,
-                "--query", $"[?name=='{databaseName}'].{{name:name, currentServiceObjectiveName:currentServiceObjectiveName}}",
+                // map keeps null entries intact so incomplete/malformed answers fail instead of being dropped.
+                "--query", "map(&{name:name, currentServiceObjectiveName:currentServiceObjectiveName}, @)",
                 "--output", "json",
             },
             cancellationToken).ConfigureAwait(false);
@@ -129,34 +141,79 @@ internal static class SqlDatabaseSize
                     $"Could not read SQL database '{databaseName}' on '{serverName}': 'az sql db list' returned an unexpected answer, so nothing was deployed.");
             }
 
-            if (document.RootElement.GetArrayLength() == 0)
-            {
-                return new SqlDatabaseState(Exists: false, CurrentServiceObjective: null);
-            }
-
-            var entry = document.RootElement[0];
-            if (entry.ValueKind != JsonValueKind.Object)
-            {
-                throw new CommandException(
-                    $"Could not read SQL database '{databaseName}' on '{serverName}': 'az sql db list' returned an unexpected answer, so nothing was deployed.");
-            }
-
+            var matched = false;
             string? objective = null;
-            if (entry.TryGetProperty("currentServiceObjectiveName", out var prop))
+
+            foreach (var entry in document.RootElement.EnumerateArray())
             {
-                if (prop.ValueKind == JsonValueKind.String)
+                if (entry.ValueKind != JsonValueKind.Object)
                 {
-                    var trimmed = prop.GetString()?.Trim();
-                    objective = string.IsNullOrEmpty(trimmed) ? null : trimmed;
+                    throw UnexpectedDatabaseList(databaseName, serverName);
                 }
-                else if (prop.ValueKind != JsonValueKind.Null)
+
+                if (!entry.TryGetProperty("name", out var nameProperty)
+                    || nameProperty.ValueKind != JsonValueKind.String
+                    || string.IsNullOrWhiteSpace(nameProperty.GetString()))
                 {
-                    throw new CommandException(
-                        $"Could not read SQL database '{databaseName}' on '{serverName}': 'az sql db list' returned an unexpected answer, so nothing was deployed.");
+                    throw UnexpectedDatabaseList(databaseName, serverName);
+                }
+
+                string? entryObjective = null;
+                if (entry.TryGetProperty("currentServiceObjectiveName", out var objectiveProperty))
+                {
+                    if (objectiveProperty.ValueKind == JsonValueKind.String)
+                    {
+                        var trimmed = objectiveProperty.GetString()?.Trim();
+                        entryObjective = string.IsNullOrEmpty(trimmed) ? null : trimmed;
+                    }
+                    else if (objectiveProperty.ValueKind != JsonValueKind.Null)
+                    {
+                        throw UnexpectedDatabaseList(databaseName, serverName);
+                    }
+                }
+
+                if (string.Equals(nameProperty.GetString()!.Trim(), databaseName, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (matched)
+                    {
+                        throw UnexpectedDatabaseList(databaseName, serverName);
+                    }
+
+                    matched = true;
+                    objective = entryObjective;
                 }
             }
 
-            return new SqlDatabaseState(Exists: true, CurrentServiceObjective: objective);
+            return matched
+                ? new SqlDatabaseState(Exists: true, CurrentServiceObjective: objective)
+                : new SqlDatabaseState(Exists: false, CurrentServiceObjective: null);
+        }
+    }
+
+    /// <summary>
+    /// Verifies that the selected <c>deploy.core.bicep</c> file declares the parameter this plan will
+    /// pass (catching an older repository checkout passed via <c>--repo-root</c> or current directory
+    /// before tags are recorded).
+    /// </summary>
+    public static void EnsureCoreTemplateSupports(string coreBicepPath, SqlDatabaseSizePlan plan)
+    {
+        var requiredParameter = !plan.DeployDatabase
+            ? "deploySqlDatabase"
+            : plan.CreateSku is not null
+                ? "sqlDatabaseSku"
+                : null;
+        if (requiredParameter is null || !File.Exists(coreBicepPath))
+        {
+            return;
+        }
+
+        var template = File.ReadAllText(coreBicepPath);
+        if (!Regex.IsMatch(template, $@"(?m)^\s*param\s+{Regex.Escape(requiredParameter)}\b", RegexOptions.CultureInvariant))
+        {
+            throw new CommandException(
+                $"The template '{coreBicepPath}' does not declare parameter '{requiredParameter}', so nothing was deployed. " +
+                "It appears to come from an older checkout that does not match this nb CLI: update your repository checkout (or --repo-root), " +
+                "or run outside an older checkout so nb uses its built-in templates.");
         }
     }
 
@@ -220,4 +277,7 @@ internal static class SqlDatabaseSize
             BeforeDeployMessage: null,
             BeforeResizeMessage: $"Changing the size of '{databaseName}' from {state.CurrentServiceObjective} to {requestedSku}.");
     }
+
+    private static CommandException UnexpectedDatabaseList(string databaseName, string serverName) =>
+        new($"Could not read SQL database '{databaseName}' on '{serverName}': 'az sql db list' returned an unexpected answer, so nothing was deployed.");
 }
