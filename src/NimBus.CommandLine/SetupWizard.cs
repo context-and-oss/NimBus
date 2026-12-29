@@ -206,6 +206,7 @@ internal sealed class SetupWizard
             ]);
 
         var sqlMode = defaults.SqlMode ?? SqlProvisioningMode.Provision;
+        var sqlSku = SqlDatabaseSize.ParseOption(defaults.SqlSku);
         var createNetwork = defaults.CreateNetwork;
         var vnetPrefix = defaults.VnetAddressPrefix;
         var resolverSubnetId = defaults.ResolverSubnetId;
@@ -329,7 +330,8 @@ internal sealed class SetupWizard
             ServiceBusNamespaceName: defaults.ServiceBusNamespaceName,
             AdminUserObjectIds: defaults.AdminUserObjectIds,
             AdminGroupObjectIds: defaults.AdminGroupObjectIds,
-            ExtraArguments: defaults.ExtraArguments);
+            ExtraArguments: defaults.ExtraArguments,
+            SqlSku: sqlSku);
 
         var command = FormatReproducibleCommand(plan);
         plan = plan with { ReproducibleCommand = command };
@@ -410,6 +412,11 @@ internal sealed class SetupWizard
                 {
                     sb.Append(CultureInfo.InvariantCulture, $" --webapp-subnet-id {plan.WebAppSubnetId}");
                 }
+            }
+
+            if (plan.SqlMode != SqlProvisioningMode.External && !string.IsNullOrWhiteSpace(plan.SqlSku))
+            {
+                sb.Append(CultureInfo.InvariantCulture, $" --sql-sku {plan.SqlSku}");
             }
         }
 
@@ -554,7 +561,7 @@ internal sealed class SetupWizard
         table.AddRow(
             "Message store",
             plan.StorageProvider == StorageProviderChoice.SqlServer
-                ? (plan.SqlMode == SqlProvisioningMode.External ? "External SQL Server" : $"Azure SQL Server ({Markup.Escape(names.SqlServerName)}, S0 ~$15/mo)")
+                ? FormatSqlStoreSummary(names.SqlServerName, plan.SqlMode, plan.SqlSku)
                 : $"Cosmos DB ({Markup.Escape(names.CosmosAccountName)}, ~$300+/mo)");
         if (plan.CreateNetwork)
         {
@@ -574,6 +581,20 @@ internal sealed class SetupWizard
         AnsiConsole.Write(table);
         CliOutput.WriteLine("Equivalent non-interactive command (safe for CI/CD; supply any secret env vars separately):");
         CliOutput.WriteLine($"  {plan.ReproducibleCommand}");
+    }
+
+    private static string FormatSqlStoreSummary(string sqlServerName, SqlProvisioningMode sqlMode, string? sqlSku)
+    {
+        if (sqlMode == SqlProvisioningMode.External)
+        {
+            return "External SQL Server";
+        }
+
+        var effectiveSku = string.IsNullOrWhiteSpace(sqlSku) ? SqlDatabaseSize.DefaultSku : sqlSku;
+        var skuDetail = string.Equals(effectiveSku, SqlDatabaseSize.DefaultSku, StringComparison.OrdinalIgnoreCase)
+            ? $"{SqlDatabaseSize.DefaultSku} ~$15/mo"
+            : Markup.Escape(effectiveSku);
+        return $"Azure SQL Server ({Markup.Escape(sqlServerName)}, {skuDetail})";
     }
 
     private static SetupWizardPlan BuildCancelledPlan(SetupWizardDefaults defaults) => new(
@@ -601,5 +622,6 @@ internal sealed class SetupWizard
         ServiceBusNamespaceName: defaults.ServiceBusNamespaceName,
         AdminUserObjectIds: defaults.AdminUserObjectIds,
         AdminGroupObjectIds: defaults.AdminGroupObjectIds,
-        ExtraArguments: defaults.ExtraArguments);
+        ExtraArguments: defaults.ExtraArguments,
+        SqlSku: defaults.SqlSku);
 }

@@ -62,6 +62,22 @@ param integrationIntelligenceEnabled bool = false
 ])
 param sqlMode string = 'provision'
 
+// Deploy the Azure SQL database resource. Set to false for an existing database so an
+// incremental deployment leaves its SKU and non-SKU settings untouched. Raw Bicep users
+// who pass nothing keep creating the database as S0.
+param deploySqlDatabase bool = true
+
+// Azure SQL database SKU when creating the database. Default S0.
+@allowed([
+  'Basic'
+  'S0'
+  'S1'
+  'S2'
+  'S3'
+  'S4'
+])
+param sqlDatabaseSku string = 'S0'
+
 // The SQL admin login and password: used only while the server accepts SQL logins. A server
 // created by nb has an Entra administrator and SQL authentication off, and needs neither.
 param sqlAdminLogin string = ''
@@ -604,6 +620,8 @@ module azureSql 'templates/azureSql.bicep' = if (storageProvider == 'sqlserver' 
     serverName: effectiveSqlServerName
     databaseName: sqlDbName
     location: effectiveSqlLocation
+    deployDatabase: deploySqlDatabase
+    skuName: sqlDatabaseSku
     administratorLogin: sqlAdminLogin
     administratorPassword: sqlAdminPassword
     entraAdminObjectId: sqlEntraAdminObjectId

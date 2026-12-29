@@ -43,6 +43,7 @@ internal static class SetupCommand
             var setupSqlEntraAdmin = setupCommand.Option(SqlEntraAdministrator.EntraAdminOptionTemplate, SqlEntraAdministrator.EntraAdminOptionDescription, CommandOptionType.SingleValue);
             var setupSqlEntraOnly = setupCommand.Option(SqlEntraAdministrator.EntraOnlyOptionTemplate, SqlEntraAdministrator.EntraOnlyOptionDescription, CommandOptionType.NoValue);
             var setupSqlServerName = setupCommand.Option("--sql-server-name <NAME>", "Override the SQL server name (default: 'sql-{solution-id}-{environment}'). Use this when the default DNS name is held in Azure's global namespace from a recent delete (24-72h cooldown).", CommandOptionType.SingleValue);
+            var setupSqlSku = setupCommand.Option(SqlDatabaseSize.OptionTemplate, SqlDatabaseSize.OptionDescription, CommandOptionType.SingleValue);
             var setupIdentityAdminEmail = setupCommand.Option("--identity-admin-email <EMAIL>", "When using --storage-provider sqlserver, enables username/password sign-in and seeds this email as the first admin on first boot.", CommandOptionType.SingleValue);
             var setupAssembly = setupCommand.Option("-a|--assembly <PATH>",
                 "Host assembly exposing a public parameterless IPlatform; default is the built-in platform. Required to provision a catalog that is not compiled into this CLI.",
@@ -102,6 +103,12 @@ internal static class SetupCommand
                 var effectiveVnetPrefix = vnetAddressPrefix.Value();
                 var effectiveStorageProvider = setupStorageProvider.HasValue() ? ParseStorageProvider(setupStorageProvider.Value()) : (StorageProviderChoice?)null;
                 var effectiveSqlMode = setupSqlMode.HasValue() ? ParseSqlMode(setupSqlMode.Value()) : (SqlProvisioningMode?)null;
+                var effectiveSqlSku = SqlDatabaseSize.ParseOption(setupSqlSku.Value());
+                if (effectiveSqlSku is not null
+                    && (effectiveStorageProvider == StorageProviderChoice.Cosmos || effectiveSqlMode == SqlProvisioningMode.External))
+                {
+                    throw new CommandException($"{SqlDatabaseSize.Option} applies only with --storage-provider sqlserver --sql-mode provision.");
+                }
                 var effectiveAuthMode = auth.HasValue() ? EntraAuthSetupService.ParseAuthMode(auth.Value()) : (SetupAuthMode?)null;
                 var effectiveIdentityEmail = setupIdentityAdminEmail.Value();
                 var effectiveIdentityPassword = secrets.IdentityAdminPassword;
@@ -140,7 +147,8 @@ internal static class SetupCommand
                             ServiceBusNamespaceName: setupNetworkOptions.ServiceBusNamespaceName,
                             AdminUserObjectIds: adminOptions.AdminUserObjectIds,
                             AdminGroupObjectIds: adminOptions.AdminGroupObjectIds,
-                            ExtraArguments: extraArgs),
+                            ExtraArguments: extraArgs,
+                            SqlSku: effectiveSqlSku),
                         cancellationToken).ConfigureAwait(false);
 
                     if (!plan.Confirmed)
@@ -169,6 +177,7 @@ internal static class SetupCommand
                     effectiveSqlConnectionString = plan.SqlConnectionString;
                     effectivePackage = plan.PlatformPackage;
                     effectiveFeed = plan.PlatformFeed;
+                    effectiveSqlSku = plan.SqlSku;
                 }
 
                 var providerChoice = effectiveStorageProvider ?? StorageProviderChoice.Cosmos;
@@ -196,6 +205,7 @@ internal static class SetupCommand
                 var setupDnsWait = setupNetworkOptions.DnsWait;
                 var setupProvisionsSql = providerChoice == StorageProviderChoice.SqlServer
                     && sqlProvisioningMode == SqlProvisioningMode.Provision;
+                effectiveSqlSku = SqlDatabaseSize.ValidateAndParse(effectiveSqlSku, providerChoice, sqlProvisioningMode);
                 NetworkSelection.ValidateSyntax(setupNetwork, appSubnetsInPublicMode: setupProvisionsSql);
                 var setupAlertMail = setupAlertMailOptions.Build(secrets);
                 var setupAlertWebhook = setupAlertWebhookOptions.Build(secrets);
@@ -304,7 +314,8 @@ internal static class SetupCommand
                     CreateResourceGroup: effectiveCreateRg,
                     CreateNetwork: effectiveCreateNetwork,
                     VnetAddressPrefix: effectiveVnetPrefix,
-                    EnvironmentSetting: setupEnvironmentSetting);
+                    EnvironmentSetting: setupEnvironmentSetting,
+                    SqlSku: effectiveSqlSku);
 
                 var topologyOptions = new TopologyOptions(effectiveSolutionId!, effectiveEnvironment!, effectiveResourceGroup!, setupNetworkOptions.ServiceBusNamespaceName, setupDnsWait, resourceNamePostfix.Value());
                 var appOptions = BuildAppDeploymentOptions(
@@ -458,6 +469,7 @@ internal static class SetupCommand
         "resolver-plan",
         "storage-provider",
         "sql-mode",
+        "sql-sku",
         "create-network",
         "vnet-address-prefix",
         "resolver-subnet-id",
