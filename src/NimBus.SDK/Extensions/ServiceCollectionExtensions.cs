@@ -581,13 +581,13 @@ public static class ServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        if (services.Any(descriptor => descriptor.ServiceType == typeof(DefaultOutboxCleanupMarker)))
+            return services;
+
         var options = new OutboxCleanupOptions();
         configure?.Invoke(options);
         options.Validate();
         var captured = options.Clone();
-
-        if (services.Any(descriptor => descriptor.ServiceType == typeof(DefaultOutboxCleanupMarker)))
-            return services;
 
         services.AddSingleton<DefaultOutboxCleanupMarker>();
         services.TryAddSingleton(TimeProvider.System);

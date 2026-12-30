@@ -540,9 +540,9 @@ and the audit trail to 365.
   and other hosts never delete.
 - When every period is unlimited, `SqlServerRetentionService` logs one startup
   warning (`EventId` `4100` / `SqlServerRetentionAllPeriodsUnlimited`) after the
-  schema is ready, so an operator sees that automatic cleanup is off. Pinning
-  any period stops the warning; subsequent ticks when all periods are unlimited
-  stay at `Debug`.
+  schema is ready, so an operator sees that automatic cleanup is off. Setting
+  any bounded period stops the warning (pinning `-1` or `unlimited` still warns);
+  subsequent ticks when all periods are unlimited stay at `Debug`.
 - Deleting an open row takes its resubmit and skip with it. A deleted Failed row no
   longer shows in the WebApp, but its Service Bus session stays blocked.
 - Script `0031_RetentionIndexes.sql` adds `IX_Messages_CreatedAtUtc` and

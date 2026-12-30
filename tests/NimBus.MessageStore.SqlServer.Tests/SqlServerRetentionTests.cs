@@ -250,11 +250,18 @@ public sealed class SqlServerRetentionTests
 
         readiness.MarkReady();
         await time.TimerArmed.WaitAsync(TimeSpan.FromSeconds(10));
-        // Advance through multiple ticks to prove the warning fires once, not on every tick.
-        for (var i = 0; i < 3; i++)
-            time.Advance(interval);
 
+        // The startup warning fires once after schema readiness, before any timer tick advances.
+        await WaitUntilAsync(() => logger.Entries.Count(e => e.Level == LogLevel.Debug) >= 1);
+        Assert.AreEqual(1, logger.Entries.Count(e => e.Level == LogLevel.Warning),
+            "Must emit the startup warning once as soon as the schema is ready, before advancing time.");
+
+        // Advance one tick at a time and wait for each run so PeriodicTimer cannot combine ticks.
+        time.Advance(interval);
         await WaitUntilAsync(() => logger.Entries.Count(e => e.Level == LogLevel.Debug) >= 2);
+        time.Advance(interval);
+        await WaitUntilAsync(() => logger.Entries.Count(e => e.Level == LogLevel.Debug) >= 3);
+
         await stopping.CancelAsync();
         await execute.WaitAsync(TimeSpan.FromSeconds(10));
 

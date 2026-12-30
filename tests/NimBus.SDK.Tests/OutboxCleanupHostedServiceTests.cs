@@ -340,10 +340,16 @@ public sealed class OutboxCleanupHostedServiceTests
     {
         var services = new ServiceCollection();
         services.AddSingleton<IOutboxCleanup>(new ScriptedOutboxCleanup());
+        var secondCallbackInvoked = false;
         services.AddNimBusOutboxCleanup();
-        services.AddNimBusOutboxCleanup();
+        services.AddNimBusOutboxCleanup(o =>
+        {
+            secondCallbackInvoked = true;
+            o.RetentionPeriod = TimeSpan.Zero; // discarded because marker is already present
+        });
 
         using var provider = services.BuildServiceProvider();
+        Assert.IsFalse(secondCallbackInvoked, "A repeated default registration must check the marker before invoking the callback.");
         Assert.AreEqual(1, provider.GetServices<IHostedService>().OfType<OutboxCleanupHostedService>().Count());
     }
 

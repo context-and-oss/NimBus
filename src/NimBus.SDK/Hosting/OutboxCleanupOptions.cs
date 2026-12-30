@@ -18,8 +18,9 @@ public sealed class OutboxCleanupOptions
     public static readonly TimeSpan MaxCleanupInterval = TimeSpan.FromDays(49);
 
     /// <summary>
-    /// Shortest allowed <see cref="RetentionPeriod"/> (1 hour). Keeps recently dispatched rows
-    /// outside app-to-database clock skew and active dispatch checkpoints.
+    /// Shortest allowed <see cref="RetentionPeriod"/> (1 hour). Serves as a precaution against
+    /// small app-to-database clock skew and active dispatch checkpoints, though it cannot
+    /// guarantee protection against larger skew.
     /// </summary>
     public static readonly TimeSpan MinRetentionPeriod = TimeSpan.FromHours(1);
 
