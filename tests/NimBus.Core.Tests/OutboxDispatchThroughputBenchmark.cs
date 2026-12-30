@@ -31,11 +31,11 @@ namespace NimBus.Core.Tests;
 /// The suite contains:
 /// (1) exact call-count tests across 100 and 1,000 rows over 1, 10 and 100 sessions (interleaved
 /// in turn across rows, plus contiguous session runs for 1,000 rows / 100 sessions) at zero delay
-/// so CI runs fast and any change to batching, confirmation coalescing or concurrency shows up in
-/// the counts immediately;
-/// (2) the many-sessions matrix test, which checks counts and computed time in CI and adds timed
-/// wall-clock repetitions only when <c>NIMBUS_OUTBOX_BENCH_TIMED=1</c> is set (never asserts wall-clock
-/// time); and
+/// on a frozen test clock, using one destination and an unlimited-capacity batch, so CI runs fast
+/// and any change to batching or confirmation coalescing shows up in the counts immediately;
+/// (2) the many-sessions matrix test, which checks counts and computed time in CI (on the frozen
+/// clock) and adds timed wall-clock repetitions only when <c>NIMBUS_OUTBOX_BENCH_TIMED=1</c> is
+/// set (never asserts wall-clock time); and
 /// (3) a per-row versus batched comparison.
 /// </para>
 /// <para>
@@ -107,7 +107,7 @@ public sealed class OutboxDispatchThroughputBenchmark
         const int batchSize = 100;
         var setup = new BenchmarkSetup(rows, sessions, batchSize, layout, TimeSpan.Zero, TimeSpan.Zero);
 
-        var result = await RunAsync(setup, batching: true);
+        var result = await RunAsync(setup, batching: true, timeProvider: FrozenTimeProvider.Instance);
 
         Assert.AreEqual(rows, result.Dispatched);
         Assert.AreEqual(rows, result.SentMessages);
@@ -139,7 +139,7 @@ public sealed class OutboxDispatchThroughputBenchmark
 
         TestContext.WriteLine(string.Create(
             CultureInfo.InvariantCulture,
-            $"Many-sessions outbox dispatch benchmark (batched, claiming in-memory store, claim batch size {batchSize}, mode {(timedMode ? "timed" : "counts-only")})."));
+            $"Many-sessions outbox dispatch benchmark (batched, claiming in-memory store, single destination, unlimited batch capacity, claim batch size {batchSize}, mode {(timedMode ? "timed" : "counts-only")})."));
         TestContext.WriteLine(string.Create(
             CultureInfo.InvariantCulture,
             $"Assumed latencies for computed time{(timedMode ? " and Task.Delay waits" : "")}: {assumedSenderLatency.TotalMilliseconds:F0} ms per broker send, {assumedStoreLatency.TotalMilliseconds:F0} ms per database call (not measured from Azure/SQL)."));
@@ -180,7 +180,7 @@ public sealed class OutboxDispatchThroughputBenchmark
 
             for (var rep = 0; rep < repetitions; rep++)
             {
-                var result = await RunAsync(setup, batching: true);
+                var result = await RunAsync(setup, batching: true, timeProvider: timedMode ? null : FrozenTimeProvider.Instance);
                 Assert.AreEqual(entry.Rows, result.Dispatched);
                 Assert.AreEqual(entry.Rows, result.SentMessages);
                 Assert.AreEqual(expectedClaims, result.Claims);
@@ -251,12 +251,14 @@ public sealed class OutboxDispatchThroughputBenchmark
         }
     }
 
-    private static async Task<BenchmarkResult> RunAsync(BenchmarkSetup setup, bool batching)
+    private static async Task<BenchmarkResult> RunAsync(BenchmarkSetup setup, bool batching, TimeProvider? timeProvider = null)
     {
         var outbox = new LatencyOutbox(setup.StoreLatency);
         await outbox.StoreBatchAsync(Enumerable.Range(0, setup.Rows).Select(index => CreateRow(index, setup.Rows, setup.Sessions, setup.Layout)).ToList());
         LatencySender sender = batching ? new LatencyBatchingSender(setup.SenderLatency) : new LatencySender(setup.SenderLatency);
-        var dispatcher = new OutboxDispatcher(outbox, sender);
+        var dispatcher = timeProvider is null
+            ? new OutboxDispatcher(outbox, sender)
+            : new OutboxDispatcher(outbox, sender, new OutboxDispatcherOptions { TimeProvider = timeProvider }, logger: null);
 
         var stopwatch = Stopwatch.StartNew();
         var dispatched = 0;
@@ -493,6 +495,34 @@ public sealed class OutboxDispatchThroughputBenchmark
             public void Dispose()
             {
             }
+        }
+    }
+
+    /// <summary>
+    /// A frozen clock whose timestamp never advances and whose timers never fire, removing any
+    /// real-clock lease-budget dependency from the zero-delay counting tests.
+    /// </summary>
+    private sealed class FrozenTimeProvider : TimeProvider
+    {
+        public static FrozenTimeProvider Instance { get; } = new();
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => 0;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) => NoopTimer.Instance;
+
+        private sealed class NoopTimer : ITimer
+        {
+            public static NoopTimer Instance { get; } = new();
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose()
+            {
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }
 }
