@@ -8,7 +8,8 @@
       "via": [
         "@docusaurus/cssnano-preset",
         "css-minimizer-webpack-plugin",
-        "cssnano"
+        "cssnano",
+        "html-minifier-terser"
       ],
       "effects": [
         "@docusaurus/core"
@@ -21,7 +22,7 @@
     },
     "@docusaurus/core": {
       "name": "@docusaurus/core",
-      "severity": "high",
+      "severity": "moderate",
       "isDirect": true,
       "via": [
         "@docusaurus/bundler",
@@ -43,7 +44,7 @@
         "@docusaurus/theme-mermaid",
         "@docusaurus/theme-search-algolia"
       ],
-      "range": "<=4.0.0-canary-6894",
+      "range": "<=4.0.0-canary-6899",
       "nodes": [
         "node_modules/@docusaurus/core"
       ],
@@ -85,7 +86,7 @@
     },
     "@docusaurus/plugin-content-docs": {
       "name": "@docusaurus/plugin-content-docs",
-      "severity": "high",
+      "severity": "moderate",
       "isDirect": false,
       "via": [
         "@docusaurus/core"
@@ -93,10 +94,9 @@
       "effects": [
         "@docusaurus/preset-classic",
         "@docusaurus/theme-classic",
-        "@docusaurus/theme-search-algolia",
-        "@easyops-cn/docusaurus-search-local"
+        "@docusaurus/theme-search-algolia"
       ],
-      "range": "<=4.0.0-canary-6844",
+      "range": "<=0.0.0-6119 || 3.5.2-canary-6121 - 3.5.2-canary-6131 || 3.6.0-canary-6132 - 4.0.0-canary-6899",
       "nodes": [
         "node_modules/@docusaurus/plugin-content-docs"
       ],
@@ -104,7 +104,7 @@
     },
     "@docusaurus/plugin-content-pages": {
       "name": "@docusaurus/plugin-content-pages",
-      "severity": "high",
+      "severity": "moderate",
       "isDirect": false,
       "via": [
         "@docusaurus/core"
@@ -113,7 +113,7 @@
         "@docusaurus/preset-classic",
         "@docusaurus/theme-classic"
       ],
-      "range": "<=4.0.0-canary-6844",
+      "range": "<=0.0.0-6119 || 3.5.2-canary-6121 - 3.5.2-canary-6131 || 3.6.0-canary-6132 - 4.0.0-canary-6899",
       "nodes": [
         "node_modules/@docusaurus/plugin-content-pages"
       ],
@@ -121,7 +121,7 @@
     },
     "@docusaurus/plugin-css-cascade-layers": {
       "name": "@docusaurus/plugin-css-cascade-layers",
-      "severity": "high",
+      "severity": "moderate",
       "isDirect": false,
       "via": [
         "@docusaurus/core"
@@ -129,7 +129,7 @@
       "effects": [
         "@docusaurus/preset-classic"
       ],
-      "range": "<=4.0.0-canary-6844",
+      "range": "<=4.0.0-canary-6899",
       "nodes": [
         "node_modules/@docusaurus/plugin-css-cascade-layers"
       ],
@@ -137,7 +137,7 @@
     },
     "@docusaurus/plugin-debug": {
       "name": "@docusaurus/plugin-debug",
-      "severity": "high",
+      "severity": "moderate",
       "isDirect": false,
       "via": [
         "@docusaurus/core"
@@ -145,7 +145,7 @@
       "effects": [
         "@docusaurus/preset-classic"
       ],
-      "range": "<=4.0.0-canary-6844",
+      "range": "<=0.0.0-6119 || 3.5.2-canary-6121 - 3.5.2-canary-6131 || 3.6.0-canary-6132 - 4.0.0-canary-6899",
       "nodes": [
         "node_modules/@docusaurus/plugin-debug"
       ],
@@ -153,7 +153,7 @@
     },
     "@docusaurus/plugin-google-analytics": {
       "name": "@docusaurus/plugin-google-analytics",
-      "severity": "high",
+      "severity": "moderate",
       "isDirect": false,
       "via": [
         "@docusaurus/core"
@@ -161,7 +161,7 @@
       "effects": [
         "@docusaurus/preset-classic"
       ],
-      "range": "*",
+      "range": "<=0.0.0-6119 || 3.5.2-canary-6121 - 3.5.2-canary-6131 || >=3.6.0-canary-6132",
       "nodes": [
         "node_modules/@docusaurus/plugin-google-analytics"
       ],
@@ -169,7 +169,7 @@
     },
     "@docusaurus/plugin-google-gtag": {
       "name": "@docusaurus/plugin-google-gtag",
-      "severity": "high",
+      "severity": "moderate",
       "isDirect": false,
       "via": [
         "@docusaurus/core"
@@ -177,7 +177,7 @@
       "effects": [
         "@docusaurus/preset-classic"
       ],
-      "range": "<=4.0.0-canary-6844",
+      "range": "<=0.0.0-6119 || 3.5.2-canary-6121 - 3.5.2-canary-6131 || 3.6.0-canary-6132 - 4.0.0-canary-6899",
       "nodes": [
         "node_modules/@docusaurus/plugin-google-gtag"
       ],
@@ -185,7 +185,7 @@
     },
     "@docusaurus/plugin-google-tag-manager": {
       "name": "@docusaurus/plugin-google-tag-manager",
-      "severity": "high",
+      "severity": "moderate",
       "isDirect": false,
       "via": [
         "@docusaurus/core"
@@ -193,7 +193,7 @@
       "effects": [
         "@docusaurus/preset-classic"
       ],
-      "range": "<=4.0.0-canary-6844",
+      "range": "<=0.0.0-6119 || 3.5.2-canary-6121 - 3.5.2-canary-6131 || 3.6.0-canary-6132 - 4.0.0-canary-6899",
       "nodes": [
         "node_modules/@docusaurus/plugin-google-tag-manager"
       ],
@@ -201,7 +201,7 @@
     },
     "@docusaurus/plugin-sitemap": {
       "name": "@docusaurus/plugin-sitemap",
-      "severity": "high",
+      "severity": "moderate",
       "isDirect": false,
       "via": [
         "@docusaurus/core"
@@ -209,7 +209,7 @@
       "effects": [
         "@docusaurus/preset-classic"
       ],
-      "range": "<=4.0.0-canary-6844",
+      "range": "<=0.0.0-6119 || 3.5.2-canary-6121 - 3.5.2-canary-6131 || 3.6.0-canary-6132 - 4.0.0-canary-6899",
       "nodes": [
         "node_modules/@docusaurus/plugin-sitemap"
       ],
@@ -252,7 +252,7 @@
         "@docusaurus/theme-search-algolia"
       ],
       "effects": [],
-      "range": "*",
+      "range": "<=4.0.0-canary-7182",
       "nodes": [
         "node_modules/@docusaurus/preset-classic"
       ],
@@ -279,21 +279,25 @@
     },
     "@docusaurus/theme-mermaid": {
       "name": "@docusaurus/theme-mermaid",
-      "severity": "high",
+      "severity": "moderate",
       "isDirect": true,
       "via": [
         "@docusaurus/core"
       ],
       "effects": [],
-      "range": "<=4.0.0-canary-6844",
+      "range": "<=0.0.0-6119 || 3.5.2-canary-6121 - 3.5.2-canary-6131 || 3.6.0-canary-6132 - 4.0.0-canary-6899",
       "nodes": [
         "node_modules/@docusaurus/theme-mermaid"
       ],
-      "fixAvailable": false
+      "fixAvailable": {
+        "name": "@docusaurus/theme-mermaid",
+        "version": "3.5.2",
+        "isSemVerMajor": true
+      }
     },
     "@docusaurus/theme-search-algolia": {
       "name": "@docusaurus/theme-search-algolia",
-      "severity": "high",
+      "severity": "moderate",
       "isDirect": false,
       "via": [
         "@docusaurus/core",
@@ -302,7 +306,7 @@
       "effects": [
         "@docusaurus/preset-classic"
       ],
-      "range": "<=4.0.0-canary-6844",
+      "range": "<=0.0.0-6119 || 3.5.2-canary-6121 - 3.5.2-canary-6131 || 3.6.0-canary-6132 - 4.0.0-canary-6899",
       "nodes": [
         "node_modules/@docusaurus/theme-search-algolia"
       ],
@@ -313,11 +317,10 @@
       "severity": "high",
       "isDirect": true,
       "via": [
-        "@docusaurus/plugin-content-docs",
         "cheerio"
       ],
       "effects": [],
-      "range": ">=0.27.0",
+      "range": ">=0.44.5",
       "nodes": [
         "node_modules/@easyops-cn/docusaurus-search-local"
       ],
@@ -596,17 +599,169 @@
       ],
       "fixAvailable": false
     },
+    "html-minifier-terser": {
+      "name": "html-minifier-terser",
+      "severity": "high",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1255112,
+          "name": "html-minifier-terser",
+          "dependency": "html-minifier-terser",
+          "title": "HTML Minifier: XSS through content of `noscript`, `noframes`, and `noembed` elements",
+          "url": "https://github.com/advisories/GHSA-rhj3-8v7v-9x9v",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 6.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          },
+          "range": "<=8.0.0"
+        },
+        {
+          "source": 1255115,
+          "name": "html-minifier-terser",
+          "dependency": "html-minifier-terser",
+          "title": "HTML Minifier: Denial of service through quadratic processing time on crafted input",
+          "url": "https://github.com/advisories/GHSA-8hjf-fpv2-qp3w",
+          "severity": "high",
+          "cwe": [
+            "CWE-407",
+            "CWE-1333"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": "<=8.0.0"
+        },
+        {
+          "source": 1255118,
+          "name": "html-minifier-terser",
+          "dependency": "html-minifier-terser",
+          "title": "HTML Minifier: `minifyURLs` origin confusion: same-origin URLs rewritten to `javascript:` (XSS) or cross-origin hosts",
+          "url": "https://github.com/advisories/GHSA-64vc-xmc6-68xc",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79",
+            "CWE-601"
+          ],
+          "cvss": {
+            "score": 4.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          },
+          "range": "<=8.0.0"
+        },
+        {
+          "source": 1255121,
+          "name": "html-minifier-terser",
+          "dependency": "html-minifier-terser",
+          "title": "HTML Minifier: XSS through `processScripts` templates when `decodeEntities` or `minifyCSS` is enabled",
+          "url": "https://github.com/advisories/GHSA-w94h-pxwq-2r67",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 6.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          },
+          "range": "<=8.0.0"
+        },
+        {
+          "source": 1255142,
+          "name": "html-minifier-terser",
+          "dependency": "html-minifier-terser",
+          "title": "HTML Minifier: XSS through malformed markup read differently than in browsers",
+          "url": "https://github.com/advisories/GHSA-8qm5-hj8f-2jcg",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 6.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          },
+          "range": "<=8.0.0"
+        },
+        {
+          "source": 1255145,
+          "name": "html-minifier-terser",
+          "dependency": "html-minifier-terser",
+          "title": "HTML Minifier: Template injection through escaped template delimiters that minification decodes",
+          "url": "https://github.com/advisories/GHSA-fqqw-8w82-9whr",
+          "severity": "high",
+          "cwe": [
+            "CWE-116",
+            "CWE-1336"
+          ],
+          "cvss": {
+            "score": 8.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          },
+          "range": "<=8.0.0"
+        },
+        {
+          "source": 1255148,
+          "name": "html-minifier-terser",
+          "dependency": "html-minifier-terser",
+          "title": "HTML Minifier: Cross-site scripting through CSS and JavaScript escapes in attribute values",
+          "url": "https://github.com/advisories/GHSA-xj2w-hgmw-33h3",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79"
+          ],
+          "cvss": {
+            "score": 4.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          },
+          "range": "<=8.0.0"
+        },
+        {
+          "source": 1255159,
+          "name": "html-minifier-terser",
+          "dependency": "html-minifier-terser",
+          "title": "HTML Minifier: Default `ignoreCustomFragment`s allows XSS by matching text in separate values as one template block",
+          "url": "https://github.com/advisories/GHSA-xwg2-h89f-j6f4",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79"
+          ],
+          "cvss": {
+            "score": 6.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          },
+          "range": ">=5.0.0 <=8.0.0"
+        }
+      ],
+      "effects": [
+        "@docusaurus/bundler",
+        "html-webpack-plugin"
+      ],
+      "range": "*",
+      "nodes": [
+        "node_modules/html-minifier-terser",
+        "node_modules/html-webpack-plugin/node_modules/html-minifier-terser"
+      ],
+      "fixAvailable": false
+    },
     "html-webpack-plugin": {
       "name": "html-webpack-plugin",
       "severity": "high",
       "isDirect": false,
       "via": [
+        "html-minifier-terser",
         "pretty-error"
       ],
       "effects": [
         "@docusaurus/core"
       ],
-      "range": ">=5.3.2",
+      "range": ">=4.0.0-alpha",
       "nodes": [
         "node_modules/html-webpack-plugin"
       ],
@@ -702,10 +857,10 @@
     "vulnerabilities": {
       "info": 0,
       "low": 0,
-      "moderate": 0,
-      "high": 34,
+      "moderate": 11,
+      "high": 24,
       "critical": 0,
-      "total": 34
+      "total": 35
     },
     "dependencies": {
       "prod": 1408,
