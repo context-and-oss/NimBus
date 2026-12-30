@@ -37,8 +37,9 @@ public sealed partial class AgentApiKeyProvider : IAgentApiKeyProvider, IDisposa
     private readonly ILogger<AgentApiKeyProvider> _logger;
     private readonly TimeProvider _time;
     private readonly SemaphoreSlim _refresh = new(1, 1);
+    private readonly Lock _stateLock = new();
     private Entry? _entry;
-    private long _lastReadTicks;
+    private long _acceptGeneration;
 
     /// <summary>Creates the provider.</summary>
     public AgentApiKeyProvider(IEndpointMetadataStore store, ILogger<AgentApiKeyProvider> logger, TimeProvider time)
@@ -50,33 +51,58 @@ public sealed partial class AgentApiKeyProvider : IAgentApiKeyProvider, IDisposa
 
     /// <inheritdoc/>
     public async Task<AgentApiKeySettings?> GetAsync()
+        => (await GetSnapshotAsync().ConfigureAwait(false)).Settings;
+
+    internal static async Task<(AgentApiKeySettings? Settings, DateTimeOffset? ReadAt)> ReadSnapshotAsync(IAgentApiKeyProvider keys)
+        => keys is AgentApiKeyProvider provider
+            ? await provider.GetSnapshotAsync().ConfigureAwait(false)
+            : (await keys.GetAsync().ConfigureAwait(false), keys.LastReadAtUtc);
+
+    internal async Task<(AgentApiKeySettings? Settings, DateTimeOffset? ReadAt)> GetSnapshotAsync()
     {
-        var entry = Volatile.Read(ref _entry);
-        if (entry is not null && _time.GetUtcNow() < entry.ExpiresAt)
-            return entry.Settings;
+        lock (_stateLock)
+        {
+            if (_entry is { } cached && _time.GetUtcNow() < cached.ExpiresAt)
+                return (cached.Settings, cached.ReadAt);
+        }
 
         // Single-flight: every agent request passes here, so one read refreshes for all.
         await _refresh.WaitAsync().ConfigureAwait(false);
         try
         {
-            entry = Volatile.Read(ref _entry);
-            if (entry is not null && _time.GetUtcNow() < entry.ExpiresAt)
-                return entry.Settings;
+            Entry? entry;
+            long gen;
+            lock (_stateLock)
+            {
+                if (_entry is { } cached && _time.GetUtcNow() < cached.ExpiresAt)
+                    return (cached.Settings, cached.ReadAt);
+                entry = _entry;
+                gen = _acceptGeneration;
+            }
 
+            Entry next;
             try
             {
-                var settings = await _store.GetAgentApiKeySettings().ConfigureAwait(false);
                 var readAt = _time.GetUtcNow();
-                Volatile.Write(ref _entry, new Entry(settings, readAt + SuccessTtl));
-                Interlocked.Exchange(ref _lastReadTicks, readAt.UtcTicks);
-                return settings;
+                var settings = await _store.GetAgentApiKeySettings().ConfigureAwait(false);
+                next = new Entry(settings, readAt, readAt + SuccessTtl);
             }
             catch (Exception ex)
             {
-                // Fail closed: keep the last list, or none at all.
+                // Fail closed: keep the last list and its original read timestamp.
                 LogAgentApiKeyReadFailed(_logger, ex);
-                Volatile.Write(ref _entry, new Entry(entry?.Settings, _time.GetUtcNow() + FailureTtl));
-                return entry?.Settings;
+                next = new Entry(entry?.Settings, entry?.ReadAt, _time.GetUtcNow() + FailureTtl);
+            }
+
+            lock (_stateLock)
+            {
+                if (_acceptGeneration == gen)
+                {
+                    _entry = next;
+                    return (next.Settings, next.ReadAt);
+                }
+
+                return (_entry?.Settings, _entry?.ReadAt);
             }
         }
         finally
@@ -90,8 +116,12 @@ public sealed partial class AgentApiKeyProvider : IAgentApiKeyProvider, IDisposa
     {
         ArgumentNullException.ThrowIfNull(settings);
         var acceptedAt = _time.GetUtcNow();
-        Volatile.Write(ref _entry, new Entry(settings.Clone(), acceptedAt + SuccessTtl));
-        Interlocked.Exchange(ref _lastReadTicks, acceptedAt.UtcTicks);
+        var next = new Entry(settings.Clone(), acceptedAt, acceptedAt + SuccessTtl);
+        lock (_stateLock)
+        {
+            _acceptGeneration++;
+            _entry = next;
+        }
     }
 
     /// <inheritdoc/>
@@ -99,15 +129,15 @@ public sealed partial class AgentApiKeyProvider : IAgentApiKeyProvider, IDisposa
     {
         get
         {
-            var ticks = Interlocked.Read(ref _lastReadTicks);
-            return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
+            lock (_stateLock)
+                return _entry?.ReadAt;
         }
     }
 
     /// <inheritdoc/>
     public void Dispose() => _refresh.Dispose();
 
-    private sealed record Entry(AgentApiKeySettings? Settings, DateTimeOffset ExpiresAt);
+    private sealed record Entry(AgentApiKeySettings? Settings, DateTimeOffset? ReadAt, DateTimeOffset ExpiresAt);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Agent API key read failed; keeping the last loaded keys")]
     private static partial void LogAgentApiKeyReadFailed(ILogger logger, Exception exception);

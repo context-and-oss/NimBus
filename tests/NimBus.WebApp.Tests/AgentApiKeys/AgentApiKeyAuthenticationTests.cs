@@ -188,30 +188,123 @@ public class AgentApiKeyAuthenticationTests
         Assert.AreEqual("r1", (await provider.GetAsync())!.Revision);
     }
 
+    [TestMethod]
+    public async Task Stale_key_list_past_bound_is_refused_without_usage_or_anomaly_and_recovers_after_fresh_read()
+    {
+        var store = new SwitchableCountingKeyStore();
+        var anomalies = new CountingAnomalyTracker();
+        await using var host = await Host.CreateAsync(store, anomalies);
+        var key = await host.IssueAsync("enrichment-agent", k => k.ExpiresAtUtc = Now.UtcDateTime.AddMinutes(30));
+
+        // Fresh list succeeds and records usage once.
+        Assert.IsTrue((await host.AuthenticateAsync(key.Key)).Succeeded);
+        Assert.AreEqual(1, store.UsageWrites);
+
+        // Store goes down: within 5 minutes the cached list still works.
+        store.Down = true;
+        host.Time.Advance(TimeSpan.FromMinutes(4));
+        Assert.IsTrue((await host.AuthenticateAsync(key.Key)).Succeeded, "within the five-minute bound");
+
+        // Repeated failed refreshes must not restart the staleness clock.
+        host.Time.Advance(TimeSpan.FromSeconds(30));
+        Assert.IsTrue((await host.AuthenticateAsync(key.Key)).Succeeded, "still within bound after failed refresh");
+
+        // Past five minutes from the last successful read: refused without usage write or anomaly.
+        host.Time.Advance(TimeSpan.FromSeconds(40));
+        var usageBefore = store.UsageWrites;
+        var stale = await host.AuthenticateAsync(key.Key);
+        Assert.IsNotNull(stale.Failure, "past the five-minute bound");
+        Assert.AreEqual(usageBefore, store.UsageWrites, "stale refusal must not record key use");
+        Assert.AreEqual(0, anomalies.RecordCalls, "store-outage staleness must not record an anomaly");
+
+        // Store recovers: after FailureTtl, a fresh read succeeds again.
+        store.Down = false;
+        host.Time.Advance(TimeSpan.FromSeconds(10));
+        Assert.IsTrue((await host.AuthenticateAsync(key.Key)).Succeeded, "recovers after fresh read");
+
+        // Past key expiry on a fresh list still fails.
+        host.Time.Advance(TimeSpan.FromMinutes(30));
+        Assert.IsNotNull((await host.AuthenticateAsync(key.Key)).Failure, "expired key fails after recovery");
+    }
+
+    [TestMethod]
+    public async Task Empty_cache_in_flight_read_never_overwrites_a_production_revoke_and_outage_after_save_keeps_working_agents()
+    {
+        // 1. Empty cache with a slow store read in flight while a production RevokeAsync commits.
+        var time = new FakeTimeProvider(Now);
+        var gatedStore = new GatedKeyStore();
+        var provider = new AgentApiKeyProvider(gatedStore, NullLogger<AgentApiKeyProvider>.Instance, time);
+        var service = new AgentApiKeyService(gatedStore, provider, time);
+
+        var issued = await service.CreateAsync("enrichment-agent", name: "k1", expiresAtUtc: null, createdBy: "owner");
+        Assert.AreEqual(AgentApiKeyChangeStatus.Saved, issued.Status);
+
+        // Fresh provider with an empty cache starts a slow read that captures the pre-revocation list.
+        var coldProvider = new AgentApiKeyProvider(gatedStore, NullLogger<AgentApiKeyProvider>.Instance, time);
+        var coldService = new AgentApiKeyService(gatedStore, coldProvider, time);
+        gatedStore.GateNextRead = true;
+        var inFlight = coldProvider.GetAsync();
+        await gatedStore.ReadStarted.Task;
+
+        // While the cold read is in flight, a production RevokeAsync commits and updates coldProvider.
+        time.Advance(TimeSpan.FromSeconds(1));
+        var revoked = await coldService.RevokeAsync(issued.Key!.KeyId, "owner");
+        Assert.AreEqual(AgentApiKeyChangeStatus.Saved, revoked.Status);
+
+        // Completing the older read must not restore the pre-revocation list.
+        gatedStore.ReleaseRead.SetResult();
+        var returned = await inFlight;
+        var current = await coldProvider.GetAsync();
+        Assert.AreEqual(revoked.Settings.Revision, returned!.Revision);
+        Assert.IsNotNull(current!.Keys.Single(k => k.KeyId == issued.Key.KeyId).RevokedAtUtc);
+
+        // 2. Store outage right after a production RevokeAsync: working agent keeps authenticating, revoked key is refused.
+        var flakyStore = new SwitchableCountingKeyStore();
+        await using var host = await Host.CreateAsync(flakyStore);
+        var hostService = host.CreateService();
+        var activeKey = await hostService.CreateAsync("agent-good", name: "good", expiresAtUtc: null, createdBy: "owner");
+        var revokedKey = await hostService.CreateAsync("agent-revoked", name: "bad", expiresAtUtc: null, createdBy: "owner");
+        Assert.AreEqual(AgentApiKeyChangeStatus.Saved, (await hostService.RevokeAsync(revokedKey.Key!.KeyId, "owner")).Status);
+
+        flakyStore.Down = true;
+        Assert.IsTrue((await host.AuthenticateAsync(activeKey.FullKey)).Succeeded, "Working agent continues during outage after save.");
+        Assert.IsNotNull((await host.AuthenticateAsync(revokedKey.FullKey)).Failure, "Revoked key is refused immediately during outage.");
+
+        // Five-minute staleness bound still applies from the save's timestamp.
+        host.Time.Advance(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1));
+        Assert.IsNotNull((await host.AuthenticateAsync(activeKey.FullKey)).Failure, "Saved list still expires after 5 minutes of outage.");
+    }
+
     private sealed class Host : IAsyncDisposable
     {
         private readonly ServiceProvider _services;
 
-        private Host(ServiceProvider services, IEndpointMetadataStore store)
+        private Host(ServiceProvider services, IEndpointMetadataStore store, FakeTimeProvider time)
         {
             _services = services;
             Store = store;
+            Time = time;
         }
 
         public IEndpointMetadataStore Store { get; }
 
-        public static Task<Host> CreateAsync(IEndpointMetadataStore? store = null)
+        public FakeTimeProvider Time { get; }
+
+        public static Task<Host> CreateAsync(IEndpointMetadataStore? store = null, IAgentApiAnomalyTracker? anomalies = null)
         {
             store ??= new InMemoryMessageStore();
+            var time = new FakeTimeProvider(Now);
             var services = new ServiceCollection();
             services.AddLogging();
-            services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
+            services.AddSingleton<TimeProvider>(time);
             services.AddSingleton(store);
+            if (anomalies is not null)
+                services.AddSingleton(anomalies);
             services.AddSingleton<IAgentApiKeyProvider, AgentApiKeyProvider>();
             services.AddSingleton<IAgentApiKeyUsageRecorder, AgentApiKeyUsageRecorder>();
             services.AddAuthentication()
                 .AddScheme<AuthenticationSchemeOptions, AgentApiKeyAuthenticationHandler>(AgentApiKeyDefaults.SchemeName, null);
-            return Task.FromResult(new Host(services.BuildServiceProvider(), store));
+            return Task.FromResult(new Host(services.BuildServiceProvider(), store, time));
         }
 
         public async Task<GeneratedAgentApiKey> IssueAsync(string agentId, Action<AgentApiKey>? customize = null)
@@ -234,6 +327,9 @@ public class AgentApiKeyAuthenticationTests
             _services.GetRequiredService<IAgentApiKeyProvider>().Accept(next);
             return generated;
         }
+
+        public AgentApiKeyService CreateService()
+            => new(Store, _services.GetRequiredService<IAgentApiKeyProvider>(), Time);
 
         public async Task<AuthenticateResult> AuthenticateAsync(string? key)
         {
@@ -265,5 +361,55 @@ public class AgentApiKeyAuthenticationTests
             Writes.Add(keyId);
             return base.RecordAgentApiKeyUse(keyId, usedAtUtc);
         }
+    }
+
+    private sealed class SwitchableCountingKeyStore : InMemoryMessageStore
+    {
+        public bool Down { get; set; }
+
+        public int UsageWrites { get; private set; }
+
+        public override Task<AgentApiKeySettings> GetAgentApiKeySettings()
+            => Down ? throw new InvalidOperationException("store down") : base.GetAgentApiKeySettings();
+
+        public override Task RecordAgentApiKeyUse(string keyId, DateTime usedAtUtc)
+        {
+            UsageWrites++;
+            return Down ? throw new InvalidOperationException("store down") : base.RecordAgentApiKeyUse(keyId, usedAtUtc);
+        }
+    }
+
+    private sealed class GatedKeyStore : InMemoryMessageStore
+    {
+        public bool GateNextRead { get; set; }
+
+        public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async Task<AgentApiKeySettings> GetAgentApiKeySettings()
+        {
+            var snapshot = await base.GetAgentApiKeySettings();
+            if (GateNextRead)
+            {
+                GateNextRead = false;
+                ReadStarted.TrySetResult();
+                await ReleaseRead.Task;
+            }
+
+            return snapshot;
+        }
+    }
+
+    private sealed class CountingAnomalyTracker : IAgentApiAnomalyTracker
+    {
+        public int RecordCalls { get; private set; }
+
+        public void Record(string? keyId, string? agentId, string? claimedAgentId, string reason, int statusCode)
+            => RecordCalls++;
+
+        public void RecordEmptyReceive(string? keyId, string? agentId, int statusCode) { }
+
+        public AgentApiAnomalySnapshot GetSnapshot() => new(5, false, []);
     }
 }

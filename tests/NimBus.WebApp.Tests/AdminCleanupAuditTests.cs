@@ -335,6 +335,148 @@ public sealed class AdminCleanupAuditTests
         Assert.IsTrue(denied.AccessDenied);
     }
 
+    // ───────── Topology cleanup, topic deletion and bulk skip audits ─────────
+
+    [TestMethod]
+    public async Task Topology_cleanup_records_counts_and_names_without_exception_text_on_full_and_partial_runs()
+    {
+        const string secretError = "ServiceBusException: internal-namespace.servicebus.windows.net connection refused";
+        var harness = new Harness();
+        harness.Admin.TopologyCleanupResult = new TopologyCleanupResult
+        {
+            DeletedSubscriptions = ["sub-old"],
+            DeletedRules = ["sub-a/old-rule"],
+            Errors = [$"Rule sub-a/stuck: {secretError}", $"Subscription sub-stuck: {secretError}"],
+        };
+
+        var response = await harness.Owner().PostAdminTopologyRemoveDeprecatedAsync(EndpointId);
+
+        Assert.AreSame(harness.Admin.TopologyCleanupResult, ((OkObjectResult)response.Result!).Value);
+        var audit = harness.Audit.Logged.Single();
+        Assert.AreEqual(MessageAuditType.ManageSubscription, audit.Type);
+        Assert.IsFalse(audit.AccessDenied);
+        Assert.AreEqual(EndpointId, audit.EndpointId);
+        Assert.IsFalse(audit.Data!.Contains(secretError, StringComparison.OrdinalIgnoreCase), "Exception text must never enter the audit record.");
+        Assert.IsFalse(audit.Data.Contains("ServiceBusException", StringComparison.OrdinalIgnoreCase));
+        var data = JObject.Parse(audit.Data);
+        Assert.AreEqual("remove-deprecated-topology", (string?)data["action"]);
+        Assert.AreEqual(1, (int?)data["deletedSubscriptionCount"]);
+        Assert.AreEqual(1, (int?)data["deletedRuleCount"]);
+        Assert.AreEqual(2, (int?)data["errorCount"]);
+        CollectionAssert.AreEqual(new[] { "sub-old" }, data["deletedSubscriptions"]!.Select(x => (string?)x).ToArray());
+        CollectionAssert.AreEqual(new[] { "sub-a/old-rule" }, data["deletedRules"]!.Select(x => (string?)x).ToArray());
+        Assert.IsFalse((bool?)data["namesTruncated"]);
+    }
+
+    [TestMethod]
+    public async Task Oversized_topology_cleanup_records_counts_first_and_bounds_names()
+    {
+        var harness = new Harness();
+        harness.Admin.TopologyCleanupResult = new TopologyCleanupResult
+        {
+            DeletedSubscriptions = Enumerable.Range(1, 40).Select(i => $"deprecated-subscription-{i:D3}").ToList(),
+            DeletedRules = Enumerable.Range(1, 40).Select(i => $"subscription-alpha/deprecated-rule-{i:D3}").ToList(),
+            Errors = ["Rule sub/r: boom"],
+        };
+
+        var response = await harness.Owner().PostAdminTopologyRemoveDeprecatedAsync(EndpointId);
+
+        Assert.IsInstanceOfType<OkObjectResult>(response.Result);
+        var audit = harness.Audit.Logged.Single();
+        Assert.IsTrue(audit.Data!.Length <= AuditLogService.DataTruncationLimit, $"Audit data must fit under the 4 KB cap: {audit.Data.Length}");
+        var data = JObject.Parse(audit.Data);
+        Assert.AreEqual(40, (int?)data["deletedSubscriptionCount"]);
+        Assert.AreEqual(40, (int?)data["deletedRuleCount"]);
+        Assert.AreEqual(1, (int?)data["errorCount"]);
+        Assert.AreEqual(20, data["deletedSubscriptions"]!.Count());
+        Assert.AreEqual(20, data["deletedRules"]!.Count());
+        Assert.IsTrue((bool?)data["namesTruncated"]);
+        // Counts appear before the name arrays so even a downstream parser sees them first.
+        Assert.IsTrue(audit.Data.IndexOf("errorCount", StringComparison.Ordinal) < audit.Data.IndexOf("deletedSubscriptions", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task Topology_cleanup_success_with_zero_errors_and_maximum_length_names_fits_audit_cap()
+    {
+        var harness = new Harness();
+        var subPrefix = new string('s', 47);
+        var rulePrefix = new string('r', 47);
+        harness.Admin.TopologyCleanupResult = new TopologyCleanupResult
+        {
+            DeletedSubscriptions = Enumerable.Range(1, 20).Select(i => $"{subPrefix}-{i:D2}").ToList(),
+            DeletedRules = Enumerable.Range(1, 20).Select(i => $"{subPrefix}-{i:D2}/{rulePrefix}-{i:D2}").ToList(),
+            Errors = [],
+        };
+
+        var response = await harness.Owner().PostAdminTopologyRemoveDeprecatedAsync(EndpointId);
+
+        Assert.IsInstanceOfType<OkObjectResult>(response.Result);
+        var audit = harness.Audit.Logged.Single();
+        Assert.AreEqual(MessageAuditType.ManageSubscription, audit.Type);
+        Assert.IsFalse(audit.AccessDenied);
+        Assert.IsTrue(audit.Data!.Length <= AuditLogService.DataTruncationLimit, $"Audit data must fit under the 4 KB cap: {audit.Data.Length}");
+        var data = JObject.Parse(audit.Data);
+        Assert.AreEqual("remove-deprecated-topology", (string?)data["action"]);
+        Assert.AreEqual(20, (int?)data["deletedSubscriptionCount"]);
+        Assert.AreEqual(20, (int?)data["deletedRuleCount"]);
+        Assert.AreEqual(0, (int?)data["errorCount"]);
+        Assert.AreEqual(20, data["deletedSubscriptions"]!.Count());
+        Assert.AreEqual(20, data["deletedRules"]!.Count());
+        Assert.IsFalse((bool?)data["namesTruncated"]);
+    }
+
+    [TestMethod]
+    public async Task Denied_topology_cleanup_topic_delete_and_bulk_skip_are_audited_without_mutation()
+    {
+        var harness = new Harness();
+
+        var topo = await harness.NonOwner().PostAdminTopologyRemoveDeprecatedAsync(EndpointId);
+        Assert.IsInstanceOfType<ForbidResult>(topo.Result);
+
+        var topic = await harness.NonOwner().DeleteAdminServicebusTopicAsync("stray-topic");
+        Assert.IsInstanceOfType<ForbidResult>(topic.Result);
+
+        var skip = await harness.NonOwner().PostAdminSkipAsync(EndpointId, new SkipRequest { Statuses = [AdminSkipSourceStatus.Failed] });
+        Assert.IsInstanceOfType<ForbidResult>(skip.Result);
+
+        Assert.AreEqual(0, harness.Admin.ActionCalls, "Denied calls must not reach admin actions.");
+        Assert.AreEqual(0, harness.Subscriptions.DeleteTopicCalls, "Denied topic delete must not reach Service Bus.");
+        Assert.AreEqual(3, harness.Audit.Logged.Count);
+
+        Assert.AreEqual(MessageAuditType.ManageSubscription, harness.Audit.Logged[0].Type);
+        Assert.IsTrue(harness.Audit.Logged[0].AccessDenied);
+        Assert.AreEqual(EndpointId, harness.Audit.Logged[0].EndpointId);
+        Assert.AreEqual("remove-deprecated-topology", (string?)JObject.Parse(harness.Audit.Logged[0].Data!)["action"]);
+
+        Assert.AreEqual(MessageAuditType.ManageSubscription, harness.Audit.Logged[1].Type);
+        Assert.IsTrue(harness.Audit.Logged[1].AccessDenied);
+        Assert.AreEqual("delete-topic", (string?)JObject.Parse(harness.Audit.Logged[1].Data!)["action"]);
+        Assert.AreEqual("stray-topic", (string?)JObject.Parse(harness.Audit.Logged[1].Data!)["topicName"]);
+
+        Assert.AreEqual(MessageAuditType.Skip, harness.Audit.Logged[2].Type);
+        Assert.IsTrue(harness.Audit.Logged[2].AccessDenied);
+        Assert.AreEqual(EndpointId, harness.Audit.Logged[2].EndpointId);
+        Assert.AreEqual("bulk-skip", (string?)JObject.Parse(harness.Audit.Logged[2].Data!)["action"]);
+    }
+
+    [TestMethod]
+    public async Task Disabled_ManageSubscription_skips_completed_topology_cleanup_but_records_denials()
+    {
+        var store = new AuditStore();
+        var provider = new AuditSettingsProvider(store, NullLogger<AuditSettingsProvider>.Instance);
+        await provider.SaveAsync([MessageAuditType.ManageSubscription]);
+        var harness = new Harness(new AuditLogService(NullLogger<AuditLogService>.Instance, store, provider));
+        harness.Admin.TopologyCleanupResult = new TopologyCleanupResult { DeletedSubscriptions = [], DeletedRules = [], Errors = [] };
+
+        await harness.Owner().PostAdminTopologyRemoveDeprecatedAsync(EndpointId);
+        Assert.AreEqual(0, store.Written.Count, "Disabled ManageSubscription skips completed cleanup.");
+
+        await harness.NonOwner().PostAdminTopologyRemoveDeprecatedAsync(EndpointId);
+        await harness.NonOwner().DeleteAdminServicebusTopicAsync("stray-topic");
+        Assert.AreEqual(2, store.Written.Count);
+        Assert.IsTrue(store.Written.All(w => w.AuditType == MessageAuditType.ManageSubscription && w.AccessDenied));
+    }
+
     // ───────── Helpers ─────────
 
     private static CopyRequest CopyRequest(DateTime? from, DateTime? to) => new()
@@ -371,6 +513,8 @@ public sealed class AdminCleanupAuditTests
 
         public RecordingAdminService Admin { get; } = new();
 
+        public RecordingSubscriptionAdmin Subscriptions { get; } = new();
+
         public RecordingAudit Audit { get; } = new();
 
         public AdminImplementation Owner() => Create(new[]
@@ -403,7 +547,7 @@ public sealed class AdminCleanupAuditTests
             return new AdminImplementation(
                 accessor,
                 Admin,
-                subscriptionAdminService: null!,
+                Subscriptions,
                 _platform,
                 configuration,
                 _auditService,
@@ -448,6 +592,8 @@ public sealed class AdminCleanupAuditTests
 
         public CopyResult CopyResult { get; set; } = new() { EventsCopied = 1, MessagesCopied = 1 };
 
+        public TopologyCleanupResult TopologyCleanupResult { get; set; } = new() { DeletedSubscriptions = [], DeletedRules = [], Errors = [] };
+
         public string DeleteEventOutcome { get; set; } = "deleted";
 
         public List<string>? DeletedStatuses { get; private set; }
@@ -489,7 +635,7 @@ public sealed class AdminCleanupAuditTests
         public Task<PlatformConfig> GetPlatformConfigAsync(IPlatform platform) => Unexpected<PlatformConfig>();
         public Task<TopologyAuditResult> AuditTopologyAsync(string endpointName) => Unexpected<TopologyAuditResult>();
         public Task<TopologyDriftResult> GetTopologyDriftAsync(string endpointName) => Unexpected<TopologyDriftResult>();
-        public Task<TopologyCleanupResult> RemoveDeprecatedTopologyAsync(string endpointName) => Unexpected<TopologyCleanupResult>();
+        public Task<TopologyCleanupResult> RemoveDeprecatedTopologyAsync(string endpointName) => Act(TopologyCleanupResult);
         public Task<BulkResubmitPreview> PreviewFailedMessagesAsync(string endpointId) => Unexpected<BulkResubmitPreview>();
         public Task<int> GetDeadLetteredCountAsync(string endpointId) => Unexpected<int>();
         public Task<DeadLetterQueueCounts?> GetDeadLetterQueueCountsAsync(string endpointId) => Unexpected<DeadLetterQueueCounts?>();
@@ -507,6 +653,30 @@ public sealed class AdminCleanupAuditTests
         public Task<DeferredReprocessResult> ReprocessDeferredAsync(string endpointId, string sessionId) => Unexpected<DeferredReprocessResult>();
         public Task<StalePendingPreview> PreviewStalePendingAsync(string endpointId, DateTime? enqueuedBefore, int maxRows) => Unexpected<StalePendingPreview>();
         public Task<StalePendingReconcileResult> ReconcileStalePendingAsync(string endpointId, DateTime enqueuedBefore, int? maxRepairs, string auditorName, string? note) => Unexpected<StalePendingReconcileResult>();
+    }
+
+    private sealed class RecordingSubscriptionAdmin : ISubscriptionAdminService
+    {
+        public int DeleteTopicCalls { get; private set; }
+
+        public Task<SubscriptionActionResult> DeleteTopicAsync(string topicName)
+        {
+            DeleteTopicCalls++;
+            return Task.FromResult(new SubscriptionActionResult { Action = "delete-topic", Succeeded = true });
+        }
+
+        private static Task<T> Unexpected<T>() => throw new AssertFailedException("Unexpected subscription admin call.");
+        public Task<IEnumerable<ServiceBusTopicOverview>> GetTopicOverviewAsync() => Unexpected<IEnumerable<ServiceBusTopicOverview>>();
+        public Task<IEnumerable<ServiceBusSubscriptionInfo>> GetSubscriptionsAsync(string topicName) => Unexpected<IEnumerable<ServiceBusSubscriptionInfo>>();
+        public Task<DeadLetterOverview> GetResolverDeadLettersAsync(string subscriptionName, CancellationToken cancellationToken = default) => Unexpected<DeadLetterOverview>();
+        public Task<BulkOperationResult> ResubmitResolverDeadLettersAsync(string subscriptionName, bool all, string? reason, CancellationToken cancellationToken = default) => Unexpected<BulkOperationResult>();
+        public Task<SubscriptionActionResult> SetSubscriptionStatusAsync(string topicName, string subscriptionName, bool enable) => Unexpected<SubscriptionActionResult>();
+        public Task<BulkOperationResult> PurgeSubscriptionAsync(string topicName, string subscriptionName) => Unexpected<BulkOperationResult>();
+        public Task<BulkOperationResult> PurgeDeadLetterQueueAsync(string topicName, string subscriptionName) => Unexpected<BulkOperationResult>();
+        public Task<SubscriptionActionResult> RecreateSubscriptionAsync(string topicName, string subscriptionName) => Unexpected<SubscriptionActionResult>();
+        public Task<SubscriptionActionResult> DeleteSubscriptionAsync(string topicName, string subscriptionName) => Unexpected<SubscriptionActionResult>();
+        public Task<SubscriptionActionResult> DeleteRuleAsync(string topicName, string subscriptionName, string ruleName) => Unexpected<SubscriptionActionResult>();
+        public Task<SubscriptionActionResult> RestoreRulesAsync(string topicName, string subscriptionName) => Unexpected<SubscriptionActionResult>();
     }
 
     private sealed class FakePlatform : IPlatform

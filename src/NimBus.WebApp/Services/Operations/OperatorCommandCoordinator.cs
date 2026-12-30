@@ -225,17 +225,22 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
     /// <inheritdoc/>
     public async Task<OperatorTargetLookup> FindByMessageAsync(string eventId, string messageId)
     {
-        var message = await GetMessageWithFallback(eventId, messageId);
+        var can = await OpenFreshAccessAsync();
+        List<string>? readable = null;
+        if (_platform is not null)
+        {
+            readable = new List<string>();
+            foreach (var ep in _platform.Endpoints)
+                if (await can(AccessRole.Reader, ep.Id)) readable.Add(ep.Id);
+        }
+
+        var message = await GetMessageWithFallback(eventId, messageId, readable);
         if (message == null)
             return new(OperatorCommandStatus.NotFound);
 
         var endpointId = TargetEndpoint(message);
-        if (string.IsNullOrEmpty(endpointId))
-            return new(OperatorCommandStatus.NotFound);
-
-        // From and To are the sender's words. A message that names this endpoint but was recorded
-        // under another one is not a message of this endpoint's event.
-        if (!IsRecordedUnder(message, endpointId))
+        if (string.IsNullOrEmpty(endpointId) || !IsRecordedUnder(message, endpointId)
+            || !await can(AccessRole.Reader, endpointId))
             return new(OperatorCommandStatus.NotFound);
 
         UnresolvedEvent? row;
@@ -250,16 +255,29 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
 
         // The UI acts on the row's latest message. A row that is gone (already resubmitted,
         // skipped or purged) or has moved on to a newer attempt is no longer what the
-        // operator looked at.
+        // operator looked at. Check Contributor before reporting Stale so a Reader gets 403.
         if (row == null
             || !string.Equals(row.SessionId, message.SessionId, StringComparison.Ordinal)
             || (row.LastMessageId != null && !string.Equals(row.LastMessageId, messageId, StringComparison.Ordinal)))
         {
-            return new(OperatorCommandStatus.Stale);
+            return await can(AccessRole.Contributor, endpointId)
+                ? new(OperatorCommandStatus.Stale)
+                : new(OperatorCommandStatus.Forbidden) { DeniedEndpointId = endpointId };
         }
 
         return new(OperatorCommandStatus.Accepted,
             new OperatorCommandTarget(endpointId, row, message, OperatorMessageVersion.From(row)));
+    }
+
+    private async Task<Func<AccessRole, string, Task<bool>>> OpenFreshAccessAsync()
+    {
+        if (_authorization is EndpointAuthorizationService service)
+        {
+            var access = await service.GetFreshAccessAsync();
+            return (required, ep) => Task.FromResult(service.Satisfies(access, required, ep));
+        }
+
+        return _authorization.HasRoleFreshAsync;
     }
 
     /// <inheritdoc/>
@@ -499,15 +517,15 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         // background task; its audit rows then carry no principal, only the decider's name.
         var decidedBy = string.IsNullOrWhiteSpace(context.DecidedBy) ? null : context.DecidedBy;
         var httpContext = _httpContextAccessor.HttpContext ?? (decidedBy is not null ? new DefaultHttpContext() : null!);
-        if (!IsActionable(target.Row, context.Channel))
-            return await NotRunAsync(journal, new(OperatorCommandStatus.NotAllowed, $"A {target.Row.ResolutionStatus} message cannot be {Verb(auditType)}."));
-
         if (decidedBy is null && !await _authorization.HasRoleFreshAsync(AccessRole.Contributor, target.EndpointId))
         {
             await _audit.LogAuditAsync(auditType, httpContext, accessDenied: true, data: auditData,
                 eventId: target.EventId, endpointId: target.EndpointId, eventTypeId: eventTypeId);
             return await NotRunAsync(journal, new(OperatorCommandStatus.Forbidden));
         }
+
+        if (!IsActionable(target.Row, context.Channel))
+            return await NotRunAsync(journal, new(OperatorCommandStatus.NotAllowed, $"A {target.Row.ResolutionStatus} message cannot be {Verb(auditType)}."));
 
         if (preClaimRefusal?.Invoke() is { } refusal)
         {
@@ -665,7 +683,7 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
         await GetMessageOnEndpointAsync(target.EventId, target.Message.OriginatingMessageId, target.EndpointId)
         ?? MessageEntityFromUnresolvedEvent(target.Row);
 
-    private async Task<MessageEntity?> GetMessageWithFallback(string eventId, string? messageId)
+    private async Task<MessageEntity?> GetMessageWithFallback(string eventId, string? messageId, IReadOnlyList<string>? readableEndpoints)
     {
         if (!string.IsNullOrEmpty(messageId))
         {
@@ -674,18 +692,20 @@ public sealed partial class OperatorCommandCoordinator : IOperatorCommands
                 return message;
         }
 
-        // Fallback: the message wasn't in the shared messages container, so probe the
-        // per-endpoint containers. An event lives in exactly one of them, so probe concurrently.
-        var probes = _platform.Endpoints.Select(async ep =>
+        if (readableEndpoints is not { Count: > 0 })
+            return null;
+
+        // Fallback: probe only the endpoints the caller may read.
+        var probes = readableEndpoints.Select(async epId =>
         {
             try
             {
-                return (ep.Id, Event: await _store.GetEvent(ep.Id, eventId));
+                return (Id: epId, Event: await _store.GetEvent(epId, eventId));
             }
             catch (Exception ex)
             {
-                LogFallbackLookupFailedForEndpoint(_logger, ex, ep.Id);
-                return (ep.Id, Event: (UnresolvedEvent?)null);
+                LogFallbackLookupFailedForEndpoint(_logger, ex, epId);
+                return (Id: epId, Event: (UnresolvedEvent?)null);
             }
         });
 

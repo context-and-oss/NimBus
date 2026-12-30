@@ -15,6 +15,7 @@ using NimBus.Core.Messages.PII;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
+using NimBus.Shared;
 using NimBus.WebApp.Mcp.Operations;
 using NimBus.WebApp.Services.Operations;
 
@@ -247,11 +248,12 @@ public sealed partial class ApprovalRequestService
                 "The summary, reasons and evidence could not be checked for sensitive values, so the request was not filed.");
         }
 
+        var dates = WrittenDateScrubber.Collect(payload, sensitive);
         foreach (var field in fields)
         {
-            field.Reason = ApprovalText.Scrub(field.Reason, sensitive, ApprovalText.MaxReasonLength);
+            field.Reason = WrittenDateScrubber.Scrub(ApprovalText.Scrub(field.Reason, sensitive, ApprovalText.MaxReasonLength), dates)!;
             if (field.EvidenceValue is not null)
-                field.EvidenceValue = ApprovalText.Scrub(field.EvidenceValue, sensitive, ApprovalText.MaxEvidenceLength);
+                field.EvidenceValue = WrittenDateScrubber.Scrub(ApprovalText.Scrub(field.EvidenceValue, sensitive, ApprovalText.MaxEvidenceLength), dates)!;
         }
 
         var now = UtcNow;
@@ -273,7 +275,7 @@ public sealed partial class ApprovalRequestService
             RequestedBy = filing.RequestedBy,
             IdempotencyKey = filing.IdempotencyKey,
             ContentHash = contentHash,
-            Summary = ApprovalText.Scrub(filing.Summary.Trim(), sensitive, ApprovalText.MaxSummaryLength),
+            Summary = WrittenDateScrubber.Scrub(ApprovalText.Scrub(filing.Summary.Trim(), sensitive, ApprovalText.MaxSummaryLength), dates)!,
             Fields = fields,
             State = ApprovalRequestState.Pending,
             CreatedAtUtc = now,

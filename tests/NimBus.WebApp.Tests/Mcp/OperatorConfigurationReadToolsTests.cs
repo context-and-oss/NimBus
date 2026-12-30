@@ -288,6 +288,77 @@ public sealed class OperatorConfigurationReadToolsTests
         }
     }
 
+    [TestMethod]
+    public async Task List_access_requires_read_access_before_owner_check_and_reports_unreadable_endpoints_as_not_found()
+    {
+        // BillingEndpoint exists in the catalog and is not hidden, but the caller has no role on it.
+        // ErpEndpoint is readable (not Owner); NoSuchEndpoint does not exist.
+        await using (var host = await StartHostAsync(
+            new McpTestHost.StubAccess { Owners = [Endpoint] },
+            configureServices: services => services.AddSingleton<IAccessControlStore>(sp => sp.GetRequiredService<InMemoryMessageStore>())))
+        {
+            await using var client = await host.CreateClientAsync(McpTestHost.CreateToken(scopes: ObserveScope));
+
+            var unreadable = await client.CallToolAsync("nimbus_list_access", new Dictionary<string, object?> { ["endpointId"] = "BillingEndpoint" });
+            var unreadableLower = await client.CallToolAsync("nimbus_list_access", new Dictionary<string, object?> { ["endpointId"] = "billingendpoint" });
+            var absent = await client.CallToolAsync("nimbus_list_access", new Dictionary<string, object?> { ["endpointId"] = "NoSuchEndpoint" });
+
+            Assert.IsTrue(unreadable.IsError == true);
+            Assert.IsTrue(unreadableLower.IsError == true);
+            Assert.IsTrue(absent.IsError == true);
+            StringAssert.Contains(ErrorText(unreadable), "[EndpointNotFound]", StringComparison.Ordinal);
+            StringAssert.Contains(ErrorText(unreadableLower), "[EndpointNotFound]", StringComparison.Ordinal);
+            StringAssert.Contains(ErrorText(absent), "[EndpointNotFound]", StringComparison.Ordinal);
+            Assert.AreEqual(
+                ErrorText(absent).Replace("NoSuchEndpoint", "BillingEndpoint", StringComparison.Ordinal),
+                ErrorText(unreadable));
+            Assert.IsFalse(ErrorText(unreadableLower).Contains("BillingEndpoint", StringComparison.Ordinal));
+            Assert.AreEqual(0, host.Get<McpTestHost.RecordingAuditLog>().Rows.Count);
+
+            // A Reader on ErpEndpoint (including mixed casing) still receives the existing Owner refusal text.
+            foreach (var name in new[] { OtherEndpoint, "eRpEnDpOiNt" })
+            {
+                var readableNonOwner = await client.CallToolAsync("nimbus_list_access", new Dictionary<string, object?> { ["endpointId"] = name });
+                Assert.IsTrue(readableNonOwner.IsError == true);
+                StringAssert.Contains(
+                    ErrorText(readableNonOwner),
+                    $"[PermissionDenied] nimbus_list_access requires Owner on endpoint '{OtherEndpoint}', or site Owner.",
+                    StringComparison.Ordinal);
+            }
+
+            // An endpoint Owner with mixed casing gets the canonical endpoint id.
+            var ownMixed = await CallJsonAsync(client, "nimbus_list_access", new() { ["endpointId"] = "cRmEnDpOiNt" });
+            Assert.AreEqual(Endpoint, ownMixed.GetProperty("endpointId").GetString());
+        }
+
+        // A site Owner can read an endpoint not in ReadableEndpoints, including with mixed casing.
+        await using (var siteOwnerHost = await StartHostAsync(
+            new McpTestHost.StubAccess { SiteOwner = true },
+            configureServices: services => services.AddSingleton<IAccessControlStore>(sp => sp.GetRequiredService<InMemoryMessageStore>())))
+        {
+            await using var client = await siteOwnerHost.CreateClientAsync(McpTestHost.CreateToken(scopes: ObserveScope));
+            var billingResult = await CallJsonAsync(client, "nimbus_list_access", new() { ["endpointId"] = "bIlLiNgEnDpOiNt" });
+            Assert.AreEqual("endpoint", billingResult.GetProperty("scope").GetString());
+            Assert.AreEqual("BillingEndpoint", billingResult.GetProperty("endpointId").GetString());
+        }
+
+        // A hidden endpoint answers the same [EndpointNotFound] as an unreadable or absent one.
+        await using (var hiddenHost = await StartHostAsync(
+            new McpTestHost.StubAccess { Owners = [Endpoint] },
+            policy =>
+            {
+                policy.Endpoints.Visibility = McpEndpointVisibility.AllExcept;
+                policy.Endpoints.Hidden = [OtherEndpoint];
+            },
+            services => services.AddSingleton<IAccessControlStore>(sp => sp.GetRequiredService<InMemoryMessageStore>())))
+        {
+            await using var client = await hiddenHost.CreateClientAsync(McpTestHost.CreateToken(scopes: ObserveScope));
+            var hidden = await client.CallToolAsync("nimbus_list_access", new Dictionary<string, object?> { ["endpointId"] = OtherEndpoint });
+            Assert.IsTrue(hidden.IsError == true);
+            StringAssert.Contains(ErrorText(hidden), "[EndpointNotFound]", StringComparison.Ordinal);
+        }
+    }
+
     // ── nimbus_get_platform_settings ──────────────────────────────────────
 
     [TestMethod]
