@@ -20,7 +20,8 @@ public sealed class OutboxCleanupLoadHarnessTests
         CollectionAssert.AreEqual(new[] { false, true, true, false }, CleanupLoadRunner.BuildAbbaSchedule(1).ToArray());
         CollectionAssert.AreEqual(new[] { false, true, true, false, false, true, true, false }, CleanupLoadRunner.BuildAbbaSchedule(2).ToArray());
         var p = LoadStats.ComputePercentiles([10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
-        Assert.AreEqual(55.0, p.P50Ms, 0.01); Assert.AreEqual(95.5, p.P95Ms, 0.01); Assert.AreEqual(99.1, p.P99Ms, 0.01); Assert.AreEqual(100.0, p.MaxMs, 0.01); Assert.AreEqual(10, p.Count);
+        Assert.AreEqual(55.0, p.P50Ms!.Value, 0.01); Assert.AreEqual(95.5, p.P95Ms!.Value, 0.01); Assert.AreEqual(99.1, p.P99Ms!.Value, 0.01); Assert.AreEqual(100.0, p.MaxMs!.Value, 0.01); Assert.AreEqual(10, p.Count);
+        Assert.IsNull(LoadStats.ComputePercentiles([]).P50Ms);
         var s = LoadStats.ComputeMedianSpread([100, 120, 80, 140]);
         Assert.AreEqual(110.0, s.Median, 0.01); Assert.AreEqual(80.0, s.Min, 0.01); Assert.AreEqual(140.0, s.Max, 0.01); Assert.AreEqual(30.0, s.Iqr, 0.01); Assert.AreEqual(4, s.Samples);
 
@@ -41,6 +42,9 @@ public sealed class OutboxCleanupLoadHarnessTests
         var latWin = latLog.BuildWindow("lat", 0, 2);
         Assert.AreEqual(1, latWin.RowsSent); Assert.AreEqual(1, latWin.UnknownLatencySends);
         Assert.AreEqual(0, latWin.StoreToSentMs.Count, "Unknown latency must not be inserted into percentiles as 0 ms.");
+        var unkText = new CleanupLoadReport(CleanupLoadRunner.CreateEnvironmentMetadata("fake", "Fake", null, "in-mem"), CreateFastFakeOptions(), AdvisoryThresholds.Default, [new ArmResult(1, 1, false, 2, 2, false, latWin, null, null, null, null, null, null)], new ComparisonSummary(new(0, 0, 0, 0, 0), new(0, 0, 0, 0, 0), new(0, 0, 0, 0, 0), new(0, 0, 0, 0, 0), new(0, 0, 0, 0, 0), null, null, true, []), RunOutcome.Passed, [], []).FormatText();
+        StringAssert.Contains(unkText, "store->sent p50/p95/p99=not available (unknownLat=1)", StringComparison.Ordinal);
+        Assert.IsFalse(unkText.Contains("0.0/0.0/0.0 ms", StringComparison.Ordinal), "Empty percentiles must print 'not available', not 0.0/0.0/0.0 ms.");
 
         // Shortest-L rule: 1s and 9s cleanups use L=1s (never 5s median), so post-cleanup rows never leak into the 1s arm.
         ArmRunRecord MakeSyntheticRun(int idx, bool clean, double cleanDur, int rowsFirstSec, int rowsAfterFirstSec)
@@ -128,6 +132,8 @@ public sealed class OutboxCleanupLoadHarnessTests
         AssertRed(f => f.LiveSnapshots["live-1"] = f.LiveSnapshots["live-1"] with { SequenceNumber = 99 }, "SequenceNumber");
         AssertRed(f => f.LiveSnapshots["live-2"] = f.LiveSnapshots["live-2"] with { SequenceNumber = null }, "SequenceNumber");
         AssertRed(f => f.LiveSnapshots["live-2"] = f.LiveSnapshots["live-2"] with { SequenceNumber = 2 }, "SequenceNumber");
+        AssertRed(f => { f.LiveSnapshots["live-2"] = f.LiveSnapshots["live-2"] with { SequenceNumber = 4 }; f.LiveSnapshots["live-3"] = f.LiveSnapshots["live-3"] with { SequenceNumber = 3 }; }, "out of store order");
+        AssertRed(f => f.LiveSnapshots["live-2"] = f.LiveSnapshots["live-2"] with { SequenceNumber = 10 }, "out of store order");
         AssertRed(f => f.LiveSnapshots["live-2"] = f.LiveSnapshots["live-2"] with { DispatchedAtUtc = DateTime.UtcNow }, "without send+confirm");
         AssertRed(f => f.LiveSnapshots["live-1"] = f.LiveSnapshots["live-1"] with { LeaseUntilUtc = DateTime.UtcNow.AddMinutes(5) }, "LeaseUntilUtc");
         AssertRed(f => f.SentIds.Add("live-2"), "not confirmed");
@@ -188,36 +194,14 @@ public sealed class OutboxCleanupLoadHarnessTests
             Assert.IsTrue(w.Cleanup.CountObservedFromTableAfterError); Assert.IsNull(w.Cleanup.RowsPerSecond); Assert.AreEqual(0, w.SteadyWindow.SendErrors);
             Assert.IsTrue(w.Cleanup.EndedTooSoonToIsolate); StringAssert.Contains(report.FormatText(), "WARNING: cleanup ended too soon", StringComparison.Ordinal);
         }
-        await using (var stale = new FakeCleanupLoadBackend(boundaryAgeOffset: TimeSpan.FromSeconds(35)))
-        {
-            var r = await CleanupLoadRunner.RunAsync(stale, CreateFastFakeOptions(10, 10));
-            Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.IsTrue(r.InvalidReasons.Any(x => x.Contains("Boundary sentinels were stamped", StringComparison.Ordinal)));
-        }
-        await using (var hung = new FakeCleanupLoadBackend(hangClaim: true))
-        {
-            var r = await CleanupLoadRunner.RunAsync(hung, CreateFastFakeOptions(10, 10) with { ShutdownTimeout = TimeSpan.FromMilliseconds(150) });
-            Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.IsTrue(hung.UnsafeToDrop); Assert.IsTrue(r.InvalidReasons.Any(x => x.Contains("dispatcher", StringComparison.Ordinal)));
-        }
-        await using (var limit = new FakeCleanupLoadBackend())
-        {
-            var r = await CleanupLoadRunner.RunAsync(limit, CreateFastFakeOptions() with { MaxRunDuration = TimeSpan.FromMinutes(30) });
-            Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.AreEqual(0, limit.PreparedArmCount);
-        }
-        await using (var exp = new FakeCleanupLoadBackend())
-        {
-            var r = await CleanupLoadRunner.RunAsync(exp, CreateFastFakeOptions() with { MeasuredDuration = TimeSpan.FromSeconds(30), MaxRunDuration = TimeSpan.FromMilliseconds(50) });
-            Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.IsTrue(exp.UnsafeToDrop); Assert.IsNull(r.Arms.Single().Verification);
-        }
-        await using (var samplerTimeout = new FakeCleanupLoadBackend(firstObserverStopTimesOut: true))
-        {
-            var r = await CleanupLoadRunner.RunAsync(samplerTimeout, CreateFastFakeOptions(10, 10));
-            Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.IsTrue(samplerTimeout.UnsafeToDrop); Assert.AreEqual(1, samplerTimeout.ObserverStoppedCount); Assert.IsNull(r.Arms.Single().Verification);
-        }
-        await using (var hardCancelOnly = new FakeCleanupLoadBackend(hangClaimUntilHardCancel: true))
-        {
-            var r = await CleanupLoadRunner.RunAsync(hardCancelOnly, CreateFastFakeOptions(10, 10) with { ShutdownTimeout = TimeSpan.FromMilliseconds(160) });
-            Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.IsTrue(hardCancelOnly.UnsafeToDrop); Assert.IsNull(r.Arms.Single().Verification);
-        }
+        await using (var stale = new FakeCleanupLoadBackend(boundaryAgeOffset: TimeSpan.FromSeconds(35))) { var r = await CleanupLoadRunner.RunAsync(stale, CreateFastFakeOptions(10, 10)); Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.IsTrue(r.InvalidReasons.Any(x => x.Contains("Boundary sentinels were stamped", StringComparison.Ordinal))); }
+        await using (var hung = new FakeCleanupLoadBackend(hangClaim: true)) { var r = await CleanupLoadRunner.RunAsync(hung, CreateFastFakeOptions(10, 10) with { ShutdownTimeout = TimeSpan.FromMilliseconds(150) }); Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.IsTrue(hung.UnsafeToDrop); Assert.IsTrue(r.InvalidReasons.Any(x => x.Contains("dispatcher", StringComparison.Ordinal))); }
+        await using (var limit = new FakeCleanupLoadBackend()) { var r = await CleanupLoadRunner.RunAsync(limit, CreateFastFakeOptions() with { MaxRunDuration = TimeSpan.FromMinutes(30) }); Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.AreEqual(0, limit.PreparedArmCount); }
+        await using (var exp = new FakeCleanupLoadBackend()) { var r = await CleanupLoadRunner.RunAsync(exp, CreateFastFakeOptions() with { MeasuredDuration = TimeSpan.FromSeconds(30), MaxRunDuration = TimeSpan.FromMilliseconds(50) }); Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.IsTrue(exp.UnsafeToDrop); Assert.IsNull(r.Arms.Single().Verification); }
+        await using (var samplerTimeout = new FakeCleanupLoadBackend(firstObserverStopTimesOut: true)) { var r = await CleanupLoadRunner.RunAsync(samplerTimeout, CreateFastFakeOptions(10, 10)); Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.IsTrue(samplerTimeout.UnsafeToDrop); Assert.AreEqual(1, samplerTimeout.ObserverStoppedCount); Assert.IsNull(r.Arms.Single().Verification); }
+        await using (var hardCancelOnly = new FakeCleanupLoadBackend(hangClaimUntilHardCancel: true)) { var r = await CleanupLoadRunner.RunAsync(hardCancelOnly, CreateFastFakeOptions(10, 10) with { ShutdownTimeout = TimeSpan.FromMilliseconds(160) }); Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.IsTrue(hardCancelOnly.UnsafeToDrop); Assert.IsNull(r.Arms.Single().Verification); }
+        await using (var lateExp = new FakeCleanupLoadBackend(deterministicOverlap: true, onCountWithPrefix: () => Thread.Sleep(80))) { var opts = CreateFastFakeOptions(10, 10) with { MaxRunDuration = TimeSpan.FromMilliseconds(50) }; var r = await CleanupLoadRunner.RunSingleArmForShortCheckAsync(lateExp, await lateExp.InitializeAsync(opts, CancellationToken.None), opts); Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.IsTrue(lateExp.UnsafeToDrop); Assert.IsNull(r.Arms.Single().Verification); }
+        await using (var errUnclean = new FakeCleanupLoadBackend(throwAfterFirstBatch: new InvalidOperationException("purge boom"), hangClaimUntilHardCancel: true)) { var opts = CreateFastFakeOptions(25, 10) with { ShutdownTimeout = TimeSpan.FromMilliseconds(160) }; var r = await CleanupLoadRunner.RunSingleArmForShortCheckAsync(errUnclean, await errUnclean.InitializeAsync(opts, CancellationToken.None), opts); Assert.AreEqual(RunOutcome.Invalid, r.Outcome); Assert.IsTrue(errUnclean.UnsafeToDrop); Assert.IsNull(r.Arms.Single().Cleanup!.RowsDeleted); Assert.IsFalse(r.Arms.Single().Cleanup!.CountObservedFromTableAfterError); var errText = r.FormatText(); StringAssert.Contains(errText, "deleted=not available", StringComparison.Ordinal); Assert.IsFalse(errText.Contains("observed from table after error", StringComparison.Ordinal)); }
     }
 
     internal static CleanupLoadOptions CreateFastFakeOptions(int oldRows = 20, int purgeBatchSize = 10) =>
@@ -255,15 +239,17 @@ public sealed class OutboxCleanupLoadHarnessTests
                     }
             var live1 = CleanupLoadRunner.CreateOutboxMessage("live-1", "ls1", new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc));
             var live2 = CleanupLoadRunner.CreateOutboxMessage("live-2", "ls2", new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-            f.StoredLive["live-1"] = live1; f.StoredLive["live-2"] = live2; f.PreCleanupLiveSeq["live-1"] = 2; f.SentIds.Add("live-1"); f.ConfirmedIds.Add("live-1");
+            var live3 = CleanupLoadRunner.CreateOutboxMessage("live-3", "ls3", new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            f.StoredLive["live-1"] = live1; f.StoredLive["live-2"] = live2; f.StoredLive["live-3"] = live3; f.PreCleanupLiveSeq["live-1"] = 2; f.SentIds.Add("live-1"); f.ConfirmedIds.Add("live-1");
             f.LiveSnapshots["live-1"] = new(live1.Id, live1.MessageId!, live1.To, live1.EventTypeId, live1.SessionId, live1.CorrelationId, live1.Payload, 0, null, live1.CreatedAtUtc, DateTime.UtcNow, null, null, 2, null, null, null, null, null, "arm");
             f.LiveSnapshots["live-2"] = new(live2.Id, live2.MessageId!, live2.To, live2.EventTypeId, live2.SessionId, live2.CorrelationId, live2.Payload, 0, null, live2.CreatedAtUtc, null, null, null, 3, null, null, null, null, null, null);
+            f.LiveSnapshots["live-3"] = new(live3.Id, live3.MessageId!, live3.To, live3.EventTypeId, live3.SessionId, live3.CorrelationId, live3.Payload, 0, null, live3.CreatedAtUtc, null, null, null, 4, null, null, null, null, null, null);
             return f;
         }
-        public SentinelVerificationResult RunVerify(bool requireOverlap = true) => CleanupLoadRunner.VerifyArm(true, requireOverlap, Sentinels, Before, After, PostCleanupInFlight, RemainingOldSentinels, RemainingBulkOld, ReturnedDeleted, (Sentinels.OldRowCount - RemainingBulkOld) + (2 - RemainingOldSentinels.Count), StoredLive, PreCleanupLiveSeq, SentIds, ConfirmedIds, LiveSnapshots, OverlapStored, OverlapConfirmed);
+        public SentinelVerificationResult RunVerify(bool requireOverlap = true) => CleanupLoadRunner.VerifyArm(true, requireOverlap, Sentinels, Before, After, PostCleanupInFlight, RemainingOldSentinels, RemainingBulkOld, ReturnedDeleted, (Sentinels.OldRowCount - RemainingBulkOld) + (2 - RemainingOldSentinels.Count), StoredLive, PreCleanupLiveSeq, [["live-1", "live-2", "live-3"]], SentIds, ConfirmedIds, LiveSnapshots, OverlapStored, OverlapConfirmed);
     }
 
-    internal sealed class FakeCleanupLoadBackend(bool deterministicOverlap = false, bool unavailableDmvs = false, Exception? throwAfterFirstBatch = null, TimeSpan? boundaryAgeOffset = null, bool hangClaim = false, bool firstObserverStopTimesOut = false, bool hangClaimUntilHardCancel = false) : ICleanupLoadBackend
+    internal sealed class FakeCleanupLoadBackend(bool deterministicOverlap = false, bool unavailableDmvs = false, Exception? throwAfterFirstBatch = null, TimeSpan? boundaryAgeOffset = null, bool hangClaim = false, bool firstObserverStopTimesOut = false, bool hangClaimUntilHardCancel = false, Action? onCountWithPrefix = null) : ICleanupLoadBackend
     {
         private readonly TaskCompletionSource _releaseHang = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int PreparedArmCount { get; private set; }
@@ -284,7 +270,7 @@ public sealed class OutboxCleanupLoadHarnessTests
             var stampedTicks = Stopwatch.GetTimestamp() - (long)((boundaryAgeOffset?.TotalSeconds ?? 0) * Stopwatch.Frequency);
             var observer = new FakeObserver(store, unavailableDmvs, firstObserverStopTimesOut, claimEntered, () => ObserverStartedCount++, () => ObserverStoppedCount++);
             Func<Func<CancellationToken, Task>, Func<CancellationToken, Task<int?>>, CancellationToken, Task<int?>>? overlapHook = deterministicOverlap ? (ov, purge, token) => store.RunPurgeWithPauseAsync(ov, purge, token) : null;
-            return Task.FromResult(new ArmContext(store, store, store, observer, sentinels, stampedTicks, (ids, _) => Task.FromResult(store.ReadSnapshots(ids)), (p, _) => Task.FromResult(store.CountWithPrefix(p)), overlapHook));
+            return Task.FromResult(new ArmContext(store, store, store, observer, sentinels, stampedTicks, (ids, _) => Task.FromResult(store.ReadSnapshots(ids)), (p, _) => { onCountWithPrefix?.Invoke(); return Task.FromResult(store.CountWithPrefix(p)); }, overlapHook));
         }
 
         private sealed class FakeObserver(FakeOutboxStore store, bool unavailableDmvs, bool firstStopTimesOut, TaskCompletionSource? waitClaimEntered, Action onStart, Action onStop) : IArmObserver

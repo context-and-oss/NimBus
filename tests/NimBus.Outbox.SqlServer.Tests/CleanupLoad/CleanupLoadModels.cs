@@ -87,11 +87,11 @@ internal sealed record OutboxRowSnapshot(
 
 internal sealed record SentinelSet(IReadOnlyDictionary<SentinelGroup, IReadOnlyList<string>> IdsByGroup, string OldRowPrefix, int OldRowCount);
 internal sealed record SentinelVerificationResult(bool Passed, IReadOnlyList<string> Failures, int SurvivorsChecked, int OldSentinelsRemaining, long BulkOldRowsRemaining, int ExpectedDeleted, int? ReturnedDeleted, long ObservedGone, int ConcurrentStoredChecked, int ConcurrentConfirmedChecked, bool Point4Proven);
-internal sealed record LatencyPercentiles(double P50Ms, double P95Ms, double P99Ms, double MaxMs, int Count);
+internal sealed record LatencyPercentiles(double? P50Ms, double? P95Ms, double? P99Ms, double? MaxMs, int Count);
 internal sealed record MedianSpread(double Median, double Min, double Max, double Iqr, int Samples);
 internal sealed record WindowSendMetrics(string WindowName, double DurationSeconds, int RowsSent, double RowsPerSecond, LatencyPercentiles StoreToSentMs, int UnknownLatencySends, LatencyPercentiles ClaimMs, LatencyPercentiles ConfirmMs, LatencyPercentiles InsertMs, int SendErrors, int SendDeadlocks, int RetriedDeadlocks, int EmptyClaims, int DispatchFailuresRecorded, int FailedSends, int RepeatedSends);
 internal sealed record CleanupObservation(int BatchCount, IReadOnlyList<double> BatchDurationsMs, LatencyPercentiles BatchDurationPercentiles, long? IndexLockPromotions, long? RowLockWaitMs, long? PageLockWaitMs, int? PeakLockCount, bool? TableLockEscalationObserved, int? BlockedWaitSamples, long? MaxObservedWaitMs, long? PeakLogSpaceUsedBytes, IReadOnlyList<string> Notes);
-internal sealed record CleanupPhaseMetrics(double TotalDurationMs, long RowsDeleted, double? RowsPerSecond, bool CountObservedFromTableAfterError, int CleanupErrors, int CleanupDeadlocks, int CleanupRetriedDeadlocks, string? CleanupErrorDetail, bool EndedTooSoonToIsolate, CleanupObservation Observation);
+internal sealed record CleanupPhaseMetrics(double TotalDurationMs, long? RowsDeleted, double? RowsPerSecond, bool CountObservedFromTableAfterError, int CleanupErrors, int CleanupDeadlocks, int CleanupRetriedDeadlocks, string? CleanupErrorDetail, bool EndedTooSoonToIsolate, CleanupObservation Observation);
 internal sealed record ArmResult(int ArmIndex, int Round, bool CleanupEnabled, double MeasuredDurationSeconds, double TotalArmSeconds, bool ExtendedForCleanup, WindowSendMetrics SteadyWindow, WindowSendMetrics? DuringCleanup, WindowSendMetrics? AfterCleanup, CleanupPhaseMetrics? Cleanup, CleanupObservation? ObserverData, SentinelVerificationResult? Verification, string? InvalidReason);
 internal sealed record AdvisoryThresholds(double MaxThroughputDropPercent, double MaxP99LatencyMultiplier, long MaxObservedBlockingWaitMs) { public static AdvisoryThresholds Default { get; } = new(25.0, 2.0, 100); }
 internal sealed record ComparisonSummary(MedianSpread WithoutMatchedRowsPerSecond, MedianSpread WithMatchedRowsPerSecond, MedianSpread WithAfterCleanupRowsPerSecond, MedianSpread WithoutMatchedP99Ms, MedianSpread WithMatchedP99Ms, double? MatchedThroughputChangePercent, double? MatchedP99Multiplier, bool TooFewToSay, IReadOnlyList<string> AdvisoryMarksTriggered);
@@ -121,7 +121,7 @@ internal sealed record CleanupLoadReport(EnvironmentMetadata Environment, Cleanu
             if (arm.Cleanup is { } c)
             {
                 var rateText = c.RowsPerSecond.HasValue ? string.Create(CultureInfo.InvariantCulture, $"{c.RowsPerSecond.Value:F0} rows/s") : "not available";
-                sb.AppendLine(CultureInfo.InvariantCulture, $"  Cleanup: deleted={c.RowsDeleted}{(c.CountObservedFromTableAfterError ? " (observed from table after error)" : "")} in {c.TotalDurationMs:F1} ms ({rateText}), batches={c.Observation.BatchCount} (p50/p95/max={c.Observation.BatchDurationPercentiles.P50Ms:F1}/{c.Observation.BatchDurationPercentiles.P95Ms:F1}/{c.Observation.BatchDurationPercentiles.MaxMs:F1} ms)");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"  Cleanup: deleted={Opt(c.RowsDeleted)}{(c.CountObservedFromTableAfterError ? " (observed from table after error)" : "")} in {c.TotalDurationMs:F1} ms ({rateText}), batches={c.Observation.BatchCount} (p50/p95/max={FmtP5095Max(c.Observation.BatchDurationPercentiles)})");
                 sb.AppendLine(CultureInfo.InvariantCulture, $"  Cleanup errors: {c.CleanupErrors} | Cleanup deadlocks: {c.CleanupDeadlocks} (retried: {c.CleanupRetriedDeadlocks}){(c.CleanupErrorDetail is null ? "" : $" ({c.CleanupErrorDetail})")}");
                 if (c.EndedTooSoonToIsolate) sb.AppendLine("  WARNING: cleanup ended too soon to isolate steady-state during-cleanup sending cost reliably.");
             }
@@ -147,14 +147,17 @@ internal sealed record CleanupLoadReport(EnvironmentMetadata Environment, Cleanu
         return sb.ToString();
     }
 
-    private static void AppendWindow(StringBuilder sb, WindowSendMetrics w) => sb.AppendLine(CultureInfo.InvariantCulture, $"  [{w.WindowName}] {w.RowsSent} rows in {w.DurationSeconds:F2}s ({w.RowsPerSecond:F1} rows/s) | store->sent p50/p95/p99={w.StoreToSentMs.P50Ms:F1}/{w.StoreToSentMs.P95Ms:F1}/{w.StoreToSentMs.P99Ms:F1} ms (unknownLat={w.UnknownLatencySends}) | claim/confirm/insert p50={w.ClaimMs.P50Ms:F1}/{w.ConfirmMs.P50Ms:F1}/{w.InsertMs.P50Ms:F1} ms | err={w.SendErrors}, dl={w.SendDeadlocks}(retried={w.RetriedDeadlocks}), emptyClaims={w.EmptyClaims}, dispFail={w.DispatchFailuresRecorded}, failSend={w.FailedSends}, repeat={w.RepeatedSends}");
+    private static void AppendWindow(StringBuilder sb, WindowSendMetrics w) => sb.AppendLine(CultureInfo.InvariantCulture, $"  [{w.WindowName}] {w.RowsSent} rows in {w.DurationSeconds:F2}s ({w.RowsPerSecond:F1} rows/s) | store->sent p50/p95/p99={FmtP509599(w.StoreToSentMs)} (unknownLat={w.UnknownLatencySends}) | claim/confirm/insert p50={FmtP50(w.ClaimMs)}/{FmtP50(w.ConfirmMs)}/{FmtP50(w.InsertMs)} | err={w.SendErrors}, dl={w.SendDeadlocks}(retried={w.RetriedDeadlocks}), emptyClaims={w.EmptyClaims}, dispFail={w.DispatchFailuresRecorded}, failSend={w.FailedSends}, repeat={w.RepeatedSends}");
+    private static string FmtP509599(LatencyPercentiles p) => p.Count == 0 ? "not available" : string.Create(CultureInfo.InvariantCulture, $"{p.P50Ms:F1}/{p.P95Ms:F1}/{p.P99Ms:F1} ms");
+    private static string FmtP5095Max(LatencyPercentiles p) => p.Count == 0 ? "not available" : string.Create(CultureInfo.InvariantCulture, $"{p.P50Ms:F1}/{p.P95Ms:F1}/{p.MaxMs:F1} ms");
+    private static string FmtP50(LatencyPercentiles p) => p.Count == 0 ? "not available" : string.Create(CultureInfo.InvariantCulture, $"{p.P50Ms:F1} ms");
     private static string Opt<T>(T? v) where T : struct => v.HasValue ? Convert.ToString(v.Value, CultureInfo.InvariantCulture)! : "not available";
     private static string Fmt(MedianSpread s) => s.Samples == 0 ? "too few to say" : string.Create(CultureInfo.InvariantCulture, $"{s.Median:F1} [{s.Min:F1}..{s.Max:F1}], IQR={s.Iqr:F1} (n={s.Samples})");
 }
 
 internal static class LoadStats
 {
-    public static LatencyPercentiles ComputePercentiles(IReadOnlyList<double> values) { if (values.Count == 0) return new(0, 0, 0, 0, 0); var s = values.OrderBy(static v => v).ToArray(); return new(Percentile(s, 0.50), Percentile(s, 0.95), Percentile(s, 0.99), s[^1], s.Length); }
+    public static LatencyPercentiles ComputePercentiles(IReadOnlyList<double> values) { if (values.Count == 0) return new(null, null, null, null, 0); var s = values.OrderBy(static v => v).ToArray(); return new(Percentile(s, 0.50), Percentile(s, 0.95), Percentile(s, 0.99), s[^1], s.Length); }
     public static MedianSpread ComputeMedianSpread(IReadOnlyList<double> values) { if (values.Count == 0) return new(0, 0, 0, 0, 0); var s = values.OrderBy(static v => v).ToArray(); return new(Percentile(s, 0.50), s[0], s[^1], Percentile(s, 0.75) - Percentile(s, 0.25), s.Length); }
     public static double Percentile(double[] sorted, double p) { if (sorted.Length == 0) return 0; if (sorted.Length == 1) return sorted[0]; var rank = p * (sorted.Length - 1); var (lo, hi) = ((int)Math.Floor(rank), (int)Math.Ceiling(rank)); return lo == hi ? sorted[lo] : sorted[lo] + ((sorted[hi] - sorted[lo]) * (rank - lo)); }
 }

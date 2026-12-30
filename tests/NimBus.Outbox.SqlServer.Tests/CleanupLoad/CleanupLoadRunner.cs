@@ -121,6 +121,7 @@ internal static class CleanupLoadRunner
         var preCleanupLiveSeq = new Dictionary<string, long?>(StringComparer.Ordinal);
         string[]? survivorIds = null;
         var storedRows = new ConcurrentDictionary<string, OutboxMessage>(StringComparer.Ordinal);
+        var (producerOrderedIds, overlapOrderedIds) = (new ConcurrentQueue<string>(), new ConcurrentQueue<string>());
 
         async Task StopObserverOnceAsync(CancellationToken stopCt)
         {
@@ -138,7 +139,7 @@ internal static class CleanupLoadRunner
             beforeSnapshots = new Dictionary<string, OutboxRowSnapshot>(await ctx.ReadSnapshotsAsync(survivorIds, armToken), StringComparer.Ordinal);
             var observingOutbox = new ObservingOutbox(ctx.WorkloadOutbox, ctx.WorkloadClaiming, eventLog);
             var dispatcher = new OutboxDispatcher(observingOutbox, new TimedLoadSender(options.SenderLatency, eventLog), new OutboxDispatcherOptions { DispatcherId = $"load-arm-{armIndex}" }, logger: null);
-            startedTasks.Add(("producer", RunProducerAsync(observingOutbox, options, armIndex, storedRows, producerCts.Token)));
+            startedTasks.Add(("producer", RunProducerAsync(observingOutbox, options, armIndex, storedRows, producerOrderedIds, producerCts.Token)));
             startedTasks.Add(("dispatcher", RunDispatcherAsync(dispatcher, options.DispatchBatchSize, stopPollingCts.Token, hardCancelCts.Token)));
 
             if (options.WarmupDuration > TimeSpan.Zero) await Task.Delay(options.WarmupDuration, armToken);
@@ -160,7 +161,7 @@ internal static class CleanupLoadRunner
                 }
 
                 returnedDeleted = ctx.RunPurgeWithOverlapAsync is not null
-                    ? await ctx.RunPurgeWithOverlapAsync(ovCt => RunDeterministicOverlapAsync(observingOutbox, armIndex, cleanupStartSec!.Value, storedRows, ovCt), ExecuteTimedPurgeAsync, armToken)
+                    ? await ctx.RunPurgeWithOverlapAsync(ovCt => RunDeterministicOverlapAsync(observingOutbox, armIndex, cleanupStartSec!.Value, storedRows, overlapOrderedIds, ovCt), ExecuteTimedPurgeAsync, armToken)
                     : await ExecuteTimedPurgeAsync(armToken);
                 if (RunLimitExpired()) MarkUncleanEnd($"Total run limit ({options.MaxRunDuration}) exceeded during cleanup; leaving {backend.TargetDescription} intact.");
                 if (invalidReason is null) { await StopObserverOnceAsync(armToken); if (invalidReason is null) postCleanupSentNotConfirmed = await ctx.ReadSnapshotsAsync(sentNotConfirmedIds, armToken); }
@@ -190,7 +191,7 @@ internal static class CleanupLoadRunner
         }
 
         if (RunLimitExpired()) MarkUncleanEnd($"Total run limit ({options.MaxRunDuration}) exceeded; leaving {backend.TargetDescription} intact.");
-        var (totalArmSec, mark) = (eventLog.ElapsedSec(), startMarkSec ?? 0.0);
+        var (totalArmSec, mark, observedFromTable) = (eventLog.ElapsedSec(), startMarkSec ?? 0.0, false);
         if (measuredEndSec <= mark) measuredEndSec = totalArmSec;
         long observedGone = 0;
         if (invalidReason is null && beforeSnapshots is not null && survivorIds is not null)
@@ -201,15 +202,17 @@ internal static class CleanupLoadRunner
                 var remainingOldSentinels = await ctx.ReadSnapshotsAsync(ctx.Sentinels.IdsByGroup[SentinelGroup.DispatchedJustOutsideLimit], armToken);
                 var remainingBulkOld = await ctx.CountRowsWithPrefixAsync(ctx.Sentinels.OldRowPrefix, armToken);
                 observedGone = (ctx.Sentinels.OldRowCount - remainingBulkOld) + (ctx.Sentinels.IdsByGroup[SentinelGroup.DispatchedJustOutsideLimit].Count - remainingOldSentinels.Count);
+                observedFromTable = true;
                 var overlapStored = cleanupEnabled && cleanupStartSec.HasValue && cleanupEndSec.HasValue ? eventLog.CountStrictInside(EventKind.Insert, cleanupStartSec.Value, cleanupEndSec.Value) : 0;
                 var overlapConfirmed = cleanupEnabled && cleanupStartSec.HasValue && cleanupEndSec.HasValue ? eventLog.CountStrictInside(EventKind.Confirm, cleanupStartSec.Value, cleanupEndSec.Value) : 0;
                 var (sentIds, confirmedIds) = (eventLog.GetRowIds(EventKind.Send), eventLog.GetRowIds(EventKind.Confirm));
                 var liveIds = storedRows.Keys.Concat(sentIds).Concat(confirmedIds).Distinct(StringComparer.Ordinal).ToArray();
                 var liveSnapshots = liveIds.Length == 0 ? (IReadOnlyDictionary<string, OutboxRowSnapshot>)new Dictionary<string, OutboxRowSnapshot>(StringComparer.Ordinal) : await ctx.ReadSnapshotsAsync(liveIds, armToken);
-                verification = VerifyArm(cleanupEnabled, requireConcurrentOverlap, ctx.Sentinels, beforeSnapshots, afterSnapshots, postCleanupSentNotConfirmed!, remainingOldSentinels, remainingBulkOld, returnedDeleted, observedGone, storedRows, preCleanupLiveSeq, sentIds, confirmedIds, liveSnapshots, overlapStored, overlapConfirmed);
+                verification = VerifyArm(cleanupEnabled, requireConcurrentOverlap, ctx.Sentinels, beforeSnapshots, afterSnapshots, postCleanupSentNotConfirmed!, remainingOldSentinels, remainingBulkOld, returnedDeleted, observedGone, storedRows, preCleanupLiveSeq, [producerOrderedIds.ToArray(), overlapOrderedIds.ToArray()], sentIds, confirmedIds, liveSnapshots, overlapStored, overlapConfirmed);
             }
             catch (OperationCanceledException) when (RunLimitExpired()) { MarkUncleanEnd($"Total run limit ({options.MaxRunDuration}) exceeded during post-arm verification; leaving {backend.TargetDescription} intact."); }
         }
+        if (RunLimitExpired()) { MarkUncleanEnd($"Total run limit ({options.MaxRunDuration}) exceeded before arm completion; leaving {backend.TargetDescription} intact."); verification = null; }
 
         var steadyWindow = eventLog.BuildWindow("steady-window", mark, measuredEndSec);
         WindowSendMetrics? duringCleanup = null, afterCleanup = null;
@@ -219,9 +222,10 @@ internal static class CleanupLoadRunner
             duringCleanup = eventLog.BuildWindow("during-cleanup", cleanupStartSec.Value, cleanupEndSec.Value);
             if (cleanupEndSec.Value < measuredEndSec - 0.01) afterCleanup = eventLog.BuildWindow("after-cleanup", cleanupEndSec.Value, measuredEndSec);
             var durMs = Math.Max(0.001, (cleanupEndSec.Value - cleanupStartSec.Value) * 1000.0);
-            var countFromTable = cleanupErrors > 0;
-            var deletedCount = countFromTable ? observedGone : (returnedDeleted ?? 0);
-            cleanupMetrics = new CleanupPhaseMetrics(durMs, deletedCount, countFromTable ? null : deletedCount / (durMs / 1000.0), countFromTable, cleanupErrors, cleanupDeadlocks, eventLog.CountInWindow(EventKind.CleanupRetriedDeadlock, cleanupStartSec.Value, cleanupEndSec.Value), cleanupErrorDetail, (durMs / 1000.0) < MinComparableWindowSec || duringCleanup.RowsSent < 10, observation);
+            var countFromTable = invalidReason is null && cleanupErrors > 0 && observedFromTable;
+            long? deletedCount = invalidReason is not null ? null : countFromTable ? observedGone : returnedDeleted;
+            double? rps = deletedCount.HasValue && !countFromTable ? deletedCount.Value / (durMs / 1000.0) : null;
+            cleanupMetrics = new CleanupPhaseMetrics(durMs, deletedCount, rps, countFromTable, cleanupErrors, cleanupDeadlocks, eventLog.CountInWindow(EventKind.CleanupRetriedDeadlock, cleanupStartSec.Value, cleanupEndSec.Value), cleanupErrorDetail, (durMs / 1000.0) < MinComparableWindowSec || duringCleanup.RowsSent < 10, observation);
         }
 
         return new ArmRunRecord(new ArmResult(armIndex, round, cleanupEnabled, Math.Max(0, measuredEndSec - mark), totalArmSec, extendedForCleanup, steadyWindow, duringCleanup, afterCleanup, cleanupMetrics, observation, verification, invalidReason), eventLog, startMarkSec, cleanupStartSec, cleanupEndSec);
@@ -244,7 +248,7 @@ internal static class CleanupLoadRunner
         IReadOnlyDictionary<string, OutboxRowSnapshot> postCleanupInFlight, IReadOnlyDictionary<string, OutboxRowSnapshot> remainingOldSentinels,
         long remainingBulkOld, int? returnedDeleted, long observedGone,
         IReadOnlyDictionary<string, OutboxMessage> storedLiveRows, IReadOnlyDictionary<string, long?> preCleanupLiveSeq,
-        IReadOnlyCollection<string> sentLiveIds, IReadOnlyCollection<string> confirmedLiveIds,
+        IReadOnlyList<IReadOnlyList<string>> orderedLiveSequences, IReadOnlyCollection<string> sentLiveIds, IReadOnlyCollection<string> confirmedLiveIds,
         IReadOnlyDictionary<string, OutboxRowSnapshot> liveSnapshots, int overlapStoredCount, int overlapConfirmedCount)
     {
         var failures = new List<string>();
@@ -285,6 +289,9 @@ internal static class CleanupLoadRunner
             if (remainingBulkOld != sentinels.OldRowCount) failures.Add($"Expected {sentinels.OldRowCount} bulk old rows in WITHOUT arm, found {remainingBulkOld}.");
         }
 
+        // SequenceNumber uses DEFAULT (NEXT VALUE FOR ...) (not IDENTITY). Rows read before cleanup match that readback;
+        // every sequential writer stream (StoreAsync / StoreBatchAsync ORDER BY [Ordinal]) must stay positive, unique,
+        // and strictly rising. A changed number that still fits the rising order is not detected for rows stored after the readback.
         var (sentSet, confirmedSet, seenLiveSeq) = (new HashSet<string>(sentLiveIds, StringComparer.Ordinal), new HashSet<string>(confirmedLiveIds, StringComparer.Ordinal), new HashSet<long>());
         foreach (var (id, expected) in storedLiveRows)
         {
@@ -296,6 +303,7 @@ internal static class CleanupLoadRunner
             if (actual.DispatchedAtUtc is not null && (!sentSet.Contains(id) || !confirmedSet.Contains(id))) failures.Add($"Live row '{id}' dispatched in table without send+confirm.");
             if (actual.DispatchedAtUtc is not null && actual.LeaseUntilUtc is not null) failures.Add($"Confirmed live row '{id}' still has LeaseUntilUtc.");
         }
+        foreach (var seqIds in orderedLiveSequences) { var prev = 0L; foreach (var id in seqIds) if (liveSnapshots.TryGetValue(id, out var row) && row.SequenceNumber is long s) { if (s <= prev) failures.Add($"Live row '{id}' SequenceNumber {s} out of store order (previous {prev})."); prev = s; } }
         foreach (var id in sentSet) if (!confirmedSet.Contains(id)) failures.Add($"Sent live row '{id}' not confirmed.");
         foreach (var id in confirmedSet)
         {
@@ -329,8 +337,8 @@ internal static class CleanupLoadRunner
         var withoutRps = LoadStats.ComputeMedianSpread(withoutMatched.Select(w => w.RowsPerSecond).ToList());
         var withRps = LoadStats.ComputeMedianSpread(withMatched.Select(w => w.RowsPerSecond).ToList());
         var afterRps = LoadStats.ComputeMedianSpread(runs.Where(r => r.Arm.InvalidReason is null && r.Arm.AfterCleanup is not null).Select(r => r.Arm.AfterCleanup!.RowsPerSecond).ToList());
-        var withoutP99 = LoadStats.ComputeMedianSpread(withoutMatched.Where(w => w.StoreToSentMs.Count > 0).Select(w => w.StoreToSentMs.P99Ms).ToList());
-        var withP99 = LoadStats.ComputeMedianSpread(withMatched.Where(w => w.StoreToSentMs.Count > 0).Select(w => w.StoreToSentMs.P99Ms).ToList());
+        var withoutP99 = LoadStats.ComputeMedianSpread(withoutMatched.Where(w => w.StoreToSentMs.Count > 0).Select(w => w.StoreToSentMs.P99Ms!.Value).ToList());
+        var withP99 = LoadStats.ComputeMedianSpread(withMatched.Where(w => w.StoreToSentMs.Count > 0).Select(w => w.StoreToSentMs.P99Ms!.Value).ToList());
         double? changePct = !tooFew && withoutRps.Median > 0 ? ((withRps.Median - withoutRps.Median) / withoutRps.Median) * 100.0 : null;
         double? p99Ratio = !tooFew && withoutP99.Samples > 0 && withoutP99.Median > 0 && withP99.Samples > 0 ? withP99.Median / withoutP99.Median : null;
         var marks = new List<string>();
@@ -342,9 +350,9 @@ internal static class CleanupLoadRunner
         return new ComparisonSummary(withoutRps, withRps, afterRps, withoutP99, withP99, changePct, p99Ratio, tooFew, marks);
     }
 
-    private static async Task RunDeterministicOverlapAsync(ObservingOutbox outbox, int armIndex, double cleanupStartSec, ConcurrentDictionary<string, OutboxMessage> storedRows, CancellationToken ct)
+    private static async Task RunDeterministicOverlapAsync(ObservingOutbox outbox, int armIndex, double cleanupStartSec, ConcurrentDictionary<string, OutboxMessage> storedRows, ConcurrentQueue<string> overlapOrderedIds, CancellationToken ct)
     {
-        async Task StoreOneAsync(OutboxMessage m) { await outbox.StoreAsync(m, ct); storedRows[m.Id] = m; }
+        async Task StoreOneAsync(OutboxMessage m) { await outbox.StoreAsync(m, ct); storedRows[m.Id] = m; overlapOrderedIds.Enqueue(m.Id); }
         var now = DateTime.UtcNow;
         await StoreOneAsync(CreateOutboxMessage($"live-a{armIndex}-ov-confirm", "live-ov-confirm", now));
         var overlapDisp = new OutboxDispatcher(outbox, new TimedLoadSender(TimeSpan.Zero, outbox.Log), new OutboxDispatcherOptions { DispatcherId = $"load-arm-{armIndex}-overlap" }, logger: null);
@@ -353,14 +361,14 @@ internal static class CleanupLoadRunner
         await StoreOneAsync(CreateOutboxMessage($"live-a{armIndex}-ov-insert", "live-ov-insert", now));
     }
 
-    private static async Task RunProducerAsync(ObservingOutbox outbox, CleanupLoadOptions options, int armIndex, ConcurrentDictionary<string, OutboxMessage> storedRows, CancellationToken ct)
+    private static async Task RunProducerAsync(ObservingOutbox outbox, CleanupLoadOptions options, int armIndex, ConcurrentDictionary<string, OutboxMessage> storedRows, ConcurrentQueue<string> producerOrderedIds, CancellationToken ct)
     {
         var seq = 0;
         while (!ct.IsCancellationRequested)
         {
             var now = DateTime.UtcNow;
             var batch = Enumerable.Range(0, options.ProduceBatchSize).Select(_ => { var n = seq++; return CreateOutboxMessage($"live-a{armIndex}-{n:D7}", $"live-s{n % options.SessionCount:D2}", now); }).ToList();
-            try { if (batch.Count == 1) await outbox.StoreAsync(batch[0], ct); else await outbox.StoreBatchAsync(batch, ct); foreach (var msg in batch) storedRows[msg.Id] = msg; }
+            try { if (batch.Count == 1) await outbox.StoreAsync(batch[0], ct); else await outbox.StoreBatchAsync(batch, ct); foreach (var msg in batch) { storedRows[msg.Id] = msg; producerOrderedIds.Enqueue(msg.Id); } }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; } catch (Exception) { }
             await Task.Delay(options.ProduceInterval, ct);
         }

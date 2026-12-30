@@ -123,24 +123,30 @@ stop during shutdown) and reports the database's `READ_COMMITTED_SNAPSHOT` state
 
 - Every run ends `PASSED`, `FAILED` (a correctness invariant failed), or `INVALID` (boundary
   sentinels were stamped >= 30 s before purge, hard cancellation was needed during shutdown, a
-  first timeout happened including observer stop, or `MaxRunDuration` expired anywhere in an arm;
-  unclean shutdown, timeout, or expiry skips verification and leaves the schema intact with its
-  name printed). `INVALID` never passes green in a manual run.
+  first timeout happened including observer stop, or `MaxRunDuration` expired anywhere in an arm,
+  rechecked right before the arm returns; unclean shutdown, timeout, or expiry skips verification,
+  reports deleted count as `not available`, and leaves the schema intact with its name printed).
+  `INVALID` never passes green in a manual run.
 - Calls `IOutboxCleanup.PurgeDispatchedAsync` directly once per cleanup arm; any hosted cleanup timer,
   its options, and its error handling are not tested here.
 - Runs on a single machine against a local or container SQL Server, not Azure SQL (which has
   different transaction log speed, I/O ceilings, and tier limits).
 - Uses a simulated sender delay and synthetic rows; correctness (preserving every non-eligible
   sentinel by ID across all 20 columns, exact returned deletion count, all non-dispatch live-row
-  columns including `ParkedAtUtc`/`TraceParent`/`TraceState`, pre-cleanup `SequenceNumber` readback
-  for rows stored before cleanup and positive unique `SequenceNumber` for rows created during or
-  after cleanup, and sent/confirmed/table agreement with cleared leases) decides pass/fail. Missing
-  strict during-cleanup insert/confirmation overlap fails only the short CI check; in the manual
-  run it is reported at the top beside the outcome as `Point 4: NOT PROVEN`.
+  columns including `ParkedAtUtc`/`TraceParent`/`TraceState`, live-row `SequenceNumber`, and
+  sent/confirmed/table agreement with cleared leases) decides pass/fail. `SequenceNumber` is a
+  `DEFAULT (NEXT VALUE FOR ...)` sequence (not `IDENTITY`): rows read before cleanup match that
+  readback, and every sequential writer's rows (`StoreAsync` / `StoreBatchAsync` `ORDER BY [Ordinal]`)
+  must remain positive, unique, and strictly rising in store order (a changed number that still fits
+  the rising order is not detected for rows stored after the pre-cleanup readback, including rows
+  stored between that readback and purge start). Missing strict during-cleanup insert/confirmation
+  overlap fails only the short CI check; in the manual run it is reported at the top beside the
+  outcome as `Point 4: NOT PROVEN`.
 - All valid arms compare the same matched slice `[mark, mark + L]` (starting right after observer
   startup, with `L` equal to the shortest cleanup across valid cleanup arms, capped at
   `MeasuredDuration`); sends without a known store timestamp are excluded from percentiles and
-  counted separately. Matched-window timings and advisory cost marks are reported only.
+  counted separately, and percentiles with no known samples print `not available`. Matched-window
+  timings and advisory cost marks are reported only.
 - DMV polling (`sys.dm_tran_locks`, `sys.dm_os_waiting_tasks`, and `log space in use, highest seen`
   from `sys.dm_db_log_space_usage`) sleeps 25 ms after each query completes (shorter locks or waits
   can be missed, and any failed opening, closing, or sampled reading marks that metric
