@@ -10,8 +10,8 @@ namespace NimBus.MessageStore.SqlServer;
 
 /// <summary>
 /// SQL Server-backed implementation of every NimBus storage contract. Single class
-/// mirrors the surface of CosmosDbClient and the four interfaces it satisfies via
-/// <see cref="INimBusMessageStore"/>.
+/// mirrors the surface of CosmosDbClient and the storage contracts it satisfies via
+/// <see cref="INimBusMessageStore"/> and the optional store interfaces.
 ///
 /// Schema layout: one table per concern with EndpointId as a discriminator
 /// (rather than the per-endpoint container model used by Cosmos). Indexes target

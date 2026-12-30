@@ -18,8 +18,8 @@ namespace NimBus.MessageStore;
 /// <summary>
 /// Provider-aware registration for the Cosmos DB-backed message store. This is the
 /// single entry point consumers should call when running NimBus with Cosmos. Registers
-/// the four storage contracts, the storage-provider marker (consumed by builder
-/// validation), and provider capabilities.
+/// the storage contracts (via <see cref="INimBusMessageStore"/> and the optional store
+/// interfaces), the storage-provider marker, and provider capabilities.
 /// </summary>
 public static class CosmosDbMessageStoreBuilderExtensions
 {
