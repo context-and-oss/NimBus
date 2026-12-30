@@ -87,6 +87,48 @@ dotnet test .\tests\NimBus.MessageStore.CosmosDb.Tests\NimBus.MessageStore.Cosmo
 When the env vars are missing, the live provider tests call `Assert.Inconclusive`
 locally and run against service containers in CI.
 
+### Outbox Cleanup Load Harness (Manual)
+
+`tests/NimBus.Outbox.SqlServer.Tests/CleanupLoad` includes a short live SQL
+correctness check (run automatically in CI's `sql-tests` job with a few hundred
+rows and no timing assertions) plus an opt-in manual load test for
+`SqlServerOutbox.PurgeDispatchedAsync`. In ordinary CI the manual entry point
+runs a fast fake self-check so the zero-skip gate stays green; set
+`NIMBUS_OUTBOX_CLEANUP_LOAD=1` to run the full ABBA (`without, with, with,
+without`) benchmark against SQL Server:
+
+```powershell
+$env:NIMBUS_SQL_TEST_CONNECTION = "Server=localhost,1433;Database=master;User Id=sa;Password=...;TrustServerCertificate=True"
+$env:NIMBUS_OUTBOX_CLEANUP_LOAD = "1"
+$env:NIMBUS_OUTBOX_CLEANUP_LOAD_ROWS = "200000"   # also 20000 or 1000000
+dotnet test .\tests\NimBus.Outbox.SqlServer.Tests\NimBus.Outbox.SqlServer.Tests.csproj -c Release `
+  --filter "FullyQualifiedName~OutboxCleanupLoadHarness_fake_self_check_or_live_sql_server_when_enabled" `
+  --logger "console;verbosity=detailed"
+```
+
+Optional settings: `NIMBUS_OUTBOX_CLEANUP_LOAD_ROUNDS` (default `1`),
+`NIMBUS_OUTBOX_CLEANUP_LOAD_ARM_SECONDS` (`12`), `NIMBUS_OUTBOX_CLEANUP_LOAD_WARMUP_SECONDS` (`2`),
+`NIMBUS_OUTBOX_CLEANUP_LOAD_PURGE_BATCH` (`1000`), `NIMBUS_OUTBOX_CLEANUP_LOAD_SENDER_MS` (`5`),
+`NIMBUS_OUTBOX_CLEANUP_LOAD_RCSI_MODE` (`current` default, or `on`/`off`/`both` using a dedicated
+random database that is dropped afterwards), `NIMBUS_OUTBOX_CLEANUP_LOAD_JSON_PATH` (write JSON report),
+and `NIMBUS_OUTBOX_CLEANUP_LOAD_ALLOW_AZURE=1` (required to override the default refusal of
+`*.database.windows.net`). Without an explicit `RCSI_MODE` override, the harness creates and drops
+only a random schema in the target database and reports the database's existing
+`READ_COMMITTED_SNAPSHOT` setting without changing it.
+
+**Scope and limits:**
+
+- Calls `IOutboxCleanup.PurgeDispatchedAsync` directly once per cleanup arm; any hosted cleanup timer,
+  its options, and its error handling are not tested here.
+- Runs on a single machine against a local or container SQL Server, not Azure SQL (which has
+  different transaction log speed, I/O ceilings, and tier limits).
+- Uses a simulated sender delay and synthetic rows; correctness (preserving every non-eligible
+  sentinel state by ID and every concurrent row) decides pass/fail, while timings and advisory
+  cost marks are reported only.
+- Lock and wait DMV polling runs every 25 ms (shorter locks or waits can be missed by polling,
+  though cumulative lock promotions and waits are also read from `sys.dm_db_index_operational_stats`).
+- No throughput numbers or performance claims are published here until a live SQL Server run is recorded.
+
 ## End-To-End Harness
 
 The E2E tests do not require Azure Service Bus. They use an in-memory sender and
