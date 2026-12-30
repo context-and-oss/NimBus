@@ -404,6 +404,78 @@ creates from this change on need no action.
 `DefaultTimeToLive = -1` means "TTL on, no container default": documents with no
 `ttl`, and documents with `ttl = -1`, are still never expired.
 
+### Container-level TTL on code-created `messages` and `audits` containers
+
+The Bicep template (`deploy/bicep/templates/cosmosDB.bicep`) already creates the
+`messages` container with `defaultTtl: 7776000` (90 days) and the `audits`
+container with `defaultTtl: 31536000` (365 days), and the store stamps every
+message document with a 90-day `ttl` and every audit document with a 365-day
+`ttl`. When those containers are created lazily by application code instead of
+Bicep (for example on local/dev accounts or custom account-key deployments),
+container-level TTL stays off by default so those document TTLs are inert.
+
+To bring code-created `messages` and `audits` containers to the same 90-day and
+365-day expiry as a Bicep deployment, opt in with
+`EnableMessagesAndAuditsContainerTtl`:
+
+| | |
+|---|---|
+| Option | `CosmosDbMessageStoreOptions.EnableMessagesAndAuditsContainerTtl` |
+| Configuration key | `NimBus:Cosmos:EnableMessagesAndAuditsContainerTtl` |
+| Environment form | `NimBus__Cosmos__EnableMessagesAndAuditsContainerTtl` |
+| Default | `false` (off — code-created `messages` and `audits` containers keep TTL disabled) |
+
+```csharp
+nimbus.AddCosmosDbMessageStore(options => options.EnableMessagesAndAuditsContainerTtl = true);
+```
+
+When enabled, `messages` and `audits` containers created by `CosmosDbClient` get
+`DefaultTimeToLive = -1` ("TTL on, no container default"), activating the 90-day
+and 365-day document TTLs.
+
+**What expires and is no longer available afterwards:**
+
+- Message history (Flow tab and message details), message search results, and
+  metrics older than 90 days.
+- Resubmission from the CLI (`nb container resubmit`), which reads the stored
+  message from `messages`.
+- Audit entries older than 1 year (365 days).
+
+**Operational rules:**
+
+- **Set the option on both the Resolver and the WebApp before the first start.**
+  Both hosts can lazily create `messages` and `audits`. Whichever touches a
+  missing container first creates it and locks in its TTL setting; if only one
+  host has the option on and the other creates the container first, TTL stays off
+  on that container.
+- **Containers created by a copy are not covered.** Cross-account copy in the
+  WebApp (**Copy Endpoint Data**) and `nb container copy` still create the
+  target `messages` container without container-level TTL.
+- **Existing containers are never modified.** Enabling this option has no effect
+  on a `messages` or `audits` container that already exists. When the option is
+  on and the store resolves an existing `messages` or `audits` container whose
+  `DefaultTimeToLive` is unset, it logs one warning per client and container
+  (`EventId` `4200` / `CosmosContainerTtlDisabled`).
+- **Enabling TTL by hand on an existing container:** back up or export the
+  container **first**, because turning TTL on activates the 90-day (`messages`)
+  and 365-day (`audits`) `ttl` values already stored on existing documents —
+  documents already past that age become eligible for deletion shortly after.
+  Then enable it in Azure Portal → the Cosmos account → Data Explorer →
+  `messages` (and `audits`) → **Settings → Time to Live → On (no default)**, or
+  with Azure CLI:
+
+  ```bash
+  az cosmosdb sql container update \
+    --account-name <account> --resource-group <rg> \
+    --database-name MessageDatabase --name messages --ttl -1
+  az cosmosdb sql container update \
+    --account-name <account> --resource-group <rg> \
+    --database-name MessageDatabase --name audits --ttl -1
+  ```
+
+- **Turning the option off again** leaves containers already created with TTL on
+  unchanged and does not bring expired documents back.
+
 > **Delete by status for `Pending` and `Deferred` events on Cosmos DB uses a 30-day archive TTL.**
 > Operations → Delete by status hides `Pending` and `Deferred` rows via conditional archive so
 > a row that transitions to `Failed` or a pending hand-off during the delete is kept rather

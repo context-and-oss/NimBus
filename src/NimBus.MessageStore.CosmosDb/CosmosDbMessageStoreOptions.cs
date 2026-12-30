@@ -35,6 +35,17 @@ public sealed class CosmosDbMessageStoreOptions
     public int UnresolvedRetentionDays { get; set; } = UnlimitedRetentionDays;
 
     /// <summary>
+    /// When <see langword="true"/>, code-created <c>messages</c> and <c>audits</c> containers are
+    /// created with container-level TTL enabled and no container default
+    /// (<see cref="Microsoft.Azure.Cosmos.ContainerProperties.DefaultTimeToLive"/> = <c>-1</c>),
+    /// matching the expiry already applied by the Bicep template (90 days for <c>messages</c>,
+    /// 365 days for <c>audits</c>) via the per-document <c>ttl</c> values written by the store.
+    /// Defaults to <see langword="false"/> so existing behaviour is unchanged. Existing containers
+    /// are never modified.
+    /// </summary>
+    public bool EnableMessagesAndAuditsContainerTtl { get; set; }
+
+    /// <summary>
     /// Throws when <see cref="UnresolvedRetentionDays"/> is outside the supported range.
     /// Public because callers outside this assembly — the <c>nb</c> CLI, which stamps the same
     /// retention when it rewrites a tracking document — must be able to fail fast on a bad value
