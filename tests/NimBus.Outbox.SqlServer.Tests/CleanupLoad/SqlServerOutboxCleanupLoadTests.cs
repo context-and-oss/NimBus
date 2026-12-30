@@ -57,7 +57,7 @@ public sealed class SqlServerOutboxCleanupLoadTests
         {
             TestContext.WriteLine("Mode: fake self-check (NOT a SQL Server load test; set NIMBUS_OUTBOX_CLEANUP_LOAD=1 with NIMBUS_SQL_TEST_CONNECTION to run against SQL Server).");
             await using var fakeBackend = new OutboxCleanupLoadHarnessTests.FakeCleanupLoadBackend(deterministicOverlap: true);
-            var fakeReport = await CleanupLoadRunner.RunAsync(fakeBackend, OutboxCleanupLoadHarnessTests.CreateFastFakeOptions(), requireConcurrentOverlap: true);
+            var fakeReport = await CleanupLoadRunner.RunAsync(fakeBackend, OutboxCleanupLoadHarnessTests.CreateFastFakeOptions(), requireConcurrentOverlap: true, minWarmupSends: 2, minSteadySends: 2);
             TestContext.WriteLine(fakeReport.FormatText());
             Assert.AreEqual(RunOutcome.Passed, fakeReport.Outcome, string.Join(" | ", fakeReport.Failures.Concat(fakeReport.InvalidReasons)));
             return;

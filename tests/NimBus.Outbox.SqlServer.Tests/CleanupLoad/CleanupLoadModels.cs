@@ -32,24 +32,18 @@ internal sealed record CleanupLoadOptions(
         ReadInt("PRODUCE_BATCH", 5, 1), ReadInt("DISPATCH_BATCH", 100, 1), ReadInt("SESSIONS", 16, 1),
         IsTruthy(Environment.GetEnvironmentVariable(Prefix + "ALLOW_AZURE")),
         NullIfBlank(Environment.GetEnvironmentVariable(Prefix + "JSON_PATH")),
-        TimeSpan.FromMinutes(ReadInt("MAX_RUN_MINUTES", 20, 1)),
-        TimeSpan.FromSeconds(ReadInt("SHUTDOWN_SECONDS", 15, 1)));
+        TimeSpan.FromMinutes(ReadInt("MAX_RUN_MINUTES", 20, 1)), TimeSpan.FromSeconds(ReadInt("SHUTDOWN_SECONDS", 15, 1)));
 
     public static bool IsLiveLoadEnabled() => IsTruthy(Environment.GetEnvironmentVariable("NIMBUS_OUTBOX_CLEANUP_LOAD"));
     public static bool IsTruthy(string? v) => string.Equals(v?.Trim(), "1", StringComparison.Ordinal) || string.Equals(v?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
     public static string SerializeReport(CleanupLoadReport report) => JsonSerializer.Serialize(report, JsonOptions);
-    private static int ReadInt(string suffix, int fallback, int min) =>
-        int.TryParse(Environment.GetEnvironmentVariable(Prefix + suffix), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n >= min ? n : fallback;
+    private static int ReadInt(string suffix, int fallback, int min) => int.TryParse(Environment.GetEnvironmentVariable(Prefix + suffix), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n >= min ? n : fallback;
     private static string? NullIfBlank(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
 }
 
 internal static class CleanupLoadGuard
 {
-    private static readonly string[] AzureSuffixes =
-    [
-        ".database.windows.net", ".database.secure.windows.net", ".database.usgovcloudapi.net",
-        ".database.chinacloudapi.cn", ".database.cloudapi.de", ".sql.azuresynapse.net",
-    ];
+    private static readonly string[] AzureSuffixes = [".database.windows.net", ".database.secure.windows.net", ".database.usgovcloudapi.net", ".database.chinacloudapi.cn", ".database.cloudapi.de", ".sql.azuresynapse.net"];
 
     public static void EnsureSafeTarget(string connectionString, bool allowAzure)
     {
@@ -65,31 +59,25 @@ internal static class CleanupLoadGuard
     {
         if (string.IsNullOrWhiteSpace(raw)) { if (required) throw new InvalidOperationException($"SQL Server {label} is missing or empty."); return; }
         var host = ExtractHost(raw);
-        if (string.IsNullOrWhiteSpace(host) || host.IndexOfAny([' ', '\t', ';', '\r', '\n']) >= 0)
-            throw new InvalidOperationException($"Unparseable SQL Server {label} host '{raw}'.");
-        if (!allowAzure && AzureSuffixes.Any(s => host.EndsWith(s, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException($"Refusing to run against Azure SQL {label} host '{host}'. Set NIMBUS_OUTBOX_CLEANUP_LOAD_ALLOW_AZURE=1 only for a dedicated disposable test database.");
+        if (string.IsNullOrWhiteSpace(host) || host.IndexOfAny([' ', '\t', ';', '\r', '\n']) >= 0) throw new InvalidOperationException($"Unparseable SQL Server {label} host '{raw}'.");
+        if (!allowAzure && AzureSuffixes.Any(s => host.EndsWith(s, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException($"Refusing to run against Azure SQL {label} host '{host}'. Set NIMBUS_OUTBOX_CLEANUP_LOAD_ALLOW_AZURE=1 only for a dedicated disposable test database.");
     }
 
     public static string ExtractHost(string dataSource)
     {
         var span = dataSource.Trim();
         var colon = span.IndexOf(':', StringComparison.Ordinal);
-        if (colon >= 0 && (span[..colon].Equals("tcp", StringComparison.OrdinalIgnoreCase) || span[..colon].Equals("np", StringComparison.OrdinalIgnoreCase) || span[..colon].Equals("lpc", StringComparison.OrdinalIgnoreCase)))
-            span = span[(colon + 1)..].TrimStart();
-        var comma = span.IndexOf(',', StringComparison.Ordinal);
-        if (comma >= 0) span = span[..comma];
-        var slash = span.IndexOf('\\', StringComparison.Ordinal);
-        if (slash >= 0) span = span[..slash];
+        if (colon >= 0 && (span[..colon].Equals("tcp", StringComparison.OrdinalIgnoreCase) || span[..colon].Equals("np", StringComparison.OrdinalIgnoreCase) || span[..colon].Equals("lpc", StringComparison.OrdinalIgnoreCase))) span = span[(colon + 1)..].TrimStart();
+        var comma = span.IndexOf(',', StringComparison.Ordinal); if (comma >= 0) span = span[..comma];
+        var slash = span.IndexOf('\\', StringComparison.Ordinal); if (slash >= 0) span = span[..slash];
         span = span.Trim();
-        // Keep SQL Server's local-instance dot "." intact; strip trailing DNS dot only on multi-char hostnames.
-        return span.Length > 1 ? span.TrimEnd('.') : span;
+        return span.Length > 1 ? span.TrimEnd('.') : span; // Keep local-instance "." intact.
     }
 }
 
 public enum SentinelGroup { NotSent, ClaimedLiveLease, ClaimedExpiredLease, Parked, WaitingForRetry, SentNotConfirmed, DispatchedRecent, DispatchedJustInsideLimit, DispatchedJustOutsideLimit }
 internal enum EventKind { Insert, Claim, EmptyClaim, Confirm, Send, RepeatSend, FailedSend, DispatchFailure, StoreError, StoreDeadlock, RetriedDeadlock, CleanupRetriedDeadlock }
-internal sealed record ArmEvent(EventKind Kind, double StartSec, double EndSec, double DurationMs, string? RowId = null);
+internal sealed record ArmEvent(EventKind Kind, double StartSec, double EndSec, double? DurationMs, string? RowId = null);
 
 internal sealed record OutboxRowSnapshot(
     string Id, string MessageId, string? To, string? EventTypeId, string? SessionId, string? CorrelationId,
@@ -101,7 +89,7 @@ internal sealed record SentinelSet(IReadOnlyDictionary<SentinelGroup, IReadOnlyL
 internal sealed record SentinelVerificationResult(bool Passed, IReadOnlyList<string> Failures, int SurvivorsChecked, int OldSentinelsRemaining, long BulkOldRowsRemaining, int ExpectedDeleted, int? ReturnedDeleted, long ObservedGone, int ConcurrentStoredChecked, int ConcurrentConfirmedChecked, bool Point4Proven);
 internal sealed record LatencyPercentiles(double P50Ms, double P95Ms, double P99Ms, double MaxMs, int Count);
 internal sealed record MedianSpread(double Median, double Min, double Max, double Iqr, int Samples);
-internal sealed record WindowSendMetrics(string WindowName, double DurationSeconds, int RowsSent, double RowsPerSecond, LatencyPercentiles StoreToSentMs, LatencyPercentiles ClaimMs, LatencyPercentiles ConfirmMs, LatencyPercentiles InsertMs, int SendErrors, int SendDeadlocks, int RetriedDeadlocks, int EmptyClaims, int DispatchFailuresRecorded, int FailedSends, int RepeatedSends);
+internal sealed record WindowSendMetrics(string WindowName, double DurationSeconds, int RowsSent, double RowsPerSecond, LatencyPercentiles StoreToSentMs, int UnknownLatencySends, LatencyPercentiles ClaimMs, LatencyPercentiles ConfirmMs, LatencyPercentiles InsertMs, int SendErrors, int SendDeadlocks, int RetriedDeadlocks, int EmptyClaims, int DispatchFailuresRecorded, int FailedSends, int RepeatedSends);
 internal sealed record CleanupObservation(int BatchCount, IReadOnlyList<double> BatchDurationsMs, LatencyPercentiles BatchDurationPercentiles, long? IndexLockPromotions, long? RowLockWaitMs, long? PageLockWaitMs, int? PeakLockCount, bool? TableLockEscalationObserved, int? BlockedWaitSamples, long? MaxObservedWaitMs, long? PeakLogSpaceUsedBytes, IReadOnlyList<string> Notes);
 internal sealed record CleanupPhaseMetrics(double TotalDurationMs, long RowsDeleted, double? RowsPerSecond, bool CountObservedFromTableAfterError, int CleanupErrors, int CleanupDeadlocks, int CleanupRetriedDeadlocks, string? CleanupErrorDetail, bool EndedTooSoonToIsolate, CleanupObservation Observation);
 internal sealed record ArmResult(int ArmIndex, int Round, bool CleanupEnabled, double MeasuredDurationSeconds, double TotalArmSeconds, bool ExtendedForCleanup, WindowSendMetrics SteadyWindow, WindowSendMetrics? DuringCleanup, WindowSendMetrics? AfterCleanup, CleanupPhaseMetrics? Cleanup, CleanupObservation? ObserverData, SentinelVerificationResult? Verification, string? InvalidReason);
@@ -114,8 +102,10 @@ internal sealed record CleanupLoadReport(EnvironmentMetadata Environment, Cleanu
     public string FormatText()
     {
         var sb = new StringBuilder();
+        var cleanupArms = Arms.Where(static a => a.CleanupEnabled).ToArray();
+        var point4 = cleanupArms.Length == 0 ? "N/A" : cleanupArms.All(static a => a.Verification?.Point4Proven == true) ? "PROVEN" : "NOT PROVEN";
         sb.AppendLine("=== Outbox Cleanup Load Report ===");
-        sb.AppendLine(CultureInfo.InvariantCulture, $"Outcome: {Outcome.ToString().ToUpperInvariant()} | Mode: {Environment.Mode} | Started: {Environment.StartedAtUtc:O}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Outcome: {Outcome.ToString().ToUpperInvariant()} | Point 4: {point4} | Mode: {Environment.Mode} | Started: {Environment.StartedAtUtc:O}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Machine: {Environment.MachineName} ({Environment.OsDescription}, {Environment.DotNetVersion})");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Server: {Environment.ServerVersion} | Scope: {Environment.TargetScope} | READ_COMMITTED_SNAPSHOT: {(Environment.ReadCommittedSnapshotOn.HasValue ? (Environment.ReadCommittedSnapshotOn.Value ? "ON" : "OFF") : "not available")}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Settings: oldRows={Settings.OldRowCount}, rounds={Settings.Rounds} (ABBA={Settings.Rounds * 4} arms), measured={Settings.MeasuredDuration.TotalSeconds:F1}s, warmup={Settings.WarmupDuration.TotalSeconds:F1}s, purgeBatch={Settings.PurgeBatchSize}, senderMs={Settings.SenderLatency.TotalMilliseconds:F0}, retentionH={Settings.RetentionPeriod.TotalHours:F0}, maxRun={Settings.MaxRunDuration.TotalMinutes:F0}m");
@@ -146,13 +136,10 @@ internal sealed record CleanupLoadReport(EnvironmentMetadata Environment, Cleanu
                 if (arm.CleanupEnabled && !v.Point4Proven) sb.AppendLine("  Point 4 note: NOT proven in this arm (0 inserts and/or 0 confirmations started AND ended strictly inside cleanup).");
             }
         }
-
-        sb.AppendLine("\nSummary (matched slice [warmup, warmup+L], median [min..max], IQR):");
+        sb.AppendLine("\nSummary (matched slice [mark, mark+L], L=shortest cleanup, median [min..max], IQR):");
         sb.AppendLine(CultureInfo.InvariantCulture, $"  WITHOUT matched rows/s: {Fmt(Comparison.WithoutMatchedRowsPerSecond)} | WITH matched: {Fmt(Comparison.WithMatchedRowsPerSecond)} | WITH after-cleanup: {Fmt(Comparison.WithAfterCleanupRowsPerSecond)}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"  WITHOUT matched p99 ms: {Fmt(Comparison.WithoutMatchedP99Ms)} | WITH matched p99 ms: {Fmt(Comparison.WithMatchedP99Ms)}");
-        sb.AppendLine(Comparison.TooFewToSay || !Comparison.MatchedThroughputChangePercent.HasValue
-            ? "  Matched-window delta: too few to say"
-            : string.Create(CultureInfo.InvariantCulture, $"  Matched-window delta: {Comparison.MatchedThroughputChangePercent.Value:+0.0;-0.0;0.0}% throughput | {Comparison.MatchedP99Multiplier:F2}x p99"));
+        sb.AppendLine(Comparison.TooFewToSay || !Comparison.MatchedThroughputChangePercent.HasValue ? "  Matched-window delta: too few to say" : string.Create(CultureInfo.InvariantCulture, $"  Matched-window delta: {Comparison.MatchedThroughputChangePercent.Value:+0.0;-0.0;0.0}% throughput | {Comparison.MatchedP99Multiplier:F2}x p99"));
         sb.AppendLine(CultureInfo.InvariantCulture, $"Advisory cost marks (reported only, never fail): throughput drop > {AdvisoryThresholds.MaxThroughputDropPercent:F0}%, p99 > {AdvisoryThresholds.MaxP99LatencyMultiplier:F1}x, blocking wait > {AdvisoryThresholds.MaxObservedBlockingWaitMs} ms, any table lock escalation, or any error/deadlock/retried-deadlock/duplicate.");
         sb.AppendLine(Comparison.AdvisoryMarksTriggered.Count == 0 ? "  Advisory marks triggered: none" : $"  Advisory marks triggered: {string.Join("; ", Comparison.AdvisoryMarksTriggered)}");
         foreach (var r in InvalidReasons) sb.AppendLine(CultureInfo.InvariantCulture, $"  INVALID: {r}");
@@ -160,7 +147,7 @@ internal sealed record CleanupLoadReport(EnvironmentMetadata Environment, Cleanu
         return sb.ToString();
     }
 
-    private static void AppendWindow(StringBuilder sb, WindowSendMetrics w) => sb.AppendLine(CultureInfo.InvariantCulture, $"  [{w.WindowName}] {w.RowsSent} rows in {w.DurationSeconds:F2}s ({w.RowsPerSecond:F1} rows/s) | store->sent p50/p95/p99={w.StoreToSentMs.P50Ms:F1}/{w.StoreToSentMs.P95Ms:F1}/{w.StoreToSentMs.P99Ms:F1} ms | claim/confirm/insert p50={w.ClaimMs.P50Ms:F1}/{w.ConfirmMs.P50Ms:F1}/{w.InsertMs.P50Ms:F1} ms | err={w.SendErrors}, dl={w.SendDeadlocks}(retried={w.RetriedDeadlocks}), emptyClaims={w.EmptyClaims}, dispFail={w.DispatchFailuresRecorded}, failSend={w.FailedSends}, repeat={w.RepeatedSends}");
+    private static void AppendWindow(StringBuilder sb, WindowSendMetrics w) => sb.AppendLine(CultureInfo.InvariantCulture, $"  [{w.WindowName}] {w.RowsSent} rows in {w.DurationSeconds:F2}s ({w.RowsPerSecond:F1} rows/s) | store->sent p50/p95/p99={w.StoreToSentMs.P50Ms:F1}/{w.StoreToSentMs.P95Ms:F1}/{w.StoreToSentMs.P99Ms:F1} ms (unknownLat={w.UnknownLatencySends}) | claim/confirm/insert p50={w.ClaimMs.P50Ms:F1}/{w.ConfirmMs.P50Ms:F1}/{w.InsertMs.P50Ms:F1} ms | err={w.SendErrors}, dl={w.SendDeadlocks}(retried={w.RetriedDeadlocks}), emptyClaims={w.EmptyClaims}, dispFail={w.DispatchFailuresRecorded}, failSend={w.FailedSends}, repeat={w.RepeatedSends}");
     private static string Opt<T>(T? v) where T : struct => v.HasValue ? Convert.ToString(v.Value, CultureInfo.InvariantCulture)! : "not available";
     private static string Fmt(MedianSpread s) => s.Samples == 0 ? "too few to say" : string.Create(CultureInfo.InvariantCulture, $"{s.Median:F1} [{s.Min:F1}..{s.Max:F1}], IQR={s.Iqr:F1} (n={s.Samples})");
 }

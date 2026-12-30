@@ -112,7 +112,7 @@ dotnet test .\tests\NimBus.Outbox.SqlServer.Tests\NimBus.Outbox.SqlServer.Tests.
 Optional settings: `NIMBUS_OUTBOX_CLEANUP_LOAD_ROUNDS` (default `1`),
 `NIMBUS_OUTBOX_CLEANUP_LOAD_MEASURED_SECONDS` (`10` post-warmup seconds), `NIMBUS_OUTBOX_CLEANUP_LOAD_WARMUP_SECONDS` (`2`),
 `NIMBUS_OUTBOX_CLEANUP_LOAD_PURGE_BATCH` (`1000`), `NIMBUS_OUTBOX_CLEANUP_LOAD_SENDER_MS` (`5`),
-`NIMBUS_OUTBOX_CLEANUP_LOAD_MAX_RUN_MINUTES` (`20`, must stay below the 24-minute held-sender ceiling),
+`NIMBUS_OUTBOX_CLEANUP_LOAD_MAX_RUN_MINUTES` (`20`, up to the 24-minute held-sender ceiling),
 `NIMBUS_OUTBOX_CLEANUP_LOAD_JSON_PATH` (write JSON report), and
 `NIMBUS_OUTBOX_CLEANUP_LOAD_ALLOW_AZURE=1` (required to override the default refusal of
 `*.database.windows.net` on either `Server` or `Failover Partner`). The harness creates and
@@ -122,22 +122,30 @@ stop during shutdown) and reports the database's `READ_COMMITTED_SNAPSHOT` state
 **Outcomes, scope, and limits:**
 
 - Every run ends `PASSED`, `FAILED` (a correctness invariant failed), or `INVALID` (boundary
-  sentinels were stamped more than 30 s before purge, a task hung past shutdown timeout, or the
-  run limit was exceeded). `INVALID` never passes green in a manual run.
+  sentinels were stamped >= 30 s before purge, hard cancellation was needed during shutdown, a
+  first timeout happened including observer stop, or `MaxRunDuration` expired anywhere in an arm;
+  unclean shutdown, timeout, or expiry skips verification and leaves the schema intact with its
+  name printed). `INVALID` never passes green in a manual run.
 - Calls `IOutboxCleanup.PurgeDispatchedAsync` directly once per cleanup arm; any hosted cleanup timer,
   its options, and its error handling are not tested here.
 - Runs on a single machine against a local or container SQL Server, not Azure SQL (which has
   different transaction log speed, I/O ceilings, and tier limits).
 - Uses a simulated sender delay and synthetic rows; correctness (preserving every non-eligible
   sentinel by ID across all 20 columns, exact returned deletion count, all non-dispatch live-row
-  columns including `ParkedAtUtc`/`TraceParent`/`TraceState`, sent/confirmed/table agreement with
-  cleared leases, and strict during-cleanup insert/confirmation overlap) decides pass/fail, while
-  matched-window timings and advisory cost marks are reported only.
+  columns including `ParkedAtUtc`/`TraceParent`/`TraceState`, pre-cleanup `SequenceNumber` readback
+  for rows stored before cleanup and positive unique `SequenceNumber` for rows created during or
+  after cleanup, and sent/confirmed/table agreement with cleared leases) decides pass/fail. Missing
+  strict during-cleanup insert/confirmation overlap fails only the short CI check; in the manual
+  run it is reported at the top beside the outcome as `Point 4: NOT PROVEN`.
+- All valid arms compare the same matched slice `[mark, mark + L]` (starting right after observer
+  startup, with `L` equal to the shortest cleanup across valid cleanup arms, capped at
+  `MeasuredDuration`); sends without a known store timestamp are excluded from percentiles and
+  counted separately. Matched-window timings and advisory cost marks are reported only.
 - DMV polling (`sys.dm_tran_locks`, `sys.dm_os_waiting_tasks`, and `log space in use, highest seen`
   from `sys.dm_db_log_space_usage`) sleeps 25 ms after each query completes (shorter locks or waits
-  can be missed, and any failed reading marks that metric `not available` for the whole window);
-  batch durations come from `SqlClientDiagnosticListener` and table lock escalations from
-  `sys.dm_db_index_operational_stats`.
+  can be missed, and any failed opening, closing, or sampled reading marks that metric
+  `not available` for the whole window); batch durations come from `SqlClientDiagnosticListener`
+  and table lock escalations from `sys.dm_db_index_operational_stats`.
 - No throughput numbers or performance claims are published here until a live SQL Server run is recorded.
 
 ## End-To-End Harness
