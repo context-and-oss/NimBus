@@ -32,7 +32,7 @@ public sealed class SqlServerOutboxCleanupLoadTests
         var options = new CleanupLoadOptions(400, 1, TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(150), 100, TimeSpan.FromHours(24), TimeSpan.FromMilliseconds(2), TimeSpan.FromMilliseconds(25), 3, 50, 8, allowAzure, null, TimeSpan.FromSeconds(80), TimeSpan.FromSeconds(15));
 
         var metadata = await backend.InitializeAsync(options, timeout.Token);
-        var report = await CleanupLoadRunner.RunSingleArmForShortCheckAsync(backend, metadata, options, timeout.Token);
+        var report = await CleanupLoadRunner.RunSingleArmForShortCheckAsync(backend, metadata, options, ct: timeout.Token);
 
         TestContext.WriteLine(report.FormatText());
         Assert.AreEqual(RunOutcome.Passed, report.Outcome, string.Join(" | ", report.Failures.Concat(report.InvalidReasons)));

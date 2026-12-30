@@ -44,21 +44,22 @@ internal static class CleanupLoadRunner
 
     public static IReadOnlyList<bool> BuildAbbaSchedule(int rounds) { ArgumentOutOfRangeException.ThrowIfLessThan(rounds, 1); return Enumerable.Range(0, rounds).SelectMany(static _ => new[] { false, true, true, false }).ToArray(); }
 
-    public static async Task<CleanupLoadReport> RunAsync(ICleanupLoadBackend backend, CleanupLoadOptions options, bool requireConcurrentOverlap = false, int minWarmupSends = 0, int minSteadySends = 0, CancellationToken ct = default)
+    public static async Task<CleanupLoadReport> RunAsync(ICleanupLoadBackend backend, CleanupLoadOptions options, bool requireConcurrentOverlap = false, int minWarmupSends = 0, int minSteadySends = 0, CancellationTokenSource? runLimitOverride = null, CancellationToken ct = default)
     {
         var metadata = await backend.InitializeAsync(options, ct);
         if (options.MaxRunDuration > CleanupLoadOptions.MaxAllowedRunDuration) return InvalidReport(metadata, options, $"MaxRunDuration ({options.MaxRunDuration}) exceeds safe held-sender limit ({CleanupLoadOptions.MaxAllowedRunDuration}).");
-        using var runLimitCts = new CancellationTokenSource(options.MaxRunDuration);
+        using var ownedLimitCts = runLimitOverride is null ? new CancellationTokenSource(options.MaxRunDuration) : null;
+        var runLimitCts = runLimitOverride ?? ownedLimitCts!;
         var schedule = BuildAbbaSchedule(options.Rounds);
         var runs = new List<ArmRunRecord>(schedule.Count);
         for (var i = 0; i < schedule.Count; i++) { var run = await RunArmAsync(backend, options, i + 1, (i / 4) + 1, schedule[i], requireConcurrentOverlap, minWarmupSends, minSteadySends, runLimitCts, ct); runs.Add(run); if (run.Arm.InvalidReason is not null) break; }
         return FinalizeReport(metadata, options, runs);
     }
 
-    public static async Task<CleanupLoadReport> RunSingleArmForShortCheckAsync(ICleanupLoadBackend backend, EnvironmentMetadata metadata, CleanupLoadOptions options, CancellationToken ct = default)
+    public static async Task<CleanupLoadReport> RunSingleArmForShortCheckAsync(ICleanupLoadBackend backend, EnvironmentMetadata metadata, CleanupLoadOptions options, CancellationTokenSource? runLimitOverride = null, CancellationToken ct = default)
     {
-        using var runLimitCts = new CancellationTokenSource(options.MaxRunDuration);
-        return FinalizeReport(metadata, options, [await RunArmAsync(backend, options, 1, 1, cleanupEnabled: true, requireConcurrentOverlap: true, 0, 0, runLimitCts, ct)]);
+        using var ownedLimitCts = runLimitOverride is null ? new CancellationTokenSource(options.MaxRunDuration) : null;
+        return FinalizeReport(metadata, options, [await RunArmAsync(backend, options, 1, 1, cleanupEnabled: true, requireConcurrentOverlap: true, 0, 0, runLimitOverride ?? ownedLimitCts!, ct)]);
     }
 
     private static CleanupLoadReport InvalidReport(EnvironmentMetadata metadata, CleanupLoadOptions options, string reason) =>
@@ -212,6 +213,7 @@ internal static class CleanupLoadRunner
             }
             catch (OperationCanceledException) when (RunLimitExpired()) { MarkUncleanEnd($"Total run limit ({options.MaxRunDuration}) exceeded during post-arm verification; leaving {backend.TargetDescription} intact."); }
         }
+        // The run time limit covers all database work through verification; post-verification in-memory metric arithmetic touches nothing.
         if (RunLimitExpired()) { MarkUncleanEnd($"Total run limit ({options.MaxRunDuration}) exceeded before arm completion; leaving {backend.TargetDescription} intact."); verification = null; }
 
         var steadyWindow = eventLog.BuildWindow("steady-window", mark, measuredEndSec);

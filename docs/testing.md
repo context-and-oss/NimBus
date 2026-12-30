@@ -123,10 +123,11 @@ stop during shutdown) and reports the database's `READ_COMMITTED_SNAPSHOT` state
 
 - Every run ends `PASSED`, `FAILED` (a correctness invariant failed), or `INVALID` (boundary
   sentinels were stamped >= 30 s before purge, hard cancellation was needed during shutdown, a
-  first timeout happened including observer stop, or `MaxRunDuration` expired anywhere in an arm,
-  rechecked right before the arm returns; unclean shutdown, timeout, or expiry skips verification,
-  reports deleted count as `not available`, and leaves the schema intact with its name printed).
-  `INVALID` never passes green in a manual run.
+  first timeout happened including observer stop, or `MaxRunDuration` expired during any database
+  work up to and including post-arm verification — post-verification in-memory metric arithmetic
+  touches nothing and cannot alter the verdict; unclean shutdown, timeout, or expiry skips
+  verification, reports deleted count as `not available`, and leaves the schema intact with its
+  name printed). `INVALID` never passes green in a manual run.
 - Calls `IOutboxCleanup.PurgeDispatchedAsync` directly once per cleanup arm; any hosted cleanup timer,
   its options, and its error handling are not tested here.
 - Runs on a single machine against a local or container SQL Server, not Azure SQL (which has
