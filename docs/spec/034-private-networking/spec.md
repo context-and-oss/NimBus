@@ -2,8 +2,7 @@
 
 Status: Phase 0 (§5.6) implemented in `fd2a578a`. Phase 1 implemented (2026-09-25), verified by unit tests and Bicep
 compilation; not yet verified against a live private deployment (§8). Phases 2–4 not started.
-User guide: `docs/private-networking.md`; decision: ADR-016. Topology visual: `topology.html`
-in this folder.
+User guide: `docs/private-networking.md`; decision: ADR-016.
 Baseline: master `c9d1a723`.
 Scope: `deploy/bicep`, the `nb` CLI (`infra apply`, `setup`, `topology apply`, `deploy apps`), the
 two deploy pipelines, two small WebApp changes, docs. No change to the transport, the storage
