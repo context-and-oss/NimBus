@@ -45,56 +45,56 @@
     "advisory": "GHSA-8hjf-fpv2-qp3w",
     "package": "html-minifier-terser",
     "workspace": "website",
-    "reason": "Used only at build time in website (via @docusaurus/bundler) on static pages rendered from this repository's reviewed Markdown in docs, and not shipped in NimBus packages or the static site. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
+    "reason": "Used only at build time in website (via @docusaurus/bundler) on the complete HTML of every built page (including generated search and 404 pages, theme scripts, and banner), all produced from this repository and its pinned packages, and not shipped in NimBus packages or the static site. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
     "expires": "2027-01-31"
   },
   {
     "advisory": "GHSA-fqqw-8w82-9whr",
     "package": "html-minifier-terser",
     "workspace": "website",
-    "reason": "Used only at build time in website (via @docusaurus/bundler) on static pages rendered from this repository's reviewed Markdown in docs; Docusaurus runs its SSG template before minification and writes static HTML files directly afterwards, with no downstream template engine. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
+    "reason": "Used only at build time in website (via @docusaurus/bundler, with minifyJS enabled) on the complete HTML of every built page (including generated search and 404 pages, theme scripts, and banner) from this repository and its pinned packages; Docusaurus runs its SSG template before minification and writes static HTML files directly afterwards, with no downstream template engine. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
     "expires": "2027-01-31"
   },
   {
     "advisory": "GHSA-rhj3-8v7v-9x9v",
     "package": "html-minifier-terser",
     "workspace": "website",
-    "reason": "Used only at build time in website (via @docusaurus/bundler, where removeComments is false and decodeEntities and minifyCSS are off) on static pages from this repository's reviewed Markdown in docs, which contain no noscript, noframes, or noembed elements. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
+    "reason": "Used only at build time in website (via @docusaurus/bundler, where minifyJS is enabled while removeComments is false and decodeEntities and minifyCSS are off) on the complete HTML of every built page (including generated search and 404 pages, theme scripts, and banner) from this repository and its pinned packages, which contains no noscript, noframes, or noembed elements. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
     "expires": "2027-01-31"
   },
   {
     "advisory": "GHSA-64vc-xmc6-68xc",
     "package": "html-minifier-terser",
     "workspace": "website",
-    "reason": "Used only at build time in website (via @docusaurus/bundler, where minifyURLs is off; html-webpack-plugin only runs in development mode with minify set to auto) on static pages from this repository's reviewed Markdown in docs. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
+    "reason": "Used only at build time in website (via @docusaurus/bundler, where minifyURLs is off; html-webpack-plugin only runs in development mode with minify set to auto) on the complete HTML of every built page (including generated search and 404 pages, theme scripts, and banner) from this repository and its pinned packages. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
     "expires": "2027-01-31"
   },
   {
     "advisory": "GHSA-w94h-pxwq-2r67",
     "package": "html-minifier-terser",
     "workspace": "website",
-    "reason": "Used only at build time in website (via @docusaurus/bundler, where processScripts, decodeEntities, and minifyCSS are all off) on static pages from this repository's reviewed Markdown in docs. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
+    "reason": "Used only at build time in website (via @docusaurus/bundler, where processScripts, decodeEntities, and minifyCSS are all off) on the complete HTML of every built page (including generated search and 404 pages, theme scripts, and banner) from this repository and its pinned packages. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
     "expires": "2027-01-31"
   },
   {
     "advisory": "GHSA-8qm5-hj8f-2jcg",
     "package": "html-minifier-terser",
     "workspace": "website",
-    "reason": "Used only at build time in website (via @docusaurus/bundler, where continueOnParseError and removeComments are off) on React-rendered HTML from this repository's reviewed CommonMark Markdown in docs, with no htmlmin:ignore comments. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
+    "reason": "Used only at build time in website (via @docusaurus/bundler, where minifyJS is enabled, continueOnParseError and removeComments are off, and malformed markup can still matter under default settings) on the complete HTML of every built page (including generated search and 404 pages, theme scripts, and banner) from this repository and its pinned packages, with no htmlmin:ignore comments. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
     "expires": "2027-01-31"
   },
   {
     "advisory": "GHSA-xj2w-hgmw-33h3",
     "package": "html-minifier-terser",
     "workspace": "website",
-    "reason": "Used only at build time in website (via @docusaurus/bundler, where minifyCSS is off and minifyJS is on) on static pages from this repository's reviewed Markdown in docs, with no untrusted attribute values or inline event handlers. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
+    "reason": "Used only at build time in website (via @docusaurus/bundler, where minifyJS is enabled and minifyCSS is off) on the complete HTML of every built page (including generated search and 404 pages, theme scripts, and banner) from this repository and its pinned packages, with no untrusted attribute values. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
     "expires": "2027-01-31"
   },
   {
     "advisory": "GHSA-xwg2-h89f-j6f4",
     "package": "html-minifier-terser",
     "workspace": "website",
-    "reason": "Used only at build time in website (via @docusaurus/bundler) on static pages from this repository's reviewed Markdown in docs, which contain no template delimiters or htmlmin:ignore comments and no untrusted user text. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
+    "reason": "Used only at build time in website (via @docusaurus/bundler) on the complete HTML of every built page (including generated search and 404 pages, theme scripts, and banner) from this repository and its pinned packages, which contains no delimiters recognized by the minifier, no htmlmin:ignore comments, and no untrusted user text. No patched html-minifier-terser release exists as of 30 December 2026, and html-minifier 5.6.4+ is ESM-only with no CommonJS require export.",
     "expires": "2027-01-31"
   }
 ]

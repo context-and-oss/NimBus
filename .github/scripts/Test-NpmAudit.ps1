@@ -342,6 +342,30 @@ Invoke-Test 'B1 & S2: ninth moderate html-minifier-terser advisory gives high (r
     Assert-True ($md -match '2027-01-31') 'Matched known advisory end date must appear.'
 }
 
+Invoke-Test 'B1 & S2: unlisted advisories on both domutils and html-minifier-terser leave 35 outstanding, 0 known, and render all 14 matched entries' {
+    $copy = ($websiteFixture | ConvertTo-Json -Depth 12) | ConvertFrom-Json -NoEnumerate
+    $extraDom = New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-9999-aaaa-bbbb' -Severity 'moderate' -Title 'Seventh domutils issue'
+    $extraHmt = New-AdvisoryObject -Package 'html-minifier-terser' -GhsaId 'GHSA-9999-cccc-dddd' -Severity 'moderate' -Title 'Ninth html-minifier-terser issue'
+    $copy.vulnerabilities.domutils.via = @($copy.vulnerabilities.domutils.via) + @($extraDom)
+    $copy.vulnerabilities.'html-minifier-terser'.via = @($copy.vulnerabilities.'html-minifier-terser'.via) + @($extraHmt)
+
+    $res = Resolve-NpmAuditFindings -Report $copy -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 35 $res.Outstanding.Count 'All 35 findings must count when both packages carry unlisted advisories'
+    Assert-Equal 0 $res.Known.Count 'Zero findings may be known when both packages carry unlisted advisories'
+    Assert-Equal 'high' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Counts with npm reported severity (high), turning gate red'
+    Assert-Equal 14 $res.MatchedEntries.Count 'All 14 matched known entries must still be tracked'
+
+    $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $res.Outstanding) -NpmOutcome 'success'
+    Assert-True (-not $gate.Passed) 'Gate must fail red when unlisted advisories appear on both packages.'
+
+    $md = Format-NpmAuditMarkdown -Before $res.Outstanding -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    Assert-True ($md -match '### Known advisories') 'Known advisories table must still appear when zero findings are known.'
+    Assert-True ($md -match '2027-01-31') 'Matched known advisory end date must appear.'
+    foreach ($entry in $checkedInKnown) {
+        Assert-True ($md -match [regex]::Escape($entry.Advisory)) "Markdown must display matched known advisory $($entry.Advisory) when zero findings are known."
+    }
+}
+
 Invoke-Test 'B1: standalone unlisted moderate finding stays moderate under Needs a human' {
     $report = New-AuditReport @{
         'other-pkg' = @{
