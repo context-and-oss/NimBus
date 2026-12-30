@@ -17,7 +17,7 @@ public sealed class SqlServerOutboxCleanupLoadTests
     /// <summary>
     /// Short live SQL Server check run in CI (<c>sql-tests</c>): verifies all 9 sentinel states by ID
     /// and every untouched column, exact returned deletion count and batch count (5 batches for 402 rows
-    /// at 100 each), and deterministic concurrent insert + confirmation overlap during purge.
+    /// at 100 each), and deterministic helper-blocked concurrent insert + confirmation overlap during purge.
     /// </summary>
     [TestMethod]
     public async Task PurgeDispatchedAsync_preserves_all_sentinel_states_and_concurrent_rows_on_sql_server()
@@ -29,15 +29,15 @@ public sealed class SqlServerOutboxCleanupLoadTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var allowAzure = CleanupLoadOptions.IsTruthy(Environment.GetEnvironmentVariable("NIMBUS_OUTBOX_CLEANUP_LOAD_ALLOW_AZURE"));
         await using var backend = new SqlServerCleanupLoadBackend(connectionString, allowAzure, deterministicOverlap: true);
-        var options = new CleanupLoadOptions(400, 1, TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(150), 100, TimeSpan.FromHours(24), TimeSpan.FromMilliseconds(2), TimeSpan.FromMilliseconds(25), 3, 50, 8, allowAzure, null);
+        var options = new CleanupLoadOptions(400, 1, TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(150), 100, TimeSpan.FromHours(24), TimeSpan.FromMilliseconds(2), TimeSpan.FromMilliseconds(25), 3, 50, 8, allowAzure, null, TimeSpan.FromSeconds(80), TimeSpan.FromSeconds(15));
 
         var metadata = await backend.InitializeAsync(options, timeout.Token);
         var report = await CleanupLoadRunner.RunSingleArmForShortCheckAsync(backend, metadata, options, timeout.Token);
 
         TestContext.WriteLine(report.FormatText());
-        Assert.IsTrue(report.CorrectnessPassed, string.Join(" | ", report.CorrectnessFailures));
+        Assert.AreEqual(RunOutcome.Passed, report.Outcome, string.Join(" | ", report.Failures.Concat(report.InvalidReasons)));
         var arm = report.Arms.Single();
-        Assert.IsTrue(arm.Verification.Point4Proven, "Short check must deterministically overlap at least one insert and one confirmation with cleanup.");
+        Assert.IsTrue(arm.Verification!.Point4Proven, "Short check must deterministically overlap at least one insert and one confirmation strictly inside cleanup.");
         Assert.AreEqual(402, arm.Cleanup!.RowsDeleted, "400 bulk old rows + 2 outside-limit sentinels must be deleted.");
         Assert.AreEqual(5, arm.Cleanup.Observation.BatchCount, "402 rows at batch size 100 must execute exactly 5 DELETE batches (4x100 + 2).");
         Assert.AreEqual(16, arm.Verification.SurvivorsChecked);
@@ -59,7 +59,7 @@ public sealed class SqlServerOutboxCleanupLoadTests
             await using var fakeBackend = new OutboxCleanupLoadHarnessTests.FakeCleanupLoadBackend(deterministicOverlap: true);
             var fakeReport = await CleanupLoadRunner.RunAsync(fakeBackend, OutboxCleanupLoadHarnessTests.CreateFastFakeOptions(), requireConcurrentOverlap: true);
             TestContext.WriteLine(fakeReport.FormatText());
-            Assert.IsTrue(fakeReport.CorrectnessPassed, string.Join(" | ", fakeReport.CorrectnessFailures));
+            Assert.AreEqual(RunOutcome.Passed, fakeReport.Outcome, string.Join(" | ", fakeReport.Failures.Concat(fakeReport.InvalidReasons)));
             return;
         }
 
@@ -81,6 +81,7 @@ public sealed class SqlServerOutboxCleanupLoadTests
             await File.WriteAllTextAsync(options.JsonOutputPath, json);
         }
 
-        Assert.IsTrue(report.CorrectnessPassed, string.Join(" | ", report.CorrectnessFailures));
+        // Neither FAILED nor INVALID may pass green in a manual run.
+        Assert.AreEqual(RunOutcome.Passed, report.Outcome, string.Join(" | ", report.Failures.Concat(report.InvalidReasons)));
     }
 }

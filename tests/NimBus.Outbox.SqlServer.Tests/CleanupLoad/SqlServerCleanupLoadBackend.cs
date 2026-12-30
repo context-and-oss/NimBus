@@ -22,7 +22,7 @@ internal sealed class SqlServerCleanupLoadBackend : ICleanupLoadBackend
     private readonly bool _deterministicOverlap;
     private readonly string _runToken = Guid.NewGuid().ToString("N")[..8];
     private string _schema = null!, _workConn = null!, _cleanConn = null!, _workApp = null!, _cleanApp = null!;
-    private bool _schemaCreated;
+    private bool _schemaCreated, _unsafeToDrop;
 
     public SqlServerCleanupLoadBackend(string connectionString, bool allowAzure, bool deterministicOverlap = false)
     {
@@ -31,7 +31,9 @@ internal sealed class SqlServerCleanupLoadBackend : ICleanupLoadBackend
         _deterministicOverlap = deterministicOverlap;
     }
 
+    public string TargetDescription => $"schema [{_schema}]";
     private string FullTableName => $"[{_schema}].[{TableName}]";
+    public void MarkUnsafeToDrop(string reason) => _unsafeToDrop = true;
 
     public async Task<EnvironmentMetadata> InitializeAsync(CleanupLoadOptions options, CancellationToken ct)
     {
@@ -41,7 +43,6 @@ internal sealed class SqlServerCleanupLoadBackend : ICleanupLoadBackend
         _workConn = new SqlConnectionStringBuilder(_connectionString) { ApplicationName = _workApp }.ConnectionString;
         _cleanConn = new SqlConnectionStringBuilder(_connectionString) { ApplicationName = _cleanApp }.ConnectionString;
 
-        // Establish exclusive ownership before creating or dropping anything.
         await ExecuteAsync(_connectionString, $"CREATE SCHEMA [{_schema}];", ct);
         _schemaCreated = true;
 
@@ -54,27 +55,25 @@ internal sealed class SqlServerCleanupLoadBackend : ICleanupLoadBackend
         return CleanupLoadRunner.CreateEnvironmentMetadata("sql-server", r.GetString(0).Split('\n')[0].Trim(), r.GetBoolean(1), $"DB [{r.GetString(2)}], schema [{_schema}]");
     }
 
-    public async Task<ArmContext> PrepareArmAsync(int armIndex, CleanupLoadOptions options, CancellationToken ct)
+    public async Task<ArmContext> PrepareArmAsync(int armIndex, CleanupLoadOptions options, Action<EventKind> recordRetriedDeadlock, CancellationToken ct)
     {
-        var workLogger = new DeadlockCountingLogger();
-        var cleanLogger = new DeadlockCountingLogger();
-        var workOutbox = new SqlServerOutbox(CreateOutboxOptions(_workConn, options.PurgeBatchSize, true), workLogger);
-        var cleanOutbox = new SqlServerOutbox(CreateOutboxOptions(_cleanConn, options.PurgeBatchSize, false), cleanLogger);
+        var workOutbox = new SqlServerOutbox(CreateOutboxOptions(_workConn, options.PurgeBatchSize, true), new DeadlockEventLogger(() => recordRetriedDeadlock(EventKind.RetriedDeadlock)));
+        var cleanOutbox = new SqlServerOutbox(CreateOutboxOptions(_cleanConn, options.PurgeBatchSize, false), new DeadlockEventLogger(() => recordRetriedDeadlock(EventKind.CleanupRetriedDeadlock)));
         await workOutbox.EnsureTableExistsAsync(ct);
 
-        var sentinels = await ResetAndSeedArmTableAsync(armIndex, options, ct);
+        var (sentinels, stampedTicks) = await ResetAndSeedArmTableAsync(armIndex, options, ct);
         var observer = new SqlServerArmObserver(_connectionString, FullTableName, _workApp, _cleanApp);
         Func<Func<CancellationToken, Task>, Func<CancellationToken, Task<int>>, CancellationToken, Task<int>>? overlapHook =
             _deterministicOverlap && options.OldRowCount > 0
                 ? (ov, purge, token) => RunPurgeWithRowLockPauseAsync($"{sentinels.OldRowPrefix}{Math.Max(1, options.OldRowCount / 2):D7}", ov, purge, token)
                 : null;
 
-        return new ArmContext(workOutbox, workOutbox, cleanOutbox, observer, sentinels, token => StampBoundarySentinelsAsync(sentinels, options.RetentionPeriod, token), ReadSnapshotsAsync, CountRowsWithPrefixAsync, () => workLogger.RetriedDeadlocks, () => cleanLogger.RetriedDeadlocks, overlapHook, _ => observer.DisposeAsync().AsTask());
+        return new ArmContext(workOutbox, workOutbox, cleanOutbox, observer, sentinels, stampedTicks, ReadSnapshotsAsync, CountRowsWithPrefixAsync, overlapHook);
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (!_schemaCreated) return;
+        if (!_schemaCreated || _unsafeToDrop) return;
         SqlConnection.ClearAllPools();
         await ExecuteAsync(_connectionString, $"DROP TABLE IF EXISTS [{_schema}].[{TableName}]; DROP SEQUENCE IF EXISTS [{_schema}].[{TableName}_SequenceNumber]; DROP SCHEMA IF EXISTS [{_schema}];", CancellationToken.None);
         _schemaCreated = false;
@@ -83,7 +82,7 @@ internal sealed class SqlServerCleanupLoadBackend : ICleanupLoadBackend
     private SqlServerOutboxOptions CreateOutboxOptions(string conn, int purgeBatchSize, bool autoCreate) =>
         new() { ConnectionString = conn, Schema = _schema, TableName = TableName, PurgeBatchSize = purgeBatchSize, AutoCreateTable = autoCreate };
 
-    private async Task<SentinelSet> ResetAndSeedArmTableAsync(int armIndex, CleanupLoadOptions options, CancellationToken ct)
+    private async Task<(SentinelSet Sentinels, long StampedTicks)> ResetAndSeedArmTableAsync(int armIndex, CleanupLoadOptions options, CancellationToken ct)
     {
         var oldPrefix = $"old-a{armIndex}-";
         var appCutoff = DateTime.UtcNow - options.RetentionPeriod;
@@ -111,12 +110,15 @@ internal sealed class SqlServerCleanupLoadBackend : ICleanupLoadBackend
         }
 
         await using (var st = new SqlCommand($"UPDATE STATISTICS {FullTableName} WITH FULLSCAN;", conn) { CommandTimeout = 180 }) await st.ExecuteNonQueryAsync(ct);
-        return new SentinelSet(await InsertSentinelsAsync(conn, armIndex, appCutoff, ct), oldPrefix, options.OldRowCount);
+        var stampedTicks = Stopwatch.GetTimestamp();
+        var map = await InsertSentinelsAsync(conn, armIndex, options.RetentionPeriod, ct);
+        return (new SentinelSet(map, oldPrefix, options.OldRowCount), stampedTicks);
     }
 
-    private async Task<IReadOnlyDictionary<SentinelGroup, IReadOnlyList<string>>> InsertSentinelsAsync(SqlConnection conn, int armIndex, DateTime appCutoff, CancellationToken ct)
+    private async Task<IReadOnlyDictionary<SentinelGroup, IReadOnlyList<string>>> InsertSentinelsAsync(SqlConnection conn, int armIndex, TimeSpan retention, CancellationToken ct)
     {
         var nowApp = DateTime.UtcNow;
+        var appCutoff = nowApp - retention;
         var map = new Dictionary<SentinelGroup, IReadOnlyList<string>>();
 
         async Task PutAsync(SentinelGroup g, string suffix, string sess, DateTime created, DateTime? disp = null, int? att = null, int? nextRetryH = null, string? err = null, DateTime? park = null, int? leaseH = null, string? by = null)
@@ -137,6 +139,7 @@ internal sealed class SqlServerCleanupLoadBackend : ICleanupLoadBackend
             map[g] = map.TryGetValue(g, out var ex) ? [.. ex, id] : [id];
         }
 
+        // Boundary rows sit +/- 60s from appCutoff so prep/warmup (<30s) never shifts them across the limit.
         for (var i = 0; i < 2; i++)
         {
             await PutAsync(SentinelGroup.Parked, $"parked-{i}", "sentinel-blocked", appCutoff.AddHours(-48), att: 20, err: "poison-sentinel", park: appCutoff.AddHours(-24));
@@ -146,58 +149,44 @@ internal sealed class SqlServerCleanupLoadBackend : ICleanupLoadBackend
             await PutAsync(SentinelGroup.WaitingForRetry, $"retry-{i}", $"sentinel-retry-{i}", appCutoff.AddHours(-48), att: 2, nextRetryH: 2, err: "transient-sentinel");
             await PutAsync(SentinelGroup.SentNotConfirmed, $"inflight-{i}", $"sentinel-inflight-{i}", nowApp.AddMinutes(-5));
             await PutAsync(SentinelGroup.DispatchedRecent, $"recent-{i}", $"sentinel-recent-{i}", nowApp.AddMinutes(-10), disp: nowApp.AddMinutes(-1));
-            await PutAsync(SentinelGroup.DispatchedJustInsideLimit, $"inside-{i}", $"sentinel-inside-{i}", appCutoff.AddMinutes(-5), disp: appCutoff.AddSeconds(5));
-            await PutAsync(SentinelGroup.DispatchedJustOutsideLimit, $"outside-{i}", $"sentinel-outside-{i}", appCutoff.AddMinutes(-10), disp: appCutoff.AddSeconds(-5));
+            await PutAsync(SentinelGroup.DispatchedJustInsideLimit, $"inside-{i}", $"sentinel-inside-{i}", appCutoff.AddMinutes(-5), disp: appCutoff.AddSeconds(60));
+            await PutAsync(SentinelGroup.DispatchedJustOutsideLimit, $"outside-{i}", $"sentinel-outside-{i}", appCutoff.AddMinutes(-10), disp: appCutoff.AddSeconds(-60));
         }
 
         return map;
-    }
-
-    private async Task StampBoundarySentinelsAsync(SentinelSet sentinels, TimeSpan retention, CancellationToken ct)
-    {
-        var cutoff = DateTime.UtcNow - retention;
-        await using var conn = new SqlConnection(_connectionString);
-        await conn.OpenAsync(ct);
-        foreach (var (ids, disp) in new[] { (sentinels.IdsByGroup[SentinelGroup.DispatchedJustInsideLimit], cutoff.AddSeconds(5)), (sentinels.IdsByGroup[SentinelGroup.DispatchedJustOutsideLimit], cutoff.AddSeconds(-5)) })
-            foreach (var id in ids)
-            {
-                await using var cmd = new SqlCommand($"UPDATE {FullTableName} SET [DispatchedAtUtc]=@Disp WHERE [Id]=@Id;", conn) { CommandTimeout = 60 };
-                cmd.Parameters.Add("@Disp", SqlDbType.DateTime2).Value = disp;
-                cmd.Parameters.Add("@Id", SqlDbType.NVarChar, 128).Value = id;
-                await cmd.ExecuteNonQueryAsync(ct);
-            }
     }
 
     private async Task<int> RunPurgeWithRowLockPauseAsync(string holdRowId, Func<CancellationToken, Task> runOverlapAsync, Func<CancellationToken, Task<int>> runPurgeAsync, CancellationToken ct)
     {
         await using var helper = new SqlConnection(_connectionString);
         await helper.OpenAsync(ct);
+        int helperSpid;
+        await using (var spidCmd = new SqlCommand("SELECT @@SPID;", helper) { CommandTimeout = 15 }) helperSpid = Convert.ToInt32(await spidCmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
         await using var tx = (SqlTransaction)await helper.BeginTransactionAsync(ct);
+        using var purgeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task<int>? purgeTask = null;
         try
         {
-            await using (var lockCmd = new SqlCommand($"SELECT TOP 1 1 FROM {FullTableName} WITH (XLOCK, ROWLOCK) WHERE [Id]=@Id;", helper, tx) { CommandTimeout = 30 })
-            {
-                lockCmd.Parameters.Add("@Id", SqlDbType.NVarChar, 128).Value = holdRowId;
-                await lockCmd.ExecuteScalarAsync(ct);
-            }
-
-            var purgeTask = Task.Run(() => runPurgeAsync(ct), ct);
+            await using (var lockCmd = new SqlCommand($"SELECT TOP 1 1 FROM {FullTableName} WITH (XLOCK, ROWLOCK) WHERE [Id]=@Id;", helper, tx) { CommandTimeout = 30 }) { lockCmd.Parameters.Add("@Id", SqlDbType.NVarChar, 128).Value = holdRowId; await lockCmd.ExecuteScalarAsync(ct); }
+            purgeTask = Task.Run(() => runPurgeAsync(purgeCts.Token), purgeCts.Token);
+            var blocked = false;
             var deadline = Stopwatch.StartNew();
             while (!purgeTask.IsCompleted && deadline.Elapsed < TimeSpan.FromSeconds(10))
             {
-                await using var checkConn = new SqlConnection(_connectionString);
-                await checkConn.OpenAsync(ct);
-                await using var checkCmd = new SqlCommand("SELECT COUNT(*) FROM sys.dm_exec_requests r JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id WHERE s.program_name=@App AND r.blocking_session_id>0;", checkConn) { CommandTimeout = 15 };
-                checkCmd.Parameters.Add("@App", SqlDbType.NVarChar, 128).Value = _cleanApp;
-                if (Convert.ToInt32(await checkCmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture) > 0) break;
+                await using var checkConn = new SqlConnection(_connectionString); await checkConn.OpenAsync(ct);
+                await using var checkCmd = new SqlCommand("SELECT COUNT(*) FROM sys.dm_exec_requests r JOIN sys.dm_exec_sessions s ON s.session_id=r.session_id WHERE s.program_name=@App AND r.blocking_session_id=@Spid;", checkConn) { CommandTimeout = 15 };
+                checkCmd.Parameters.Add("@App", SqlDbType.NVarChar, 128).Value = _cleanApp; checkCmd.Parameters.Add("@Spid", SqlDbType.Int).Value = helperSpid;
+                if (Convert.ToInt32(await checkCmd.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture) > 0) { blocked = true; break; }
                 await Task.Delay(20, ct);
             }
-
-            await runOverlapAsync(ct);
-            await tx.RollbackAsync(ct);
-            return await purgeTask;
+            if (!blocked) throw new InvalidOperationException($"Short check failed: helper session {helperSpid} holding '{holdRowId}' did not observe blocking purge '{_cleanApp}' (purgeCompleted={purgeTask.IsCompleted}).");
+            await runOverlapAsync(ct); await tx.RollbackAsync(ct); return await purgeTask;
         }
-        finally { try { await tx.RollbackAsync(CancellationToken.None); } catch { } }
+        finally
+        {
+            try { await tx.RollbackAsync(CancellationToken.None); } catch { }
+            if (purgeTask is not null && !purgeTask.IsCompleted) { await purgeCts.CancelAsync(); try { await purgeTask; } catch { } }
+        }
     }
 
     private async Task<IReadOnlyDictionary<string, OutboxRowSnapshot>> ReadSnapshotsAsync(IEnumerable<string> ids, CancellationToken ct)
@@ -207,7 +196,6 @@ internal sealed class SqlServerCleanupLoadBackend : ICleanupLoadBackend
         if (list.Count == 0) return result;
         await using var conn = new SqlConnection(_connectionString);
         await conn.OpenAsync(ct);
-
         for (var offset = 0; offset < list.Count; offset += 500)
         {
             var chunk = list.GetRange(offset, Math.Min(500, list.Count - offset));
@@ -240,14 +228,15 @@ internal sealed class SqlServerCleanupLoadBackend : ICleanupLoadBackend
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private sealed class DeadlockCountingLogger : ILogger<SqlServerOutbox>
+    private sealed class DeadlockEventLogger(Action onDeadlockRetry) : ILogger<SqlServerOutbox>
     {
-        private int _retriedDeadlocks;
-        public int RetriedDeadlocks => Volatile.Read(ref _retriedDeadlocks);
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Debug;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? ex, Func<TState, Exception?, string> formatter) { if (logLevel == LogLevel.Debug && formatter(state, ex).Contains("chosen as deadlock victim", StringComparison.Ordinal)) Interlocked.Increment(ref _retriedDeadlocks); }
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? ex, Func<TState, Exception?, string> formatter) { if (logLevel == LogLevel.Debug && formatter(state, ex).Contains("chosen as deadlock victim", StringComparison.Ordinal)) onDeadlockRetry(); }
     }
+
+    internal static long? ComputeMonotonicDelta(long? before, long? after) =>
+        before.HasValue && after.HasValue && after.Value >= before.Value ? after.Value - before.Value : null;
 
     private sealed class SqlServerArmObserver(string connStr, string fullTableName, string workApp, string cleanApp) : IArmObserver
     {
@@ -259,7 +248,7 @@ internal sealed class SqlServerCleanupLoadBackend : ICleanupLoadBackend
         private Task? _samplerTask;
         private DmvSnapshot? _before;
         private long _logPeak, _maxWaitMs;
-        private int _peakTotalLocks, _blockedSamples, _locksOk, _waitsOk, _logOk;
+        private int _peakTotalLocks, _blockedSamples, _locksOk, _waitsOk, _logOk, _samplerFailed;
 
         public async Task StartAsync(CancellationToken ct)
         {
@@ -271,26 +260,26 @@ internal sealed class SqlServerCleanupLoadBackend : ICleanupLoadBackend
             _samplerTask = Task.Run(() => SampleLoopAsync(_samplerCts.Token), _samplerCts.Token);
         }
 
-        public async Task<CleanupObservation> StopAsync(CancellationToken ct)
+        public async Task<CleanupObservation> StopAsync(TimeSpan shutdownTimeout, CancellationToken ct)
         {
-            await StopSamplerAsync();
+            await StopSamplerAsync(shutdownTimeout);
             _diagSub?.Dispose(); _listener?.Dispose(); _diagSub = null; _listener = null;
             var after = await TryReadDmvSnapshotAsync(ct);
             if (after?.LogUsedBytes is long endLog) { Interlocked.Exchange(ref _logOk, 1); UpdateMax(ref _logPeak, endLog); }
-            long? Delta(Func<DmvSnapshot, long> sel) => _before is not null && after is not null ? Math.Max(0, sel(after) - sel(_before)) : null;
-            var promos = Delta(static s => s.Promos);
+            var promos = ComputeMonotonicDelta(_before?.Promos, after?.Promos);
+            var failed = Volatile.Read(ref _samplerFailed) > 0;
             var batches = _batchDurationsMs.ToArray();
-            return new CleanupObservation(batches.Length, batches, LoadStats.ComputePercentiles(batches), promos, Delta(static s => s.RowWaitMs), Delta(static s => s.PageWaitMs), Volatile.Read(ref _locksOk) > 0 ? Volatile.Read(ref _peakTotalLocks) : null, promos.HasValue ? promos.Value > 0 : null, Volatile.Read(ref _waitsOk) > 0 ? Volatile.Read(ref _blockedSamples) : null, Volatile.Read(ref _waitsOk) > 0 ? Volatile.Read(ref _maxWaitMs) : null, Volatile.Read(ref _logOk) > 0 ? Volatile.Read(ref _logPeak) : null, _notes.ToArray());
+            return new CleanupObservation(batches.Length, batches, LoadStats.ComputePercentiles(batches), promos, ComputeMonotonicDelta(_before?.RowWaitMs, after?.RowWaitMs), ComputeMonotonicDelta(_before?.PageWaitMs, after?.PageWaitMs), !failed && Volatile.Read(ref _locksOk) > 0 ? Volatile.Read(ref _peakTotalLocks) : null, promos.HasValue ? promos.Value > 0 : null, !failed && Volatile.Read(ref _waitsOk) > 0 ? Volatile.Read(ref _blockedSamples) : null, !failed && Volatile.Read(ref _waitsOk) > 0 ? Volatile.Read(ref _maxWaitMs) : null, !failed && Volatile.Read(ref _logOk) > 0 ? Volatile.Read(ref _logPeak) : null, _notes.ToArray());
         }
 
-        public async ValueTask DisposeAsync() { await StopSamplerAsync(); _diagSub?.Dispose(); _listener?.Dispose(); _samplerCts?.Dispose(); }
-        private async Task StopSamplerAsync() { if (_samplerCts is null) return; try { await _samplerCts.CancelAsync(); } catch { } if (_samplerTask is not null) { try { await _samplerTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { } _samplerTask = null; } }
+        public async ValueTask DisposeAsync() { try { await StopSamplerAsync(TimeSpan.FromSeconds(5)); } catch { } _diagSub?.Dispose(); _listener?.Dispose(); _samplerCts?.Dispose(); }
+        private async Task StopSamplerAsync(TimeSpan timeout) { if (_samplerCts is null) return; await _samplerCts.CancelAsync(); if (_samplerTask is not null) { try { await _samplerTask.WaitAsync(timeout); } catch (TimeoutException) { throw new TimeoutException($"Task 'sampler' did not stop within {timeout.TotalSeconds:F1}s."); } finally { if (_samplerTask.IsCompleted) _samplerTask = null; } } }
 
         private async Task SampleLoopAsync(CancellationToken ct)
         {
             try { await using var conn = new SqlConnection(connStr); await conn.OpenAsync(ct); while (!ct.IsCancellationRequested) { await SampleOnceAsync(conn, ct); await Task.Delay(25, ct); } }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            catch (Exception ex) { _notes.Enqueue($"25 ms DMV sampler failed: {ex.Message}"); }
+            catch (Exception ex) { Interlocked.Exchange(ref _samplerFailed, 1); _notes.Enqueue($"DMV sampler failed (sampled metrics marked not available): {ex.Message}"); }
         }
 
         private async Task SampleOnceAsync(SqlConnection conn, CancellationToken ct)
