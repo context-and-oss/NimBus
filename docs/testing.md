@@ -95,10 +95,13 @@ rows and no timing assertions) plus an opt-in manual load test for
 `SqlServerOutbox.PurgeDispatchedAsync`. In ordinary CI the manual entry point
 runs a fast fake self-check so the zero-skip gate stays green; set
 `NIMBUS_OUTBOX_CLEANUP_LOAD=1` to run the full ABBA (`without, with, with,
-without`) benchmark against SQL Server:
+without`) benchmark against a **disposable user database** (avoid `master`):
 
 ```powershell
-$env:NIMBUS_SQL_TEST_CONNECTION = "Server=localhost,1433;Database=master;User Id=sa;Password=...;TrustServerCertificate=True"
+# Create a disposable database once (test both READ_COMMITTED_SNAPSHOT OFF and ON if desired):
+# CREATE DATABASE NimBusOutboxCleanupLoad;
+# ALTER DATABASE NimBusOutboxCleanupLoad SET READ_COMMITTED_SNAPSHOT ON;
+$env:NIMBUS_SQL_TEST_CONNECTION = "Server=localhost,1433;Database=NimBusOutboxCleanupLoad;User Id=sa;Password=...;TrustServerCertificate=True"
 $env:NIMBUS_OUTBOX_CLEANUP_LOAD = "1"
 $env:NIMBUS_OUTBOX_CLEANUP_LOAD_ROWS = "200000"   # also 20000 or 1000000
 dotnet test .\tests\NimBus.Outbox.SqlServer.Tests\NimBus.Outbox.SqlServer.Tests.csproj -c Release `
@@ -109,12 +112,11 @@ dotnet test .\tests\NimBus.Outbox.SqlServer.Tests\NimBus.Outbox.SqlServer.Tests.
 Optional settings: `NIMBUS_OUTBOX_CLEANUP_LOAD_ROUNDS` (default `1`),
 `NIMBUS_OUTBOX_CLEANUP_LOAD_ARM_SECONDS` (`12`), `NIMBUS_OUTBOX_CLEANUP_LOAD_WARMUP_SECONDS` (`2`),
 `NIMBUS_OUTBOX_CLEANUP_LOAD_PURGE_BATCH` (`1000`), `NIMBUS_OUTBOX_CLEANUP_LOAD_SENDER_MS` (`5`),
-`NIMBUS_OUTBOX_CLEANUP_LOAD_RCSI_MODE` (`current` default, or `on`/`off`/`both` using a dedicated
-random database that is dropped afterwards), `NIMBUS_OUTBOX_CLEANUP_LOAD_JSON_PATH` (write JSON report),
-and `NIMBUS_OUTBOX_CLEANUP_LOAD_ALLOW_AZURE=1` (required to override the default refusal of
-`*.database.windows.net`). Without an explicit `RCSI_MODE` override, the harness creates and drops
-only a random schema in the target database and reports the database's existing
-`READ_COMMITTED_SNAPSHOT` setting without changing it.
+`NIMBUS_OUTBOX_CLEANUP_LOAD_JSON_PATH` (write JSON report), and
+`NIMBUS_OUTBOX_CLEANUP_LOAD_ALLOW_AZURE=1` (required to override the default refusal of
+`*.database.windows.net` on either `Server` or `Failover Partner`). The harness creates and
+drops only its own random schema and reports the database's `READ_COMMITTED_SNAPSHOT` state
+without modifying it.
 
 **Scope and limits:**
 
@@ -123,10 +125,13 @@ only a random schema in the target database and reports the database's existing
 - Runs on a single machine against a local or container SQL Server, not Azure SQL (which has
   different transaction log speed, I/O ceilings, and tier limits).
 - Uses a simulated sender delay and synthetic rows; correctness (preserving every non-eligible
-  sentinel state by ID and every concurrent row) decides pass/fail, while timings and advisory
-  cost marks are reported only.
-- Lock and wait DMV polling runs every 25 ms (shorter locks or waits can be missed by polling,
-  though cumulative lock promotions and waits are also read from `sys.dm_db_index_operational_stats`).
+  sentinel by ID, exact returned deletion count, live-row immutable fields, sent/confirmed/table
+  agreement with cleared leases, and concurrent rows) decides pass/fail, while timings and
+  advisory cost marks are reported only.
+- Lock and wait DMV polling (`sys.dm_tran_locks`, `sys.dm_os_waiting_tasks`) and
+  `log space in use, highest seen` (`sys.dm_db_log_space_usage`) are sampled every 25 ms (shorter
+  locks or waits can be missed by polling); exact batch durations come from
+  `SqlClientDiagnosticListener` and table lock escalations from `sys.dm_db_index_operational_stats`.
 - No throughput numbers or performance claims are published here until a live SQL Server run is recorded.
 
 ## End-To-End Harness
