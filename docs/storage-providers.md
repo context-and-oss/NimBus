@@ -415,8 +415,8 @@ Bicep (for example on local/dev accounts or custom account-key deployments),
 container-level TTL stays off by default so those document TTLs are inert.
 
 To bring code-created `messages` and `audits` containers to the same 90-day and
-365-day expiry as a Bicep deployment, opt in with
-`EnableMessagesAndAuditsContainerTtl`:
+365-day expiry as a Bicep deployment for documents written by the store, opt in
+with `EnableMessagesAndAuditsContainerTtl`:
 
 | | |
 |---|---|
@@ -431,7 +431,9 @@ nimbus.AddCosmosDbMessageStore(options => options.EnableMessagesAndAuditsContain
 
 When enabled, `messages` and `audits` containers created by `CosmosDbClient` get
 `DefaultTimeToLive = -1` ("TTL on, no container default"), activating the 90-day
-and 365-day document TTLs.
+and 365-day per-document `ttl` values written by the store. Documents without a
+`ttl` property never expire under `-1`, whereas Bicep's positive container
+defaults (`7776000` and `31536000`) also expire documents that carry no `ttl`.
 
 **What expires and is no longer available afterwards:**
 
@@ -448,21 +450,30 @@ and 365-day document TTLs.
   missing container first creates it and locks in its TTL setting; if only one
   host has the option on and the other creates the container first, TTL stays off
   on that container.
-- **Containers created by a copy are not covered.** Cross-account copy in the
-  WebApp (**Copy Endpoint Data**) and `nb container copy` still create the
-  target `messages` container without container-level TTL.
+- **Containers created by a copy — and copied documents — are not covered.**
+  Cross-account copy in the WebApp (**Copy Endpoint Data**) and
+  `nb container copy` still create a missing target `messages` container without
+  container-level TTL. In addition, both copy tools strip document `ttl` before
+  upserting even when the target container already exists, so copied messages
+  remain indefinitely under `-1` (whereas a Bicep-created `messages` container's
+  positive 90-day default expires them).
 - **Existing containers are never modified.** Enabling this option has no effect
   on a `messages` or `audits` container that already exists. When the option is
   on and the store resolves an existing `messages` or `audits` container whose
   `DefaultTimeToLive` is unset, it logs one warning per client and container
   (`EventId` `4200` / `CosmosContainerTtlDisabled`).
-- **Enabling TTL by hand on an existing container:** back up or export the
-  container **first**, because turning TTL on activates the 90-day (`messages`)
-  and 365-day (`audits`) `ttl` values already stored on existing documents —
-  documents already past that age become eligible for deletion shortly after.
-  Then enable it in Azure Portal → the Cosmos account → Data Explorer →
-  `messages` (and `audits`) → **Settings → Time to Live → On (no default)**, or
-  with Azure CLI:
+- **Enabling TTL by hand on an existing container:** apply these steps **only to
+  containers whose Time to Live is currently disabled (unset)** — do not
+  overwrite an existing positive default (such as Bicep's `7776000` or
+  `31536000`) with `-1`, which would remove container-level expiry for documents
+  without a `ttl`. Back up or export the container **first**: Cosmos DB
+  [measures TTL from each document's last modification time (`_ts`)](https://learn.microsoft.com/en-us/azure/cosmos-db/time-to-live),
+  so turning TTL on activates the 90-day (`messages`) and 365-day (`audits`)
+  `ttl` values already stored on existing documents and makes anything whose
+  `_ts` is already past that age eligible for deletion shortly after. Then
+  enable it in Azure Portal → the Cosmos account → Data Explorer → `messages`
+  (and `audits`) → **Settings → Time to Live → On (no default)**, or with Azure
+  CLI:
 
   ```bash
   az cosmosdb sql container update \

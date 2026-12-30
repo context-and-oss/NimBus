@@ -187,9 +187,11 @@ public partial class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMe
     // A faulted creation is never left cached: the faulted entry is evicted
     // (key + value match, so a newer good entry is never removed) and the
     // next caller retries.
-    // defaultTimeToLive is null for every shared container (TTL stays disabled at container
-    // level) and set only for per-endpoint tracking containers. Keying the cache by container
-    // id alone stays safe because reserved ids are rejected below, so an id can never be
+    // defaultTimeToLive is null for containers whose TTL stays disabled at container level,
+    // and -1 for containers that use item-level TTL (per-endpoint tracking containers,
+    // operatoroperations, approvalrequests, heartbeat history, and messages/audits when
+    // EnableMessagesAndAuditsContainerTtl is enabled). Keying the cache by container id
+    // alone stays safe because reserved ids are rejected below, so an id can never be
     // reached with two different TTL modes.
     private async Task<ICosmosContainerAdapter> GetCachedContainerAsync(
         string containerId,
@@ -221,7 +223,7 @@ public partial class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMe
 
         if (defaultTimeToLive is null)
         {
-            // Shared containers keep TTL disabled at container level.
+            // Containers without a container-level TTL setting keep TTL disabled.
             return await CosmosExceptionTranslation.TranslateTransientAsync(
                 () => db.CreateContainerIfNotExistsAsync(containerId, partitionKeyPath),
                 _logger);

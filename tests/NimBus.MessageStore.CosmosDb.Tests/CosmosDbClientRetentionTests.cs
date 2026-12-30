@@ -448,32 +448,36 @@ public sealed class CosmosDbClientRetentionTests
         var adapter = new RecordingCosmosClientAdapter();
         adapter.SetResolvedProperties("messages", new ContainerProperties("messages", "/eventId") { DefaultTimeToLive = null });
 
-        // Hold concurrent first creations at a barrier so multiple threads can run the
-        // ConcurrentDictionary.GetOrAdd factory at the same time before either finishes.
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Synchronously block inside the factory before it returns a Task to
+        // ConcurrentDictionary.GetOrAdd so two callers provably race through
+        // EnsureContainerExistsAsync at the same time and exercise warning deduplication.
+        using var barrier = new Barrier(2);
         var entered = 0;
-        adapter.OnCreateContainerAsync = async _ =>
+        adapter.OnCreateContainerEntering = _ =>
         {
-            if (Interlocked.Increment(ref entered) == 1)
-                await Task.Delay(50);
-            release.TrySetResult();
-            await release.Task;
+            if (Interlocked.Increment(ref entered) <= 2)
+                Assert.IsTrue(barrier.SignalAndWait(TimeSpan.FromSeconds(5)), "Both competing factories must reach the barrier.");
         };
 
         var logger = new CapturingLogger();
         var client = new CosmosDbClient(adapter, logger,
             new CosmosDbMessageStoreOptions { EnableMessagesAndAuditsContainerTtl = true });
 
-        var calls = Enumerable.Range(0, 16)
-            .Select(i => Task.Run(() => client.StoreMessage(new MessageEntity
-            {
-                MessageId = $"m-{i}",
-                EventId = "e1",
-                EndpointId = "ep",
-            })))
+        var calls = Enumerable.Range(0, 2)
+            .Select(i => Task.Factory.StartNew(
+                () => client.StoreMessage(new MessageEntity
+                {
+                    MessageId = $"m-{i}",
+                    EventId = "e1",
+                    EndpointId = "ep",
+                }),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default).Unwrap())
             .ToArray();
         await Task.WhenAll(calls);
 
+        Assert.AreEqual(2, entered, "Two competing GetOrAdd factories must have entered EnsureContainerExistsAsync.");
         var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning).ToList();
         Assert.HasCount(1, warnings, "Concurrent first access must emit exactly one warning per client and container.");
         Assert.AreEqual(CosmosDbClient.ContainerTtlDisabledEventId, warnings[0].EventId.Id);

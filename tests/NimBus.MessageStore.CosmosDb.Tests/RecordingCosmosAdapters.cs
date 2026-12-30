@@ -27,9 +27,10 @@ internal sealed class RecordingCosmosClientAdapter : ICosmosClientAdapter, ICosm
     /// <see cref="ContainerProperties"/> overload was used (null when the id/partition-key one was).</summary>
     public List<(string Id, ContainerProperties? Properties)> ContainerCreations { get; } = new();
 
-    /// <summary>Optional async hook run inside <see cref="CreateContainerIfNotExistsAsync(ContainerProperties, CancellationToken)"/>
-    /// so concurrency tests can hold multiple first accesses in flight together.</summary>
-    public Func<string, Task>? OnCreateContainerAsync { get; set; }
+    /// <summary>Optional synchronous hook run inside <see cref="CreateContainerIfNotExistsAsync(ContainerProperties, CancellationToken)"/>
+    /// before returning its task, so concurrency tests can hold competing <c>ConcurrentDictionary.GetOrAdd</c>
+    /// factory invocations at a synchronous barrier.</summary>
+    public Action<string>? OnCreateContainerEntering { get; set; }
 
     /// <summary>Scripts the server-side <see cref="ContainerProperties"/> reported by the returned
     /// container adapter for <paramref name="containerId"/> (or <see langword="null"/> to simulate
@@ -85,16 +86,15 @@ internal sealed class RecordingCosmosClientAdapter : ICosmosClientAdapter, ICosm
         return Task.FromResult<ICosmosContainerAdapter>(Container(id));
     }
 
-    public async Task<ICosmosContainerAdapter> CreateContainerIfNotExistsAsync(
+    public Task<ICosmosContainerAdapter> CreateContainerIfNotExistsAsync(
         ContainerProperties containerProperties,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(containerProperties);
-        if (OnCreateContainerAsync is not null)
-            await OnCreateContainerAsync(containerProperties.Id);
+        OnCreateContainerEntering?.Invoke(containerProperties.Id);
         lock (_gate)
             ContainerCreations.Add((containerProperties.Id, containerProperties));
-        return Container(containerProperties.Id);
+        return Task.FromResult<ICosmosContainerAdapter>(Container(containerProperties.Id));
     }
 }
 
