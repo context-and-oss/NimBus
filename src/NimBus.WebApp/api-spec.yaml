@@ -219,8 +219,16 @@ paths:
       responses:
         '200':
           description: OK
+        '403':
+          description: Contributor permission on the event's endpoint required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
         '404':
-          description: Event not found
+          description: >-
+            Event or message not found, or the caller does not have read access
+            to its endpoint
           content:
             application/problem+json:
               schema:
@@ -261,8 +269,16 @@ paths:
       responses:
         '200':
           description: OK
+        '403':
+          description: Contributor permission on the event's endpoint required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
         '404':
-          description: Event not found
+          description: >-
+            Event or message not found, or the caller does not have read access
+            to its endpoint
           content:
             application/problem+json:
               schema:
@@ -504,8 +520,25 @@ paths:
       responses:
         '200':
           description: OK
+        '400':
+          description: >-
+            Rejected for a caller without PiiReader because sensitive fields
+            still contain the mask placeholder, or the event type could not be
+            resolved server-side to check them.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '403':
+          description: Contributor permission on the event's endpoint required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
         '404':
-          description: Event not found
+          description: >-
+            Event or message not found, or the caller does not have read access
+            to its endpoint
           content:
             application/problem+json:
               schema:
@@ -4070,6 +4103,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkOperationResult'
+        '400':
+          description: Missing, unknown or non-skippable resolution status
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '403':
+          description: Forbidden (requires the site Owner role)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '404':
+          description: Endpoint not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
   '/api/v1/admin/endpoint/{endpointId}/copy':
     post:
       summary: Copy endpoint data to another Cosmos DB

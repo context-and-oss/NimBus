@@ -285,7 +285,7 @@ public sealed class WrittenDateRedactionTests
         var rng = new Random(60110);
         var platform = new BillingPlatform();
         var masker = new EventJsonMasker(platform);
-        var scrubber = new ErrorTextScrubber(masker, platform);
+        var scrubber = new ErrorTextScrubber(masker, platform, clock: new StoppedClock());
         var subject = new ErrorTextSubject(EndpointId, EventId, nameof(TypedWebEvent));
         string[] prefixes = ["ACME/", "foobarbaz", "bar", "0", "1"];
         string[] tails = ["***x", "baz", "Date(0)"];
@@ -339,6 +339,11 @@ public sealed class WrittenDateRedactionTests
                 Assert.AreEqual(ApplyExpectedDate(masterApproval, refVal), filing.Request!.Summary, $"Approval case {i}\npayload={payload}\ntext={text}");
             }
         }
+    }
+
+    private sealed class StoppedClock : TimeProvider
+    {
+        public override long GetTimestamp() => 0;
     }
 
     private sealed class ThresholdClock(int expireAtRead) : TimeProvider
