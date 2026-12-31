@@ -5,66 +5,161 @@ import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 
 const site = new URL("../../site/", import.meta.url);
-// Each page beside the homepage, with the navigation link that marks it as the current page.
-const pages = {
+const EXPECTED_OG_ALT =
+  "NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console.";
+
+// Pages moved to the Control Room shared chrome (tokens.css + base.css + pages.css).
+const themedPages = {
   "platform.html": "How it works",
   "features.html": "Features",
   "getting-started.html": "Try locally",
+};
+
+// Remaining legacy pages on overview.css until Commit 2.
+const legacyPages = {
   "crmerp-topology.html": null,
   "demo/index.html": null,
 };
+
+const allLegacyNavPages = { ...themedPages, ...legacyPages };
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
-async function open(t, path) {
-  const page = await browser.newPage();
+async function open(t, path, options = {}) {
+  const page = await browser.newPage(options);
   t.after(() => page.close());
-  await page.route(/^https?:/, route => route.abort());
+  const externalRequests = [];
+  const failedAssets = [];
+  await page.route(/^https?:/, route => {
+    externalRequests.push(route.request().url());
+    return route.abort();
+  });
+  page.on("response", r => {
+    if (r.status() >= 400) failedAssets.push(`${r.status()} ${r.url()}`);
+  });
   await page.goto(new URL(path, site).href);
   page.setDefaultTimeout(3000);
+  page._externalRequests = externalRequests;
+  page._failedAssets = failedAssets;
   return page;
 }
 
-// Each link's label with the address its page-relative href leads to.
+// Each visible desktop link's label with the address its page-relative href leads to.
 function navigation(page) {
   return page.getByRole("navigation", { name: "Main navigation" }).getByRole("link").evaluateAll(links =>
     links.map(link => `${link.textContent.trim()} -> ${link.href.replace(/index\.html(?=#|$)/, "")}`));
 }
 
-test("every legacy landing page shares platform.html navigation", async t => {
-  const expected = await navigation(await open(t, "platform.html"));
-  assert.ok(expected.some(link => link.startsWith("Use cases -> ")), "the legacy navigation was not found");
-  for (const [path, current] of Object.entries(pages)) {
-    const page = await open(t, path);
+async function checkTextContrast(page, label) {
+  const result = await page.evaluate(() => {
+    const parse = str => {
+      if (!str || str === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
+      const m = str.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)/i);
+      return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null;
+    };
+    const comp = (fg, bg) => {
+      const a = fg.a + bg.a * (1 - fg.a);
+      if (a === 0) return { r: 0, g: 0, b: 0, a: 0 };
+      return {
+        r: (fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a,
+        g: (fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a,
+        b: (fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a,
+        a,
+      };
+    };
+    const effBg = el => {
+      const chain = [];
+      for (let cur = el; cur; cur = cur.parentElement) {
+        const bg = parse(getComputedStyle(cur).backgroundColor);
+        if (bg && bg.a > 0) chain.push(bg);
+      }
+      return chain.reduceRight((acc, c) => comp(c, acc), { r: 255, g: 255, b: 255, a: 1 });
+    };
+    const lum = ({ r, g, b }) =>
+      [r, g, b].map(v => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((acc, v, i) => acc + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+
+    const bad = [];
+    const seen = new Set();
+    let measured = 0;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.nodeValue?.trim()) continue;
+      const el = node.parentElement;
+      if (!el || seen.has(el) || el.closest("svg")) continue;
+      seen.add(el);
+      const s = getComputedStyle(el);
+      if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) === 0) continue;
+      if (el.closest(".skip-link") && document.activeElement !== el.closest(".skip-link")) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      const fg0 = parse(s.color);
+      const bg = effBg(el);
+      if (!fg0) continue;
+      measured++;
+      const fg = fg0.a < 1 ? comp(fg0, bg) : fg0;
+      const fs = parseFloat(s.fontSize);
+      const fw = parseInt(s.fontWeight, 10) || 400;
+      const minCr = fs >= 24 || (fs >= 18.66 && fw >= 700) ? 3.0 : 4.5;
+      const cr = ratio(fg, bg);
+      if (cr < minCr) {
+        bad.push({ tag: el.tagName.toLowerCase(), cls: String(el.className || ""), text: el.textContent.trim().slice(0, 35), cr: Number(cr.toFixed(2)), minCr });
+      }
+    }
+    return { measured, bad };
+  });
+  assert.ok(result.measured >= 10, `${label}: expected >= 10 measured text nodes`);
+  assert.deepEqual(result.bad, [], `${label}: WCAG AA contrast failures: ${JSON.stringify(result.bad)}`);
+}
+
+test("every landing page shares platform.html navigation entries, logo, current-page mark, and social metadata", async t => {
+  const expected = await navigation(await open(t, "platform.html", { viewport: { width: 1280, height: 900 } }));
+  assert.ok(expected.some(link => link.startsWith("Use cases -> ")), "Use cases link was not found");
+  assert.ok(expected.some(link => link.startsWith("Agents -> ")), "Agents link was not found");
+  for (const [path, current] of Object.entries(allLegacyNavPages)) {
+    const page = await open(t, path, { viewport: { width: 1280, height: 900 } });
     assert.deepEqual(await navigation(page), expected, path);
     const nav = page.getByRole("navigation", { name: "Main navigation" });
     const logo = nav.getByRole("link", { name: "NimBus", exact: true }).locator("img");
     assert.ok(await logo.evaluate(image => image.naturalWidth > 0), `${path} shows the logo`);
-    assert.deepEqual(await nav.locator('[aria-current="page"]').allTextContents(), current ? [current] : [], path);
+    const currentVisible = await nav.locator('[aria-current="page"]:visible').allTextContents();
+    assert.deepEqual(currentVisible, current ? [current] : [], path);
     const ogAlt = await page.locator('meta[property="og:image:alt"]').getAttribute("content");
-    assert.equal(
-      ogAlt,
-      "NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console.",
-      `${path} og:image:alt matches social-card.png`
-    );
+    assert.equal(ogAlt, EXPECTED_OG_ALT, `${path} og:image:alt matches social-card.png`);
   }
 });
 
-for (const path of Object.keys(pages)) {
+for (const path of Object.keys(allLegacyNavPages)) {
   test(`${path} fits phones, tablets and desktops`, async t => {
     const page = await open(t, path);
-    for (const width of [320, 390, 768, 1440]) {
+    for (const width of [320, 390, 768, 1280, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}px`);
-      assert.ok(await page.getByRole("navigation").getByRole("link", { name: "Try locally" }).isVisible(), `${width}px`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path} overflow at ${width}px`);
+      assert.ok(await page.getByRole("navigation").getByRole("link", { name: "Try locally" }).isVisible(), `${path} Try locally visible at ${width}px`);
     }
   });
 }
 
-// Sizes, spacing and colours of the navigation. They do not depend on the fonts the machine has.
-function navigationLook(page) {
+function themedNavLook(page) {
+  return page.getByRole("navigation", { name: "Main navigation" }).evaluate(nav => {
+    const look = (selector, properties) => {
+      const style = getComputedStyle(nav.querySelector(selector));
+      return properties.map(property => `${selector} ${property}: ${style[property]}`);
+    };
+    return [
+      ...look(".nav-inner", ["gap", "paddingTop"]),
+      ...look(".brand", ["fontSize", "color"]),
+      ...look(".nav-links", ["gap", "display"]),
+      ...look(".nav-links a:not([aria-current])", ["fontSize", "fontWeight", "color"]),
+      ...look(".nav-cta", ["fontSize", "paddingLeft", "backgroundColor"]),
+    ];
+  });
+}
+
+function legacyNavLook(page) {
   return page.getByRole("navigation", { name: "Main navigation" }).evaluate(nav => {
     const look = (selector, properties) => {
       const style = getComputedStyle(nav.querySelector(selector));
@@ -80,21 +175,94 @@ function navigationLook(page) {
   });
 }
 
-test("the navigation is styled the same on every legacy page, on phones and desktops", async t => {
+test("Control Room navigation and footer are styled identically across themed subpages on phones and desktops", async t => {
+  const looks = async (path, colorScheme) => {
+    const page = await open(t, path, { colorScheme });
+    const result = {};
+    for (const width of [320, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      result[`${width}px`] = await themedNavLook(page);
+    }
+    const footer = await page.evaluate(() => ({
+      text: document.querySelector("footer.site-footer span")?.textContent?.trim(),
+      links: [...document.querySelectorAll("footer.site-footer a")].map(a => `${a.textContent.trim()} -> ${a.getAttribute("href")}`),
+    }));
+    return { result, footer };
+  };
+  for (const colorScheme of ["dark", "light"]) {
+    const expected = await looks("platform.html", colorScheme);
+    assert.equal(expected.footer.text, "NimBus · Open-source .NET integration on Azure Service Bus");
+    assert.deepEqual(expected.footer.links, [
+      "Documentation -> docs/",
+      "Deploy to Azure -> docs/deployment",
+      "MIT License -> https://github.com/context-and-oss/NimBus/blob/master/LICENSE",
+    ]);
+    for (const path of ["features.html"]) {
+      assert.deepEqual(await looks(path, colorScheme), expected, `${path} (${colorScheme})`);
+    }
+    // getting-started.html marks Try locally (.nav-cta) as aria-current="page"
+    const gs = await looks("getting-started.html", colorScheme);
+    assert.deepEqual(gs.footer, expected.footer, `getting-started.html footer (${colorScheme})`);
+  }
+});
+
+test("remaining legacy pages keep consistent navigation until Commit 2", async t => {
   const looks = async path => {
     const page = await open(t, path);
     const result = {};
     for (const width of [320, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      result[`${width}px`] = await navigationLook(page);
+      result[`${width}px`] = await legacyNavLook(page);
     }
     return result;
   };
-  const expected = await looks("platform.html");
-  for (const path of Object.keys(pages)) {
+  const expected = await looks("crmerp-topology.html");
+  for (const path of Object.keys(legacyPages)) {
     assert.deepEqual(await looks(path), expected, path);
   }
 });
+
+for (const path of Object.keys(themedPages)) {
+  test(`${path}: WCAG AA contrast in light & dark, keyboard theme switch, mobile menu, print, no-JS, and zero external requests`, async t => {
+    for (const [colorScheme, expectedBg] of [["dark", "rgb(15, 14, 11)"], ["light", "rgb(244, 242, 234)"]]) {
+      const page = await open(t, path, { colorScheme, viewport: { width: 1280, height: 900 } });
+      assert.deepEqual(page._externalRequests, [], `${path} (${colorScheme}) made external requests`);
+      assert.deepEqual(page._failedAssets, [], `${path} (${colorScheme}) had broken assets`);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), expectedBg);
+      await checkTextContrast(page, `${path} (${colorScheme})`);
+    }
+
+    // Keyboard theme toggle + mobile menu Use cases & Agents + Escape
+    const page = await open(t, path, { colorScheme: "dark", viewport: { width: 390, height: 844 } });
+    const toggle = page.locator("#themeToggle");
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), "light");
+    await page.keyboard.press("Space");
+    assert.equal(await page.evaluate(() => document.documentElement.getAttribute("data-theme")), null);
+
+    const summary = page.locator(".nav-menu summary");
+    await summary.click();
+    const mobileLinks = await page.locator(".nav-menu-list a").evaluateAll(ls => ls.map(a => `${a.textContent.trim()} -> ${a.getAttribute("href")}`));
+    assert.ok(mobileLinks.includes("Use cases -> ./#use-cases"), `${path}: mobile menu keeps Use cases`);
+    assert.ok(mobileLinks.includes("Agents -> ./#agents"), `${path}: mobile menu keeps Agents`);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".nav-menu").evaluate(el => el.open), false);
+
+    // Print media hides controls and keeps main visible
+    await page.emulateMedia({ media: "print" });
+    assert.equal(await page.locator("#themeToggle").isVisible(), false, `${path}: print hides theme toggle`);
+    assert.ok(await page.locator("main h1").isVisible(), `${path}: print keeps main heading visible`);
+    await page.emulateMedia({ media: "screen" });
+
+    // No-JS keeps theme toggle hidden, mobile menu working, and fits 390px
+    const noJs = await open(t, path, { javaScriptEnabled: false, colorScheme: "light", viewport: { width: 390, height: 844 } });
+    assert.equal(await noJs.locator("#themeToggle").isVisible(), false, `${path}: no-JS hides theme toggle`);
+    assert.ok(await noJs.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path}: no-JS fits 390px`);
+    await noJs.locator(".nav-menu summary").click();
+    assert.equal(await noJs.locator(".nav-menu").evaluate(el => el.open), true, `${path}: no-JS mobile menu opens`);
+  });
+}
 
 test("the topology page draws the sample's topology and shows a box's details when clicked", async t => {
   const page = await open(t, "crmerp-topology.html");
