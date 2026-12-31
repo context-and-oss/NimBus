@@ -99,6 +99,13 @@
   border-color: var(--accent);
 }
 
+.nav-menu-list a[aria-current="page"] {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 4px;
+  font-weight: 700;
+}
+
 /* Page header */
 .page-head {
   padding: clamp(36px, 4.5vw, 60px) 0 clamp(32px, 4vw, 52px);
@@ -171,7 +178,6 @@
 }
 
 .subpage main :not(pre) > code {
-  font-family: var(--font-mono);
   font-size: 0.87em;
   padding: 1px 5px;
   border-radius: var(--radius-sm);
@@ -417,10 +423,6 @@
   margin: 0 0 18px;
 }
 
-.band-tinted .page-note {
-  background: var(--bg);
-}
-
 /* Readable measure for step-by-step guides */
 .guide .band .container > * {
   max-width: 78ch;
@@ -515,6 +517,11 @@
 }
 
 @media print {
+  :root,
+  :root[data-theme="dark"] {
+    color-scheme: light !important;
+  }
+
   .site-nav .nav-tools,
   .site-nav .nav-menu,
   .skip-link,
@@ -522,6 +529,7 @@
     display: none !important;
   }
 
+  html,
   body,
   .page-head,
   .band,

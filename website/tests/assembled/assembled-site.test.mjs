@@ -484,8 +484,8 @@ test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440p
   }
 });
 
-test("docs portal uses Control Room surfaces, fonts, readable inline code/footer hover/keyboard search, and zero external requests", async t => {
-  const docsUrls = [`${BASE_PREFIX}/docs/`, `${BASE_PREFIX}/docs/architecture`, `${BASE_PREFIX}/docs/authentication`];
+test("docs portal uses Control Room surfaces, fonts, readable inline code/admonitions/footer hover/keyboard search, and zero external requests", async t => {
+  const docsUrls = [`${BASE_PREFIX}/docs/`, `${BASE_PREFIX}/docs/architecture`, `${BASE_PREFIX}/docs/deferred-messages`];
 
   for (const [colorScheme, expectedBg, expectedHover] of [
     ["light", "rgb(244, 242, 234)", "rgb(243, 149, 103)"],
@@ -564,6 +564,24 @@ test("docs portal uses Control Room surfaces, fonts, readable inline code/footer
         tmp.remove();
         const hoverCr = footerBg && parse(resolvedHover) ? ratio(parse(resolvedHover), footerBg) : 0;
 
+        // Verify all 4 Infima admonition alert variants against compiled portal CSS (no current .md emits ::: directives).
+        const admonitionBad = [];
+        const article = document.querySelector("article");
+        if (article) {
+          for (const variant of ["info", "success", "warning", "danger"]) {
+            const box = document.createElement("div");
+            box.className = `alert alert--${variant}`;
+            box.textContent = `Admonition ${variant}`;
+            article.appendChild(box);
+            const bs = getComputedStyle(box);
+            const fg = parse(bs.color);
+            const bg = effBg(box);
+            const cr = fg ? ratio(fg.a < 1 ? comp(fg, bg) : fg, bg) : 0;
+            if (cr < 4.5) admonitionBad.push({ variant, cr: Number(cr.toFixed(2)) });
+            box.remove();
+          }
+        }
+
         return {
           bodyBg,
           bodyFont,
@@ -572,6 +590,7 @@ test("docs portal uses Control Room surfaces, fonts, readable inline code/footer
           tocBorder: rootStyle.getPropertyValue("--ifm-toc-border-color").trim(),
           resolvedHover,
           hoverCr: Number(hoverCr.toFixed(2)),
+          admonitionBad,
           bad,
         };
       });
@@ -581,6 +600,7 @@ test("docs portal uses Control Room surfaces, fonts, readable inline code/footer
       assert.ok(audit.secondary.length > 0 && audit.tableBorder.length > 0 && audit.tocBorder.length > 0, "Infima secondary/border vars set");
       assert.equal(audit.resolvedHover, expectedHover, `${urlPath} (${colorScheme}) dark footer hover colour`);
       assert.ok(audit.hoverCr >= 4.5, `${urlPath} (${colorScheme}) footer hover contrast >= 4.5, got ${audit.hoverCr}`);
+      assert.deepEqual(audit.admonitionBad, [], `${urlPath} (${colorScheme}) Infima admonition contrast failures: ${JSON.stringify(audit.admonitionBad)}`);
       assert.deepEqual(audit.bad, [], `${urlPath} (${colorScheme}) WCAG AA failures: ${JSON.stringify(audit.bad)}`);
 
       await page.setViewportSize({ width: 390, height: 844 });

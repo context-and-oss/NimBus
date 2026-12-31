@@ -8,7 +8,7 @@ const site = new URL("../../site/", import.meta.url);
 const EXPECTED_OG_ALT =
   "NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console.";
 
-// All five legacy-nav subpages now share the Control Room tokens, nav chrome, footer, and theme switch.
+// All five legacy-nav subpages share the Control Room tokens, nav chrome, footer, and theme switch.
 const legacyNavPages = {
   "platform.html": "How it works",
   "features.html": "Features",
@@ -24,8 +24,10 @@ before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
 async function open(t, path, options = {}) {
-  const page = await browser.newPage(options);
+  const { initScript = null, ...contextOptions } = options;
+  const page = await browser.newPage(contextOptions);
   t.after(() => page.close());
+  if (initScript) await page.addInitScript(initScript);
   const externalRequests = [];
   const failedAssets = [];
   await page.route(/^https?:/, route => {
@@ -48,12 +50,16 @@ function navigation(page) {
     links.map(link => `${link.textContent.trim()} -> ${link.href.replace(/index\.html(?=#|$)/, "")}`));
 }
 
-async function checkTextAndSvgContrast(page, label, { checkSvg = false } = {}) {
-  const result = await page.evaluate(includeSvg => {
+// Shared WCAG 2.1 contrast audit supporting rgb(), rgba(), and color(srgb ...) (from color-mix()).
+async function checkTextAndSvgContrast(page, label, { checkSvg = false, checkDemoEdges = false } = {}) {
+  const result = await page.evaluate(({ includeSvg, includeDemoEdges }) => {
     const parse = str => {
       if (!str || str === "transparent" || str === "none") return { r: 0, g: 0, b: 0, a: 0 };
       const m = str.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)/i);
-      return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null;
+      if (m) return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
+      const s = str.match(/color\(\s*srgb\s+([\d.eE+-]+)\s+([\d.eE+-]+)\s+([\d.eE+-]+)(?:\s*\/\s*([\d.eE+-]+))?\s*\)/i);
+      if (s) return { r: +s[1] * 255, g: +s[2] * 255, b: +s[3] * 255, a: s[4] === undefined ? 1 : +s[4] };
+      return null;
     };
     const comp = (fg, bg) => {
       const a = fg.a + bg.a * (1 - fg.a);
@@ -68,8 +74,10 @@ async function checkTextAndSvgContrast(page, label, { checkSvg = false } = {}) {
     const effBg = el => {
       const chain = [];
       for (let cur = el; cur; cur = cur.parentElement) {
-        const bg = parse(getComputedStyle(cur).backgroundColor);
-        if (bg && bg.a > 0) chain.push(bg);
+        const raw = getComputedStyle(cur).backgroundColor;
+        const bg = parse(raw);
+        if (!bg) return { error: `unparsed bg: ${raw}` };
+        if (bg.a > 0) chain.push(bg);
       }
       return chain.reduceRight((acc, c) => comp(c, acc), { r: 255, g: 255, b: 255, a: 1 });
     };
@@ -95,7 +103,10 @@ async function checkTextAndSvgContrast(page, label, { checkSvg = false } = {}) {
       if (r.width === 0 || r.height === 0) continue;
       const fg0 = parse(s.color);
       const bg = effBg(el);
-      if (!fg0) continue;
+      if (!fg0 || bg.error) {
+        bad.push({ kind: "html", error: bg.error || `unparsed color: ${s.color}`, text: el.textContent.trim().slice(0, 35) });
+        continue;
+      }
       measured++;
       const fg = fg0.a < 1 ? comp(fg0, bg) : fg0;
       const fs = parseFloat(s.fontSize);
@@ -110,12 +121,17 @@ async function checkTextAndSvgContrast(page, label, { checkSvg = false } = {}) {
     if (includeSvg) {
       for (const svg of document.querySelectorAll("main svg")) {
         const fallbackBg = effBg(svg);
-        const rects = [...svg.querySelectorAll("rect")]
-          .map(r => {
-            const f = parse(getComputedStyle(r).fill);
-            return f && f.a > 0 ? { box: r.getBoundingClientRect(), fill: comp(f, fallbackBg) } : null;
-          })
-          .filter(Boolean);
+        const rects = [];
+        for (const r of svg.querySelectorAll("rect")) {
+          const rawFill = getComputedStyle(r).fill;
+          if (!rawFill || rawFill === "none") continue;
+          const f = parse(rawFill);
+          if (!f) {
+            bad.push({ kind: "svg-rect", error: `unparsed rect fill: ${rawFill}` });
+            continue;
+          }
+          if (f.a > 0) rects.push({ box: r.getBoundingClientRect(), fill: comp(f, fallbackBg) });
+        }
         for (const tEl of svg.querySelectorAll("text")) {
           const s = getComputedStyle(tEl);
           if (s.display === "none" || s.visibility === "hidden" || Number(s.opacity) < 0.5) continue;
@@ -128,7 +144,11 @@ async function checkTextAndSvgContrast(page, label, { checkSvg = false } = {}) {
             .sort((a, b) => a.box.width * a.box.height - b.box.width * b.box.height)[0];
           const bg = enclosing ? enclosing.fill : fallbackBg;
           const fg0 = parse(s.fill);
-          if (!fg0 || fg0.a === 0) continue;
+          if (!fg0) {
+            bad.push({ kind: "svg", error: `unparsed text fill: ${s.fill}`, text: tEl.textContent.trim().slice(0, 35) });
+            continue;
+          }
+          if (fg0.a === 0) continue;
           measured++;
           const fg = fg0.a < 1 ? comp(fg0, bg) : fg0;
           const cr = ratio(fg, bg);
@@ -138,8 +158,29 @@ async function checkTextAndSvgContrast(page, label, { checkSvg = false } = {}) {
         }
       }
     }
+
+    if (includeDemoEdges) {
+      const edge = document.querySelector("#viz path.edge:not(.on)");
+      const simEl = document.querySelector(".sim");
+      const busEl = document.querySelector("#viz rect.busbox");
+      if (edge && simEl && busEl) {
+        const es = getComputedStyle(edge);
+        const strokeRgb = parse(es.stroke);
+        const op = parseFloat(es.strokeOpacity);
+        const canvasBg = effBg(simEl);
+        const busBg = comp(parse(getComputedStyle(busEl).fill), canvasBg);
+        const edgeWithAlpha = { ...strokeRgb, a: strokeRgb.a * (Number.isFinite(op) ? op : 1) };
+        for (const [bgName, bg] of [["sim-canvas", canvasBg], ["busbox", busBg]]) {
+          const blended = comp(edgeWithAlpha, bg);
+          const cr = ratio(blended, bg);
+          if (cr < 3.0) {
+            bad.push({ kind: "svg-edge", bg: bgName, cr: Number(cr.toFixed(2)), minCr: 3.0 });
+          }
+        }
+      }
+    }
     return { measured, bad };
-  }, checkSvg);
+  }, { includeSvg: checkSvg, includeDemoEdges: checkDemoEdges });
   assert.ok(result.measured >= 10, `${label}: expected >= 10 measured text nodes`);
   assert.deepEqual(result.bad, [], `${label}: WCAG AA contrast failures: ${JSON.stringify(result.bad)}`);
 }
@@ -216,13 +257,22 @@ test("Control Room navigation and footer are styled identically across all five 
     for (const path of ["features.html", "crmerp-topology.html", "demo/index.html"]) {
       assert.deepEqual(await looks(path, colorScheme), expected, `${path} (${colorScheme})`);
     }
+    // getting-started.html marks Try locally (.nav-cta) as aria-current="page": every nav property matches
+    // except .nav-cta backgroundColor, which uses its selected current-page surface colour.
     const gs = await looks("getting-started.html", colorScheme);
     assert.deepEqual(gs.footer, expected.footer, `getting-started.html footer (${colorScheme})`);
+    for (const widthKey of ["320px", "1440px"]) {
+      const stripCtaBg = list => list.filter(item => !item.startsWith(".nav-cta backgroundColor:"));
+      assert.deepEqual(stripCtaBg(gs.result[widthKey]), stripCtaBg(expected.result[widthKey]), `getting-started.html nav look at ${widthKey} (${colorScheme})`);
+      const gsBg = gs.result[widthKey].find(item => item.startsWith(".nav-cta backgroundColor:"));
+      const expBg = expected.result[widthKey].find(item => item.startsWith(".nav-cta backgroundColor:"));
+      assert.notEqual(gsBg, expBg, `getting-started.html chosen Try locally button background differs at ${widthKey} (${colorScheme})`);
+    }
   }
 });
 
 for (const path of allSixSubpages) {
-  test(`${path}: WCAG AA contrast (incl. SVG) in light & dark, keyboard theme switch, mobile menu, print, no-JS, and zero external requests`, async t => {
+  test(`${path}: WCAG AA contrast (incl. SVG & edges) in light & dark, keyboard theme switch, mobile menu, print, no-JS, and zero external requests`, async t => {
     const isDiagram = path === "crmerp-topology.html" || path === "reference-implementation.html" || path === "demo/index.html";
     for (const [colorScheme, expectedBg] of [["dark", "rgb(15, 14, 11)"], ["light", "rgb(244, 242, 234)"]]) {
       const page = await open(t, path, { colorScheme, viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
@@ -232,10 +282,13 @@ for (const path of allSixSubpages) {
       if (path === "demo/index.html") {
         await page.locator("#btnPause").click();
       }
-      await checkTextAndSvgContrast(page, `${path} (${colorScheme})`, { checkSvg: isDiagram });
+      await checkTextAndSvgContrast(page, `${path} (${colorScheme})`, {
+        checkSvg: isDiagram,
+        checkDemoEdges: path === "demo/index.html",
+      });
     }
 
-    // Keyboard theme toggle + mobile menu + Escape
+    // Keyboard theme toggle + mobile menu addresses, current-page underline, and Escape
     const page = await open(t, path, { colorScheme: "dark", viewport: { width: 390, height: 844 } });
     const toggle = page.locator("#themeToggle");
     await toggle.focus();
@@ -247,17 +300,49 @@ for (const path of allSixSubpages) {
     const summary = page.locator(".nav-menu summary");
     await summary.click();
     if (path in legacyNavPages) {
-      const mobileLinks = await page.locator(".nav-menu-list a").evaluateAll(ls => ls.map(a => a.textContent.trim()));
-      assert.ok(mobileLinks.includes("Use cases"), `${path}: mobile menu keeps Use cases`);
-      assert.ok(mobileLinks.includes("Agents"), `${path}: mobile menu keeps Agents`);
+      const mobileEntries = await page.locator(".nav-menu-list a").evaluateAll(ls =>
+        ls.map(a => `${a.textContent.trim()} -> ${a.href.replace(/index\.html(?=#|$)/, "")}`)
+      );
+      const expectedUseCases = `Use cases -> ${new URL("#use-cases", site).href}`;
+      const expectedAgents = `Agents -> ${new URL("#agents", site).href}`;
+      assert.ok(mobileEntries.includes(expectedUseCases), `${path}: mobile menu Use cases destination (${mobileEntries.join(", ")})`);
+      assert.ok(mobileEntries.includes(expectedAgents), `${path}: mobile menu Agents destination (${mobileEntries.join(", ")})`);
+      if (path === "platform.html" || path === "features.html") {
+        const underline = await page.locator('.nav-menu-list a[aria-current="page"]').evaluate(a => getComputedStyle(a).textDecorationLine);
+        assert.match(underline, /underline/, `${path}: mobile menu keeps visible current-page underline`);
+      }
     }
     await page.keyboard.press("Escape");
     assert.equal(await page.locator(".nav-menu").evaluate(el => el.open), false);
 
-    // Print media hides controls and keeps main visible
+    // Print media from dark theme forces light colour scheme and keeps body text readable (WCAG AA)
     await page.emulateMedia({ media: "print" });
     assert.equal(await page.locator("#themeToggle").isVisible(), false, `${path}: print hides theme toggle`);
     assert.ok(await page.locator("main h1").isVisible(), `${path}: print keeps main heading visible`);
+    const printBodyBad = await page.evaluate(() => {
+      const parse = str => {
+        const m = str?.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)/i);
+        return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null;
+      };
+      const lum = ({ r, g, b }) =>
+        [r, g, b].map(v => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+          .reduce((acc, v, i) => acc + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+      const white = { r: 255, g: 255, b: 255, a: 1 };
+      const fails = [];
+      for (const el of document.querySelectorAll("main p, main li, main td")) {
+        const s = getComputedStyle(el);
+        if (s.display === "none" || s.visibility === "hidden") continue;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        const fg = parse(s.color);
+        if (!fg) continue;
+        const cr = ratio(fg, white);
+        if (cr < 4.5) fails.push({ tag: el.tagName.toLowerCase(), text: el.textContent.trim().slice(0, 30), cr: Number(cr.toFixed(2)) });
+      }
+      return fails;
+    });
+    assert.deepEqual(printBodyBad, [], `${path}: print body text unreadable on light paper: ${JSON.stringify(printBodyBad)}`);
     await page.emulateMedia({ media: "screen" });
 
     // No-JS keeps theme toggle hidden, mobile menu working, and fits 390px
@@ -269,34 +354,54 @@ for (const path of allSixSubpages) {
   });
 }
 
-test("the topology page draws the sample's topology and supports click and keyboard selection with visible focus", async t => {
-  const page = await open(t, "crmerp-topology.html", { viewport: { width: 1440, height: 900 } });
-  const boxes = page.locator("#dia .node");
-  assert.ok(await boxes.count() >= 20, "the diagram draws its boxes");
-  await page.locator("#n-r-crm").click();
-  assert.equal(await page.locator("#det h2").textContent(), "crm-adapter");
-  assert.ok((await page.locator("#det").textContent()).includes("MaxConcurrentSessions = 32"));
+test("the topology page draws the sample's topology and supports click and keyboard selection with visible high-contrast focus", async t => {
+  for (const colorScheme of ["dark", "light"]) {
+    const page = await open(t, "crmerp-topology.html", { viewport: { width: 1440, height: 900 }, colorScheme });
+    const boxes = page.locator("#dia .node");
+    assert.ok(await boxes.count() >= 20, "the diagram draws its boxes");
+    await page.locator("#n-r-crm").click();
+    assert.equal(await page.locator("#det h2").textContent(), "crm-adapter");
+    assert.ok((await page.locator("#det").textContent()).includes("MaxConcurrentSessions = 32"));
 
-  // Keyboard focus and selection with visible focus ring on SVG node (use Tab so :focus-visible applies)
-  await page.locator("#n-f-order").focus();
-  await page.keyboard.press("Tab");
-  assert.equal(await page.evaluate(() => document.activeElement?.id), "n-r-erp");
-  const focusStroke = await page.locator("#n-r-erp rect.b").evaluate(r => ({
-    stroke: getComputedStyle(r).stroke,
-    width: parseFloat(getComputedStyle(r).strokeWidth),
-  }));
-  assert.ok(focusStroke.width >= 2.5, `focused topology node strokeWidth >= 2.5, got ${focusStroke.width}`);
-  await page.keyboard.press("Enter");
-  assert.equal(await page.locator("#det h2").textContent(), "erp-adapter");
+    // Keyboard Tab focus and Enter selection with visible >= 3:1 focus ring contrast against lane background
+    await page.locator("#n-f-order").focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "n-r-erp");
+    const focusInfo = await page.evaluate(() => {
+      const parse = str => {
+        const m = str?.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*\)/i);
+        return m ? { r: +m[1], g: +m[2], b: +m[3] } : null;
+      };
+      const lum = ({ r, g, b }) =>
+        [r, g, b].map(v => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+          .reduce((acc, v, i) => acc + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+      const rect = document.querySelector("#n-r-erp rect.b");
+      const lane = document.querySelector("#dia rect.l-rcv");
+      const rs = getComputedStyle(rect);
+      const stroke = parse(rs.stroke);
+      const laneFill = parse(getComputedStyle(lane).fill);
+      const boxFill = parse(rs.fill);
+      return {
+        width: parseFloat(rs.strokeWidth),
+        crLane: stroke && laneFill ? Number(ratio(stroke, laneFill).toFixed(2)) : 0,
+        crBox: stroke && boxFill ? Number(ratio(stroke, boxFill).toFixed(2)) : 0,
+      };
+    });
+    assert.ok(focusInfo.width >= 2.5, `focused topology node strokeWidth >= 2.5 (${colorScheme}), got ${focusInfo.width}`);
+    assert.ok(focusInfo.crLane >= 3.0 && focusInfo.crBox >= 3.0, `focused topology node stroke contrast >= 3.0 (${colorScheme}), got ${JSON.stringify(focusInfo)}`);
+    await page.keyboard.press("Enter");
+    assert.equal(await page.locator("#det h2").textContent(), "erp-adapter");
 
-  // Header pills sit outside .topo and routing-guard pill p3 is distinct from failed red
-  const pillColors = await page.evaluate(() => ({
-    p1: getComputedStyle(document.querySelector(".topo-pill.p1")).color,
-    p2: getComputedStyle(document.querySelector(".topo-pill.p2")).color,
-    p3: getComputedStyle(document.querySelector(".topo-pill.p3")).color,
-    warn: getComputedStyle(document.querySelector("#dia .warn")).fill,
-  }));
-  assert.notEqual(pillColors.p3, pillColors.warn, "routing-guard pill must be distinct from error/warn red");
+    // Header pills sit outside .topo and routing-guard pill p3 is distinct from failed red
+    const pillColors = await page.evaluate(() => ({
+      p1: getComputedStyle(document.querySelector(".topo-pill.p1")).color,
+      p2: getComputedStyle(document.querySelector(".topo-pill.p2")).color,
+      p3: getComputedStyle(document.querySelector(".topo-pill.p3")).color,
+      warn: getComputedStyle(document.querySelector("#dia .warn")).fill,
+    }));
+    assert.notEqual(pillColors.p3, pillColors.warn, "routing-guard pill must be distinct from error/warn red");
+  }
 });
 
 test("reference-implementation.html supports all flows, failure markers, node selection, and independent Escape with mobile menu", async t => {
@@ -341,8 +446,41 @@ test("reference-implementation.html supports all flows, failure markers, node se
   assert.equal(await page.locator("#panel h2").textContent(), "crm-api");
 });
 
+const deterministicDemoClock = () => {
+  // Fixed PRNG & virtual clock so background traffic cannot randomly block a second session mid-test.
+  let seed = 0x5EED1234;
+  Math.random = function () {
+    seed |= 0;
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    // Keep random background orders above the 13% failure threshold; forced/armed failures still fail.
+    return 0.25 + (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 0.7;
+  };
+  let vNow = 0;
+  let rafId = 0;
+  const rafQueue = new Map();
+  performance.now = () => vNow;
+  window.requestAnimationFrame = cb => { const id = ++rafId; rafQueue.set(id, cb); return id; };
+  window.cancelAnimationFrame = id => rafQueue.delete(id);
+  window.__step = async (ms, frameMs = 20) => {
+    const steps = Math.max(1, Math.round(ms / frameMs));
+    for (let i = 0; i < steps; i++) {
+      vNow += frameMs;
+      const batch = [...rafQueue.values()];
+      rafQueue.clear();
+      for (const cb of batch) cb(vNow);
+      for (let m = 0; m < 6; m++) await Promise.resolve();
+    }
+  };
+};
+
 test("demo/index.html distinguishes events from outcomes, updates blocked chipnote class across themes, and keeps Ops Agent notice", async t => {
-  const page = await open(t, "demo/index.html", { viewport: { width: 1280, height: 900 }, colorScheme: "dark" });
+  const page = await open(t, "demo/index.html", {
+    viewport: { width: 1280, height: 900 },
+    colorScheme: "dark",
+    initScript: deterministicDemoClock,
+  });
   assert.match(await page.locator("main").innerText(), /NimBus Ops Agent is private and is not included with NimBus\./);
 
   // Legend outcome dots carry non-colour cue class .outcome-dot; event dots do not
@@ -353,16 +491,18 @@ test("demo/index.html distinguishes events from outcomes, updates blocked chipno
   assert.equal(legendCue.eventDots, 6);
   assert.equal(legendCue.outcomeDots, 6);
 
-  // Arm failure, publish order, wait for blocked session, check .chipnote.is-blocked colour in dark & light, then resubmit
+  // Disable AI, arm failure, publish order, step deterministically until blocked, check .chipnote.is-blocked in dark & light
   await page.locator("#aiTog").uncheck();
   const healthyFillDark = await page.evaluate(() => getComputedStyle([...document.querySelectorAll("#viz text.chipnote")][3]).fill);
   await page.locator("#btnFail").click();
   await page.locator("#btnOrder").click();
-  await page.waitForFunction(() => document.querySelectorAll("#blocked .brow").length >= 1, undefined, { timeout: 6000 });
+  await page.evaluate(() => window.__step(2200));
+
   const blockedDark = await page.evaluate(() => {
     const el = [...document.querySelectorAll("#viz text.chipnote")][3];
-    return { hasClass: el.classList.contains("is-blocked"), fill: getComputedStyle(el).fill };
+    return { rows: document.querySelectorAll("#blocked .brow").length, hasClass: el.classList.contains("is-blocked"), fill: getComputedStyle(el).fill };
   });
+  assert.equal(blockedDark.rows, 1, "expected exactly 1 blocked session");
   assert.equal(blockedDark.hasClass, true, "billing chipnote must get .is-blocked class");
   assert.notEqual(blockedDark.fill, healthyFillDark, "blocked chipnote colour must change from healthy colour");
 
@@ -372,13 +512,14 @@ test("demo/index.html distinguishes events from outcomes, updates blocked chipno
   assert.notEqual(blockedLight, blockedDark.fill, "blocked chipnote fill must update when switching theme live");
   await page.locator("#themeToggle").click();
 
-  // Manual resubmit releases session and removes .is-blocked
+  // Manual resubmit releases the blocked session and removes .is-blocked deterministically
   await page.locator('#blocked button[data-a="resubmit"]').first().click();
-  await page.waitForFunction(() => document.querySelectorAll("#blocked .brow").length === 0, undefined, { timeout: 6000 });
+  await page.evaluate(() => window.__step(1800));
   const released = await page.evaluate(() => {
     const el = [...document.querySelectorAll("#viz text.chipnote")][3];
-    return { hasClass: el.classList.contains("is-blocked"), fill: getComputedStyle(el).fill };
+    return { rows: document.querySelectorAll("#blocked .brow").length, hasClass: el.classList.contains("is-blocked"), fill: getComputedStyle(el).fill };
   });
+  assert.equal(released.rows, 0);
   assert.equal(released.hasClass, false);
   assert.equal(released.fill, healthyFillDark);
 });
