@@ -267,12 +267,12 @@ Invoke-Test 'Retry: fails after retry and names the workspace' {
 # 2. Checked-in list on both boundary dates (S4), B1, S2
 # ---------------------------------------------------------------------------
 
-Invoke-Test 'Checked-in list passes real website fixture on 2027-01-31 (all 6 matched, 0 unused)' {
-    Assert-Equal 6 $checkedInKnown.Count 'Checked-in list must have exactly 6 entries'
+Invoke-Test 'Checked-in list passes real website fixture on 2027-01-31 (all 14 matched, 0 unused)' {
+    Assert-Equal 14 $checkedInKnown.Count 'Checked-in list must have exactly 14 entries'
     $res = Resolve-NpmAuditFindings -Report $websiteFixture -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
     Assert-True $res.IsValidReport 'Fixture must be a valid report.'
     Assert-Equal 0 $res.Outstanding.Count 'Outstanding count'
-    Assert-Equal 34 $res.Known.Count 'Known count'
+    Assert-Equal 35 $res.Known.Count 'Known count'
     Assert-Equal 'none' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Max severity'
     Assert-Equal 0 $res.ExpiredEntries.Count 'Expired count'
     $unused = Get-UnusedKnownAdvisories -KnownAdvisories $checkedInKnown -WorkspaceResults @($res)
@@ -280,17 +280,19 @@ Invoke-Test 'Checked-in list passes real website fixture on 2027-01-31 (all 6 ma
 
     $md = Format-NpmAuditMarkdown -Before $res.Known -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries $unused
     Assert-True ($md -match 'Last valid day \(UTC\)') 'Column must be named Last valid day (UTC).'
-    Assert-True ($md -match 'GHSA-42h4-gpjh-8xhf') 'Markdown must include known advisory ID.'
+    Assert-True ($md -match 'GHSA-42h4-gpjh-8xhf') 'Markdown must include known domutils advisory ID.'
+    Assert-True ($md -match 'GHSA-8hjf-fpv2-qp3w') 'Markdown must include known html-minifier-terser advisory ID.'
+    Assert-True ($md -match 'html-minifier-terser') 'Markdown must include html-minifier-terser package.'
     Assert-True ($md -match '2027-01-31') 'Markdown must include last valid day.'
     Assert-True ($md -match 'adapter\.isTag is not a function') 'Markdown must include reason.'
 }
 
-Invoke-Test 'Checked-in list expires all 6 entries on 2027-02-01 and turns red' {
+Invoke-Test 'Checked-in list expires all 14 entries on 2027-02-01 and turns red' {
     $res = Resolve-NpmAuditFindings -Report $websiteFixture -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $afterEnd
-    Assert-Equal 34 $res.Outstanding.Count 'All 34 findings must count once expired'
+    Assert-Equal 35 $res.Outstanding.Count 'All 35 findings must count once expired'
     Assert-Equal 0 $res.Known.Count 'Zero findings may be known once expired'
     Assert-Equal 'high' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Max severity must be high'
-    Assert-Equal 6 $res.ExpiredEntries.Count 'All 6 checked-in entries must expire on 2027-02-01'
+    Assert-Equal 14 $res.ExpiredEntries.Count 'All 14 checked-in entries must expire on 2027-02-01'
 
     $md = Format-NpmAuditMarkdown -Before $res.Outstanding -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
     Assert-True ($md -match 'expired') 'Markdown must state that entries have expired.'
@@ -305,18 +307,63 @@ Invoke-Test 'B1 & S2: seventh moderate domutils advisory gives high (red gate) a
     $copy.vulnerabilities.domutils.via = @($copy.vulnerabilities.domutils.via) + @($extra)
 
     $res = Resolve-NpmAuditFindings -Report $copy -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
-    Assert-Equal 34 $res.Outstanding.Count 'All 34 findings must count'
-    Assert-Equal 0 $res.Known.Count 'None known when 7th advisory is unlisted'
+    Assert-Equal 34 $res.Outstanding.Count 'All 34 findings reaching domutils must count'
+    Assert-Equal 1 $res.Known.Count 'Only html-minifier-terser (not depending on domutils) remains known'
+    Assert-Equal 'html-minifier-terser' $res.Known[0].Name 'Remaining known finding must be html-minifier-terser'
     Assert-Equal 'high' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Counts with npm reported severity (high), turning gate red'
-    Assert-Equal 6 $res.MatchedEntries.Count 'All 6 matched known entries must still be tracked'
+    Assert-Equal 14 $res.MatchedEntries.Count 'All 14 matched known entries must still be tracked'
 
     $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $res.Outstanding) -NpmOutcome 'success'
     Assert-True (-not $gate.Passed) 'Gate must fail red when seventh moderate domutils advisory appears.'
 
-    $md = Format-NpmAuditMarkdown -Before $res.Outstanding -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    $md = Format-NpmAuditMarkdown -Before (@($res.Outstanding) + @($res.Known)) -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
     Assert-True ($md -match '### Known advisories') 'Matched known entries must still appear in report when package counts.'
     Assert-True ($md -match 'GHSA-42h4-gpjh-8xhf') 'Matched known advisory ID must appear.'
     Assert-True ($md -match '2027-01-31') 'Matched known advisory end date must appear.'
+}
+
+Invoke-Test 'B1 & S2: ninth moderate html-minifier-terser advisory gives high (red gate) and still renders matched known entries' {
+    $copy = ($websiteFixture | ConvertTo-Json -Depth 12) | ConvertFrom-Json -NoEnumerate
+    $extra = New-AdvisoryObject -Package 'html-minifier-terser' -GhsaId 'GHSA-9999-cccc-dddd' -Severity 'moderate' -Title 'Ninth html-minifier-terser issue'
+    $copy.vulnerabilities.'html-minifier-terser'.via = @($copy.vulnerabilities.'html-minifier-terser'.via) + @($extra)
+
+    $res = Resolve-NpmAuditFindings -Report $copy -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 18 $res.Outstanding.Count 'All 18 findings reaching html-minifier-terser must count'
+    Assert-Equal 17 $res.Known.Count 'The 17 domutils-only findings remain known'
+    Assert-Equal 'high' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Counts with npm reported severity (high), turning gate red'
+    Assert-Equal 14 $res.MatchedEntries.Count 'All 14 matched known entries must still be tracked'
+
+    $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $res.Outstanding) -NpmOutcome 'success'
+    Assert-True (-not $gate.Passed) 'Gate must fail red when ninth moderate html-minifier-terser advisory appears.'
+
+    $md = Format-NpmAuditMarkdown -Before (@($res.Outstanding) + @($res.Known)) -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    Assert-True ($md -match '### Known advisories') 'Matched known entries must still appear in report when package counts.'
+    Assert-True ($md -match 'GHSA-8hjf-fpv2-qp3w') 'Matched known html-minifier-terser advisory ID must appear.'
+    Assert-True ($md -match '2027-01-31') 'Matched known advisory end date must appear.'
+}
+
+Invoke-Test 'B1 & S2: unlisted advisories on both domutils and html-minifier-terser leave 35 outstanding, 0 known, and render all 14 matched entries' {
+    $copy = ($websiteFixture | ConvertTo-Json -Depth 12) | ConvertFrom-Json -NoEnumerate
+    $extraDom = New-AdvisoryObject -Package 'domutils' -GhsaId 'GHSA-9999-aaaa-bbbb' -Severity 'moderate' -Title 'Seventh domutils issue'
+    $extraHmt = New-AdvisoryObject -Package 'html-minifier-terser' -GhsaId 'GHSA-9999-cccc-dddd' -Severity 'moderate' -Title 'Ninth html-minifier-terser issue'
+    $copy.vulnerabilities.domutils.via = @($copy.vulnerabilities.domutils.via) + @($extraDom)
+    $copy.vulnerabilities.'html-minifier-terser'.via = @($copy.vulnerabilities.'html-minifier-terser'.via) + @($extraHmt)
+
+    $res = Resolve-NpmAuditFindings -Report $copy -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    Assert-Equal 35 $res.Outstanding.Count 'All 35 findings must count when both packages carry unlisted advisories'
+    Assert-Equal 0 $res.Known.Count 'Zero findings may be known when both packages carry unlisted advisories'
+    Assert-Equal 'high' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Counts with npm reported severity (high), turning gate red'
+    Assert-Equal 14 $res.MatchedEntries.Count 'All 14 matched known entries must still be tracked'
+
+    $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $res.Outstanding) -NpmOutcome 'success'
+    Assert-True (-not $gate.Passed) 'Gate must fail red when unlisted advisories appear on both packages.'
+
+    $md = Format-NpmAuditMarkdown -Before $res.Outstanding -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    Assert-True ($md -match '### Known advisories') 'Known advisories table must still appear when zero findings are known.'
+    Assert-True ($md -match '2027-01-31') 'Matched known advisory end date must appear.'
+    foreach ($entry in $checkedInKnown) {
+        Assert-True ($md -match [regex]::Escape($entry.Advisory)) "Markdown must display matched known advisory $($entry.Advisory) when zero findings are known."
+    }
 }
 
 Invoke-Test 'B1: standalone unlisted moderate finding stays moderate under Needs a human' {
