@@ -35,10 +35,10 @@ in how they scale, in how the apps authenticate, and in a few operator tools.
 
 | | SQL Server (Azure SQL) | Cosmos DB |
 |---|---|---|
-| What `nb` deploys | One Azure SQL database at **S0** (10 DTUs, 250 GB included) | One Cosmos account: 15 platform containers plus one container per endpoint, each at **400 RU/s** manual throughput |
+| What `nb` deploys | One Azure SQL database at **S0** by default (10 DTUs, 250 GB included; override with `--sql-sku`, `Basic` or `S0`–`S4`) | One Cosmos account: 15 platform containers plus one container per endpoint, each at **400 RU/s** manual throughput |
 | Fixed monthly cost | ~$15, whatever the endpoint count | ~$350, plus ~$23 per endpoint |
 | Adding an endpoint | No storage change | `nb topology apply` creates the endpoint's container |
-| Scaling | Change the database tier. `nb` deploys S0, and every `nb infra apply` sets it back to S0, so scale up in the portal again after each run | Raise a container's throughput; each container scales separately |
+| Scaling | Change the database tier with `--sql-sku` (`Basic`, `S0`–`S4`) or in the portal. `nb` creates new databases at S0 and leaves an existing database's size and non-SKU settings untouched on later runs unless `--sql-sku` asks for a different tier | Raise a container's throughput; each container scales separately |
 | App authentication | Managed identity on a server `nb` provisions ([details](deployment.md#provisioned-azure-sql-identity-and-network)); the connection string you supply with `--sql-mode external` | Managed identity only; no secrets |
 | Bring your own store | Yes: `--sql-mode external` with the connection string in `NIMBUS_SQL_CONNECTION_STRING` ([details](#sql-only-deployment)) | No: `nb` always creates the account |
 | Data retention | **Nothing is deleted by default**: tracking rows, messages and audits stay until you pin retention periods for the WebApp's cleanup job ([details](#retention)), so by default the database keeps growing toward its tier's limit (250 GB on S0) | Expires automatically: completed rows after 30 days, messages after 90, audits after a year ([details](#retention-of-unresolved-rows)) |
@@ -57,7 +57,7 @@ and aren't included.
 | Dev / test | 1,000 | 5 | 1 GB | ~1 RU/s | **~$467** (20 containers) | **~$15** (S0) |
 | Small | 50,000 | 10 | 10 GB | ~29 RU/s | **~$587** (25 containers) | **~$15** (S0) |
 | Medium | 500,000 | 20 | 50 GB | ~290 RU/s | **~$830** (35 containers) | **~$29–$74** (S1–S2) |
-| Large | 5,000,000 | 50 | 200 GB | ~2,900 RU/s | **~$1,568**, plus raising the shared `messages` container above 400 RU/s ($5.84 a month per extra 100 RU/s) | **~$147–$294** (S3–S4), scaled in the portal |
+| Large | 5,000,000 | 50 | 200 GB | ~2,900 RU/s | **~$1,568**, plus raising the shared `messages` container above 400 RU/s ($5.84 a month per extra 100 RU/s) | **~$147–$294** (S3–S4) |
 
 How the numbers are worked out:
 
@@ -76,9 +76,10 @@ How the numbers are worked out:
 - **SQL tiers are a starting point, not a measurement.** How many deliveries a DTU carries for
   NimBus has not been benchmarked. Start at the suggested tier, watch the database's **DTU
   percentage** in the portal or Azure Monitor, and move up a tier when it stays above about 80%.
-  `nb` deploys S0 only, and every `nb infra apply` sets the database back to S0. For a larger tier,
-  scale the database in the portal or with `az sql db update --service-objective`, and again after
-  each `nb infra apply`.
+  `nb` creates new databases at S0 by default, or at the tier given to `--sql-sku` (`Basic`, `S0`–`S4`).
+  Later runs leave an existing database's size untouched (including tiers outside that list, such as
+  Premium, vCore/serverless or elastic pool) unless `--sql-sku` asks for a different tier; to revert
+  an existing database to S0, pass `--sql-sku S0`.
 
 ### Which to choose
 

@@ -17,6 +17,7 @@ internal sealed class SqlDeploymentFake
 {
     public const string ResourceGroup = "rg-nimbus-dev";
     public const string ServerName = "sql-nimbus-dev";
+    public const string DatabaseName = "MessageDatabase";
     public const string ResolverApp = "func-nimbus-dev-resolver";
     public const string WebApp = "webapp-nimbus-dev-management";
     public const string Vnet = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-net/providers/Microsoft.Network/virtualNetworks/vnet-nimbus";
@@ -38,13 +39,20 @@ internal sealed class SqlDeploymentFake
     public const string EntraOnlyNotFoundError =
         "ERROR: (ResourceNotFound) The requested resource of type 'Microsoft.Sql/servers/azureADOnlyAuthentication' with name 'Default' was not found.";
 
+    public const string ParentServerNotFoundError =
+        "ERROR: (ParentResourceNotFound) Can not perform requested operation on nested resource. Parent resource 'sql-nimbus-dev' not found.";
+
     public SqlDeploymentFake()
     {
         Cli = new RecordingAzureCliRunner
         {
             Responder = Respond,
-            FailWhen = arguments => FailWhen?.Invoke(arguments) == true || ReadsEntraOnlyWithoutAdministrator(arguments),
-            ErrorFor = arguments => ReadsEntraOnlyWithoutAdministrator(arguments) ? EntraOnlyNotFoundError : null,
+            FailWhen = arguments => FailWhen?.Invoke(arguments) == true
+                || ReadsEntraOnlyWithoutAdministrator(arguments)
+                || ReadsDatabasesWithoutServer(arguments),
+            ErrorFor = arguments => ReadsEntraOnlyWithoutAdministrator(arguments) ? EntraOnlyNotFoundError
+                : ReadsDatabasesWithoutServer(arguments) ? ParentServerNotFoundError
+                : null,
             OnCommand = Apply,
         };
         AccessToken = UserToken(CallerObjectId, "operator@contoso.example");
@@ -59,6 +67,12 @@ internal sealed class SqlDeploymentFake
     public FakeSqlDatabase Database { get; }
 
     public bool ServerExists { get; set; }
+
+    /// <summary>True when the MessageDatabase already exists on the SQL server.</summary>
+    public bool DatabaseExists { get; set; }
+
+    /// <summary>The database's currentServiceObjectiveName as Azure reports it (null simulates a missing value).</summary>
+    public string? DatabaseServiceObjective { get; set; } = "S0";
 
     /// <summary>True when the server accepts Entra authentication only.</summary>
     public bool EntraOnly { get; set; }
@@ -136,6 +150,13 @@ internal sealed class SqlDeploymentFake
         return this;
     }
 
+    public SqlDeploymentFake WithExistingDatabase(string? serviceObjective = "S3")
+    {
+        DatabaseExists = true;
+        DatabaseServiceObjective = serviceObjective;
+        return this;
+    }
+
     public SqlDeploymentFake WithPublicSubnetsRecorded()
     {
         Tags["nimbus-network-mode"] = "public";
@@ -168,9 +189,11 @@ internal sealed class SqlDeploymentFake
 
     public static NetworkOptions PublicSubnets { get; } = new(ResolverSubnetId: ResolverSubnet, WebAppSubnetId: WebAppSubnet);
 
+    private static readonly Lazy<string> TestTemplateRoot = new(CreateTestTemplateRoot, LazyThreadSafetyMode.ExecutionAndPublication);
+
     public InfrastructureDeployer Deployer(TimeProvider? time = null) =>
         new(
-            new CommandContext(Path.GetTempPath()),
+            new CommandContext(TestTemplateRoot.Value),
             Cli,
             new PrivateEndpointDnsCheck(
                 Cli,
@@ -178,6 +201,20 @@ internal sealed class SqlDeploymentFake
                 (_, _) => Task.CompletedTask),
             Database,
             time ?? TimeProvider.System);
+
+    private static string CreateTestTemplateRoot()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nimbus-sql-fake-templates", Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var corePath = Path.Combine(root, "deploy", "bicep", "deploy.core.bicep");
+        Directory.CreateDirectory(Path.GetDirectoryName(corePath)!);
+        var assembly = typeof(InfrastructureDeployer).Assembly;
+        var resourceName = assembly.GetManifestResourceNames()
+            .Single(name => name.Replace('\\', '/').Equals("deploy/bicep/deploy.core.bicep", StringComparison.OrdinalIgnoreCase));
+        using var stream = assembly.GetManifestResourceStream(resourceName)!;
+        using var file = File.Create(corePath);
+        stream.CopyTo(file);
+        return root;
+    }
 
     public static string? ValueOf(IReadOnlyList<string> arguments, string option)
     {
@@ -190,6 +227,9 @@ internal sealed class SqlDeploymentFake
 
     private bool ReadsEntraOnlyWithoutAdministrator(IReadOnlyList<string> arguments) =>
         Has(arguments, "ad-only-auth", "get") && Administrators.Count == 0;
+
+    private bool ReadsDatabasesWithoutServer(IReadOnlyList<string> arguments) =>
+        arguments is ["sql", "db", "list", ..] && !ServerExists;
 
     private static bool Has(IReadOnlyList<string> arguments, params string[] words) =>
         words.All(word => arguments.Contains(word, StringComparer.Ordinal));
@@ -217,6 +257,12 @@ internal sealed class SqlDeploymentFake
                 {
                     ServerExists = true;
                     EntraOnly = Param("sqlEntraOnly") == "true";
+                }
+
+                if (!string.Equals(Param("deploySqlDatabase"), "false", StringComparison.OrdinalIgnoreCase))
+                {
+                    DatabaseExists = true;
+                    DatabaseServiceObjective = Param("sqlDatabaseSku") ?? "S0";
                 }
 
                 if (Param("sqlEntraAdminObjectId") is { Length: > 0 } admin)
@@ -285,6 +331,12 @@ internal sealed class SqlDeploymentFake
         if (Has(arguments, "ad-only-auth", "enable"))
         {
             EntraOnly = true;
+            return;
+        }
+
+        if (arguments is ["sql", "db", "update", ..] && ValueOf(arguments, "--service-objective") is { Length: > 0 } objective)
+        {
+            DatabaseServiceObjective = objective;
         }
     }
 
@@ -328,6 +380,11 @@ internal sealed class SqlDeploymentFake
                     },
                 })
                 : "[]";
+        }
+
+        if (arguments is ["sql", "db", "list", ..])
+        {
+            return FormatDatabaseList(ValueOf(arguments, "--query"));
         }
 
         if (WebAppEnvironment is not null && arguments is ["webapp", "list", ..])
@@ -440,6 +497,46 @@ internal sealed class SqlDeploymentFake
         }
 
         return null;
+    }
+
+    private string FormatDatabaseList(string? query)
+    {
+        var filtersToMessageDatabase = query is not null
+            && Regex.IsMatch(query, @"name\s*==\s*'MessageDatabase'", RegexOptions.CultureInvariant);
+        var hasProjection = query is not null && query.Contains('{', StringComparison.Ordinal);
+        var objectiveAlias = query is null
+            ? null
+            : Regex.Match(query, @"(?<alias>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*currentServiceObjectiveName\b", RegexOptions.CultureInvariant) is { Success: true } match
+                ? match.Groups["alias"].Value
+                : null;
+
+        Dictionary<string, object?> Entry(string name, string? serviceObjective)
+        {
+            var entry = new Dictionary<string, object?>(StringComparer.Ordinal) { ["name"] = name };
+            if (!hasProjection)
+            {
+                entry["currentServiceObjectiveName"] = serviceObjective;
+            }
+            else if (objectiveAlias is not null)
+            {
+                entry[objectiveAlias] = serviceObjective;
+            }
+
+            return entry;
+        }
+
+        var databases = new List<Dictionary<string, object?>>();
+        if (!filtersToMessageDatabase)
+        {
+            databases.Add(Entry("master", "System0"));
+        }
+
+        if (DatabaseExists)
+        {
+            databases.Add(Entry(DatabaseName, DatabaseServiceObjective));
+        }
+
+        return JsonSerializer.Serialize(databases);
     }
 }
 

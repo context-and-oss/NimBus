@@ -33,11 +33,18 @@ param entraAdminTenantId string = ''
 // block leaves it out keeps accepting SQL logins.
 param entraOnly bool = false
 
+// Deploy the database resource. Set to false for an existing database so an incremental
+// deployment leaves its SKU, max size, elastic pool, serverless pause, zone redundancy
+// and licence untouched. Raw Bicep users who omit it keep the existing behaviour.
+param deployDatabase bool = true
+
 @allowed([
   'Basic'
   'S0'
   'S1'
   'S2'
+  'S3'
+  'S4'
 ])
 param skuName string = 'S0'
 
@@ -87,7 +94,7 @@ resource vnetRules 'Microsoft.Sql/servers/virtualNetworkRules@2023-08-01-preview
   }
 }]
 
-resource sqlDatabase 'Microsoft.Sql/servers/databases@2023-08-01-preview' = {
+resource sqlDatabase 'Microsoft.Sql/servers/databases@2023-08-01-preview' = if (deployDatabase) {
   parent: sqlServer
   name: databaseName
   location: location
@@ -98,4 +105,4 @@ resource sqlDatabase 'Microsoft.Sql/servers/databases@2023-08-01-preview' = {
 
 output id string = sqlServer.id
 output serverFqdn string = sqlServer.properties.fullyQualifiedDomainName
-output databaseName string = sqlDatabase.name
+output databaseName string = databaseName

@@ -92,7 +92,8 @@ internal sealed record SetupWizardDefaults(
     string? ServiceBusNamespaceName = null,
     IReadOnlyList<string>? AdminUserObjectIds = null,
     IReadOnlyList<string>? AdminGroupObjectIds = null,
-    IReadOnlyList<string>? ExtraArguments = null);
+    IReadOnlyList<string>? ExtraArguments = null,
+    string? SqlSku = null);
 
 internal sealed record SetupWizardPlan(
     string SolutionId,
@@ -119,7 +120,8 @@ internal sealed record SetupWizardPlan(
     string? ServiceBusNamespaceName = null,
     IReadOnlyList<string>? AdminUserObjectIds = null,
     IReadOnlyList<string>? AdminGroupObjectIds = null,
-    IReadOnlyList<string>? ExtraArguments = null);
+    IReadOnlyList<string>? ExtraArguments = null,
+    string? SqlSku = null);
 
 /// <summary>
 /// Interactive setup wizard for <c>nb setup</c>. Prompts only for missing choices, validates
@@ -147,6 +149,13 @@ internal sealed class SetupWizard
     public async Task<SetupWizardPlan> RunAsync(SetupWizardDefaults defaults, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(defaults);
+        if (defaults.SqlSku is not null
+            && (defaults.StorageProvider == StorageProviderChoice.Cosmos || defaults.SqlMode == SqlProvisioningMode.External))
+        {
+            throw new CommandException($"{SqlDatabaseSize.Option} applies only with --storage-provider sqlserver --sql-mode provision.");
+        }
+
+        var sqlSku = SqlDatabaseSize.ParseOption(defaults.SqlSku);
         await _az.EnsureLoggedInAsync(cancellationToken).ConfigureAwait(false);
 
         var (_, account) = await AzureBootstrapService.TryReadAccountInfoAsync(_az, cancellationToken).ConfigureAwait(false);
@@ -196,12 +205,15 @@ internal sealed class SetupWizard
             }
         }
 
-        var storageProvider = defaults.StorageProvider ?? _prompter.Choose(
-            "Select message store:",
-            [
-                (StorageProviderChoice.SqlServer, "Azure SQL Server (recommended — ~$15/mo S0, supports built-in Identity or Entra)"),
-                (StorageProviderChoice.Cosmos, "Azure Cosmos DB (~$300+/mo provisioned floor, Entra sign-in only)"),
-            ]);
+        var storageProvider = defaults.StorageProvider
+            ?? (sqlSku is not null
+                ? StorageProviderChoice.SqlServer
+                : _prompter.Choose(
+                    "Select message store:",
+                    [
+                        (StorageProviderChoice.SqlServer, "Azure SQL Server (recommended — ~$15/mo S0, supports built-in Identity or Entra)"),
+                        (StorageProviderChoice.Cosmos, "Azure Cosmos DB (~$300+/mo provisioned floor, Entra sign-in only)"),
+                    ]));
 
         var sqlMode = defaults.SqlMode ?? SqlProvisioningMode.Provision;
         var createNetwork = defaults.CreateNetwork;
@@ -214,13 +226,19 @@ internal sealed class SetupWizard
         {
             if (defaults.SqlMode is null && !createNetwork && string.IsNullOrWhiteSpace(resolverSubnetId) && string.IsNullOrWhiteSpace(webAppSubnetId))
             {
+                var sqlNetworkChoices = new List<(string Value, string Label)>
+                {
+                    (SqlNetworkStarter, "Provision starter VNet + delegated subnets + NAT Gateway (recommended quick start, ~$35/mo NAT)"),
+                    (SqlNetworkExisting, "Use existing delegated subnets in your VNet"),
+                };
+                if (sqlSku is null)
+                {
+                    sqlNetworkChoices.Add((SqlNetworkExternal, "Connect to an external SQL Server (provide connection string)"));
+                }
+
                 var sqlNetworkChoice = _prompter.Choose(
                     "How should Azure SQL Server be networked?",
-                    [
-                        (SqlNetworkStarter, "Provision starter VNet + delegated subnets + NAT Gateway (recommended quick start, ~$35/mo NAT)"),
-                        (SqlNetworkExisting, "Use existing delegated subnets in your VNet"),
-                        (SqlNetworkExternal, "Connect to an external SQL Server (provide connection string)"),
-                    ]);
+                    sqlNetworkChoices);
 
                 switch (sqlNetworkChoice)
                 {
@@ -327,7 +345,8 @@ internal sealed class SetupWizard
             ServiceBusNamespaceName: defaults.ServiceBusNamespaceName,
             AdminUserObjectIds: defaults.AdminUserObjectIds,
             AdminGroupObjectIds: defaults.AdminGroupObjectIds,
-            ExtraArguments: defaults.ExtraArguments);
+            ExtraArguments: defaults.ExtraArguments,
+            SqlSku: sqlSku);
 
         var command = FormatReproducibleCommand(plan);
         plan = plan with { ReproducibleCommand = command };
@@ -408,6 +427,11 @@ internal sealed class SetupWizard
                 {
                     sb.Append(CultureInfo.InvariantCulture, $" --webapp-subnet-id {plan.WebAppSubnetId}");
                 }
+            }
+
+            if (plan.SqlMode != SqlProvisioningMode.External && !string.IsNullOrWhiteSpace(plan.SqlSku))
+            {
+                sb.Append(CultureInfo.InvariantCulture, $" --sql-sku {plan.SqlSku}");
             }
         }
 
@@ -552,7 +576,7 @@ internal sealed class SetupWizard
         table.AddRow(
             "Message store",
             plan.StorageProvider == StorageProviderChoice.SqlServer
-                ? (plan.SqlMode == SqlProvisioningMode.External ? "External SQL Server" : $"Azure SQL Server ({Markup.Escape(names.SqlServerName)}, S0 ~$15/mo)")
+                ? FormatSqlStoreSummary(names.SqlServerName, plan.SqlMode, plan.SqlSku)
                 : $"Cosmos DB ({Markup.Escape(names.CosmosAccountName)}, ~$300+/mo)");
         if (plan.CreateNetwork)
         {
@@ -572,6 +596,24 @@ internal sealed class SetupWizard
         AnsiConsole.Write(table);
         CliOutput.WriteLine("Equivalent non-interactive command (safe for CI/CD; supply any secret env vars separately):");
         CliOutput.WriteLine($"  {plan.ReproducibleCommand}");
+    }
+
+    private static string FormatSqlStoreSummary(string sqlServerName, SqlProvisioningMode sqlMode, string? sqlSku)
+    {
+        if (sqlMode == SqlProvisioningMode.External)
+        {
+            return "External SQL Server";
+        }
+
+        if (string.IsNullOrWhiteSpace(sqlSku))
+        {
+            return $"Azure SQL Server ({Markup.Escape(sqlServerName)}, keeps the size of an existing database, otherwise {SqlDatabaseSize.DefaultSku} ~$15/mo if new)";
+        }
+
+        var skuDetail = string.Equals(sqlSku, SqlDatabaseSize.DefaultSku, StringComparison.OrdinalIgnoreCase)
+            ? $"{SqlDatabaseSize.DefaultSku} ~$15/mo"
+            : Markup.Escape(sqlSku);
+        return $"Azure SQL Server ({Markup.Escape(sqlServerName)}, {skuDetail})";
     }
 
     private static SetupWizardPlan BuildCancelledPlan(SetupWizardDefaults defaults) => new(
@@ -599,5 +641,6 @@ internal sealed class SetupWizard
         ServiceBusNamespaceName: defaults.ServiceBusNamespaceName,
         AdminUserObjectIds: defaults.AdminUserObjectIds,
         AdminGroupObjectIds: defaults.AdminGroupObjectIds,
-        ExtraArguments: defaults.ExtraArguments);
+        ExtraArguments: defaults.ExtraArguments,
+        SqlSku: defaults.SqlSku);
 }

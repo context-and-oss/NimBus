@@ -234,7 +234,8 @@ internal sealed record InfrastructureOptions(
     bool CreateResourceGroup = false,
     bool CreateNetwork = false,
     string? VnetAddressPrefix = null,
-    string? EnvironmentSetting = null);
+    string? EnvironmentSetting = null,
+    string? SqlSku = null);
 
 internal enum StorageProviderChoice
 {

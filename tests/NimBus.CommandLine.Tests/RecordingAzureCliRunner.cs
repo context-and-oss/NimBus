@@ -70,6 +70,11 @@ internal sealed class RecordingAzureCliRunner : IAzureCliRunner
         string failureMessage)
     {
         Commands.Add(arguments.ToArray());
+        if (FailWhen?.Invoke(arguments) == true)
+        {
+            throw new CommandException($"{failureMessage}{Environment.NewLine}{ErrorFor?.Invoke(arguments) ?? "ERROR: simulated az failure"}".TrimEnd());
+        }
+
         OnCommand?.Invoke(arguments);
         return Task.CompletedTask;
     }
@@ -121,6 +126,11 @@ internal sealed class RecordingAzureCliRunner : IAzureCliRunner
         string failureMessage)
     {
         Commands.Add(arguments.ToArray());
+        if (FailWhen?.Invoke(arguments) == true)
+        {
+            throw new CommandException($"{failureMessage}{Environment.NewLine}{ErrorFor?.Invoke(arguments) ?? "ERROR: simulated az failure"}".TrimEnd());
+        }
+
         OnCommand?.Invoke(arguments);
 
         // A deployment with no secure parameters carries no @file reference at all.

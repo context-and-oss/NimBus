@@ -55,6 +55,7 @@ internal sealed class InfrastructureDeployer
         // before login or any Azure call.
         var explicitNetwork = options.Network ?? NetworkOptions.None;
         var provisionsSql = options.StorageProvider == StorageProviderChoice.SqlServer && options.SqlMode == SqlProvisioningMode.Provision;
+        var requestedSqlSku = SqlDatabaseSize.ValidateAndParse(options.SqlSku, options.StorageProvider, options.SqlMode);
         if (!provisionsSql && (!string.IsNullOrWhiteSpace(options.SqlEntraAdmin) || options.SqlEntraOnly))
         {
             throw new CommandException("--sql-entra-admin and --sql-entra-only apply only with --storage-provider sqlserver --sql-mode provision.");
@@ -287,6 +288,7 @@ internal sealed class InfrastructureDeployer
         // before anything is recorded or deployed.
         var sqlServerName = EffectiveSqlServerName(options, names);
         SqlServerState? sqlState = null;
+        SqlDatabaseSizePlan? sqlDatabaseSize = null;
         if (provisionsSql)
         {
             sqlState = await SqlServerState.ReadAsync(_az, options.ResourceGroupName, sqlServerName, resourceGroup.Tags, cancellationToken).ConfigureAwait(false);
@@ -302,6 +304,12 @@ internal sealed class InfrastructureDeployer
                     $"--sql-entra-only turns SQL authentication off on '{sqlServerName}', which is safe only once the apps sign in with managed identity. " +
                     "This deployment has not finished that move yet: run once without --sql-entra-only first, then rerun with it.");
             }
+
+            var databaseState = sqlState.Exists
+                ? await SqlDatabaseSize.ReadDatabaseStateAsync(_az, options.ResourceGroupName, sqlServerName, SqlDatabaseName, cancellationToken).ConfigureAwait(false)
+                : new SqlDatabaseState(Exists: false, CurrentServiceObjective: null);
+            sqlDatabaseSize = SqlDatabaseSize.Resolve(SqlDatabaseName, sqlServerName, databaseState, requestedSqlSku);
+            SqlDatabaseSize.EnsureCoreTemplateSupports(_context.CoreBicepPath, sqlDatabaseSize);
         }
 
         // Pass 2 locks everything, so this is the last chance to stop: the endpoints exist
@@ -453,9 +461,14 @@ internal sealed class InfrastructureDeployer
             : sqlState.NeedsPasswordPass
                 ? new[] { SqlAppAuth.Password, SqlAppAuth.ManagedIdentity }
                 : new[] { SqlAppAuth.ManagedIdentity };
-        var sql = sqlState is null || sqlAdmin is null
+        var sql = sqlState is null || sqlAdmin is null || sqlDatabaseSize is null
             ? null
-            : new SqlDeployment(sqlAdmin, EntraOnly: !sqlState.AcceptsSqlLogins, SendCredentials: sqlState.AcceptsSqlLogins, publicSqlSubnets);
+            : new SqlDeployment(sqlAdmin, EntraOnly: !sqlState.AcceptsSqlLogins, SendCredentials: sqlState.AcceptsSqlLogins, publicSqlSubnets, sqlDatabaseSize);
+
+        if (sql?.DatabaseSize.BeforeDeployMessage is { } databaseSizeMessage)
+        {
+            CliOutput.WriteLine(databaseSizeMessage);
+        }
 
         WebAppInputs? webAppInputs = null;
         for (var pass = 0; pass < passes.Length; pass++)
@@ -570,6 +583,28 @@ internal sealed class InfrastructureDeployer
                     $"Notice: '{sqlServerName}' still accepts SQL logins (the admin login and password). The apps no longer need them: " +
                     "rerun with --sql-entra-only to turn SQL authentication off.");
             }
+        }
+
+        if (sql?.DatabaseSize.ResizeToSku is { } targetSqlSku)
+        {
+            if (sql.DatabaseSize.BeforeResizeMessage is { } resizeMessage)
+            {
+                CliOutput.WriteLine(resizeMessage);
+            }
+
+            var inspectCommand = $"az sql db show --resource-group {options.ResourceGroupName} --server {sqlServerName} --name {SqlDatabaseName} --query currentServiceObjectiveName --output tsv";
+            await _az.EnsureSuccessAsync(
+                new[]
+                {
+                    "sql", "db", "update",
+                    "--resource-group", options.ResourceGroupName,
+                    "--server", sqlServerName,
+                    "--name", SqlDatabaseName,
+                    "--service-objective", targetSqlSku,
+                },
+                cancellationToken,
+                $"Infrastructure deployment succeeded, but changing the size of SQL database '{SqlDatabaseName}' on '{sqlServerName}' from {sql.DatabaseSize.FromServiceObjective} to {targetSqlSku} failed and the database size could not be confirmed. " +
+                $"Check the current size with: {inspectCommand}").ConfigureAwait(false);
         }
     }
 
@@ -1180,6 +1215,15 @@ internal sealed class InfrastructureDeployer
         }
 
         arguments.Add($"sqlEntraOnly={(sql.EntraOnly ? "true" : "false")}");
+        if (!sql.DatabaseSize.DeployDatabase)
+        {
+            arguments.Add("deploySqlDatabase=false");
+        }
+        else if (sql.DatabaseSize.CreateSku is { } sqlDatabaseSku)
+        {
+            arguments.Add($"sqlDatabaseSku={sqlDatabaseSku}");
+        }
+
         if (sql.SendCredentials)
         {
             arguments.Add($"sqlAdminLogin={options.SqlAdminLogin}");
@@ -2390,7 +2434,7 @@ internal sealed class InfrastructureDeployer
     /// authentication is off (new servers, and servers already switched), whether the admin
     /// credentials are still sent, and the app subnets in public mode.
     /// </summary>
-    private sealed record SqlDeployment(SqlEntraAdmin Admin, bool EntraOnly, bool SendCredentials, AppSubnets? Subnets);
+    private sealed record SqlDeployment(SqlEntraAdmin Admin, bool EntraOnly, bool SendCredentials, AppSubnets? Subnets, SqlDatabaseSizePlan DatabaseSize);
 
     private sealed record WebAppInputs(string AppInsightsAppId, string CosmosAccountEndpoint, string ServiceBusFullyQualifiedNamespace);
 

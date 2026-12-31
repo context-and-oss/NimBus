@@ -38,6 +38,7 @@ internal static class InfraCommands
                 var sqlEntraAdmin = applyCommand.Option(SqlEntraAdministrator.EntraAdminOptionTemplate, SqlEntraAdministrator.EntraAdminOptionDescription, CommandOptionType.SingleValue);
                 var sqlEntraOnly = applyCommand.Option(SqlEntraAdministrator.EntraOnlyOptionTemplate, SqlEntraAdministrator.EntraOnlyOptionDescription, CommandOptionType.NoValue);
                 var sqlServerName = applyCommand.Option("--sql-server-name <NAME>", "Override the SQL server name (default: 'sql-{solution-id}-{environment}'). Use this when the default DNS name is held in Azure's global namespace from a recent delete (24-72h cooldown).", CommandOptionType.SingleValue);
+                var sqlSku = applyCommand.Option(SqlDatabaseSize.OptionTemplate, SqlDatabaseSize.OptionDescription, CommandOptionType.SingleValue);
                 var resolverPlan = applyCommand.Option("--resolver-plan <PLAN>", "Hosting plan for the resolver Function App: ElasticPremium | FlexConsumption. Defaults to the existing plan when one is deployed, otherwise 'FlexConsumption' (FC1, scale-to-zero Linux). 'ElasticPremium' (EP1, Windows) remains available.", CommandOptionType.SingleValue);
                 var resolverMaxSessions = applyCommand.Option("--resolver-max-sessions <N>", "Resolver Service Bus session concurrency per instance (1-200). Defaults to the template value (16). Applied as a template-owned host override.", CommandOptionType.SingleValue);
                 var resolverMaxInstances = applyCommand.Option("--resolver-max-instances <N>", "Resolver Function App instance ceiling. Elastic Premium: 0 (no cap, default) to 10, applied as functionAppScaleLimit. Flex Consumption: 1-1000, applied as maximumInstanceCount (default 100).", CommandOptionType.SingleValue);
@@ -81,6 +82,8 @@ internal static class InfraCommands
                     var monitor = monitorOptions.Build();
                     var keyVault = keyVaultOptions.Build();
                     var costVisibilityValue = CostVisibilitySelection.Parse(costVisibility.Value());
+                    var rawSqlSku = sqlSku.HasValue() ? (sqlSku.Value() ?? string.Empty) : null;
+                    var sqlSkuValue = SqlDatabaseSize.ValidateAndParse(rawSqlSku, providerChoice, sqlProvisioningMode);
 
                     if (providerChoice == StorageProviderChoice.SqlServer)
                     {
@@ -124,7 +127,8 @@ internal static class InfraCommands
                         CreateResourceGroup: createResourceGroup.HasValue(),
                         CreateNetwork: createNetwork.HasValue(),
                         VnetAddressPrefix: vnetAddressPrefix.Value(),
-                        EnvironmentSetting: environmentSetting.Value());
+                        EnvironmentSetting: environmentSetting.Value(),
+                        SqlSku: sqlSkuValue);
 
                     await deployer.ApplyAsync(options, cancellationToken).ConfigureAwait(false);
                     return 0;
