@@ -2,15 +2,18 @@
 
 The [`Dependency security audit`](../.github/workflows/dependency-security.yml) workflow runs
 daily at 04:17 UTC (and on demand via **Actions → Dependency security audit → Run workflow**).
-It scans every third-party package the repository pulls in, applies the version bumps that
-clear published advisories, and opens a pull request with the result. Nothing is ever pushed
-to `master`.
+It scans every third-party NuGet and npm package the repository pulls in, writes the findings
+to the workflow job summary, and uploads the raw JSON reports as a workflow artifact.
+
+The workflow is **report-only** (`contents: read`): it never modifies repository files, pushes
+branches, or opens pull requests. Dependency update pull requests for both NuGet and npm are
+opened by Dependabot.
 
 ## What it covers
 
 | Ecosystem | Scanner | Scope |
 | --- | --- | --- |
-| NuGet | `dotnet list package --vulnerable --include-transitive` | Every tracked solution, plus any tracked `.csproj` no solution covers (today `src/NimBus.Manager`). Top-level and transitive packages. |
+| NuGet | `dotnet list package --vulnerable --include-transitive` | Every tracked solution, plus any tracked `.csproj` no solution covers (today `deploy/package/NimBus.Deploy.csproj`). Top-level and transitive packages. |
 | npm | `npm audit --package-lock-only` | Every tracked `package-lock.json`: `src/NimBus.WebApp/ClientApp`, `samples/CrmErpDemo/{Crm.Web,Erp.Web,e2e}`, `website`. |
 
 Targets are discovered from `git ls-files` on every run, so a new project or SPA is picked up
@@ -19,56 +22,31 @@ without editing the workflow.
 `src/NimBus.WebApp/ClientApp/src/api-client` has no lockfile and is therefore not audited; it is
 a generated client whose dependencies are not installed by any build.
 
-## How it fixes things
+## How the report and gate work
 
-**NuGet.** For each advisory on a vulnerable package the workflow asks the GitHub Advisory API
-which version range is affected and what the first patched version is, then bumps to the lowest
-version no advisory still flags — `4.5.0` becomes `4.5.1`, not "whatever is latest". The
-`Version` attribute is rewritten in place in every `.csproj`/`.props`/`.targets` that pins the
-package, so surrounding formatting survives.
+The audit evaluates the checked-out commit as it stands — it does not apply trial fixes before
+judging severity:
 
-Left alone deliberately, and reported under **Needs a human** in the PR instead:
-
-- **Transitive packages.** The report includes the `dotnet nuget why` dependency path. Usually
-  bumping the top-level parent is enough (and often already happened in the same run); pinning a
-  transitive package directly across 60+ projects is a decision for a person.
-- **Floating versions** (`[1.0,2.0)`, `1.*`) — rewriting one changes the resolution strategy,
-  not just the version.
-- **Advisories with no published fix.**
-
-**npm.** `npm audit fix --package-lock-only` — no install, no postinstall scripts (which also
-keeps the Playwright suite from downloading browsers). Without `--force` it stays inside the
-semver range declared in `package.json`, so anything needing a major bump is reported rather
-than applied.
-
-The workflow upgrades to **npm 11** before auditing. Node stays on 22 because the SPA build
-targets it, but the npm 10 that ships with Node 22 silently declines fixes npm 11 applies:
-given an identical lockfile and identical flags, npm 10 left `fast-uri` on the vulnerable
-3.1.4 while npm 11 bumped it to the patched 3.1.5. Note also that `npm audit fix --dry-run`
-under-reports — it printed "up to date" for that same fix the real run then applied — so
-verify a suspected miss by running it for real and reverting, not by trusting `--dry-run`.
-
-Beware npm's "fix available via `npm audit fix`" wording in the report: it means the advisory
-*has* a patched version, not that npm can reach it from your declared ranges. `react-router`
-is the current example — patched only in 7.17.1, while the workspaces declare `^6.x`, so only
-`--force` would take it, and that is a v6 to v7 migration rather than a dependency bump.
-
-## The pull request
-
-Fixes land on the bot-owned branch `deps/security-audit`, which is **rebuilt from `master` and
-force-pushed on every run** — the same model Dependabot uses. Do not commit to it by hand; if
-you need to change something, branch off it. An already-open PR is updated in place rather than
-duplicated.
-
-Before the PR is opened or refreshed, the workflow builds every solution in `Release` (the
-configuration CI uses, where `TreatWarningsAsErrors` is on) and re-runs the NuGet scan so the
-attached report describes the tree as it would merge. If that build fails the PR is still
-opened, with a warning at the top of the body — a broken bump is more useful visible than
-silently dropped.
-
-The run itself fails when a vulnerability at or above **high** survives the audit, so the daily
-red X means "something needs a person", not "something was found". The threshold is a
-`workflow_dispatch` input (`none`/`low`/`moderate`/`high`/`critical`).
+- **NuGet.** For each top-level finding, the script asks the GitHub Advisory API for the lowest
+  patched version across all advisories on that package and verifies it is published on
+  nuget.org. Fixable packages appear under **Fix available** with package, severity, installed
+  version (`From`), patched version (`To`), and advisory links. Transitive packages (with their
+  `dotnet nuget why` dependency path) and advisories with no published fix appear under **Needs
+  a human**.
+- **npm.** Runs `npm audit --json --package-lock-only` (no install and no postinstall scripts,
+  which also keeps Playwright from downloading browsers) and reads installed versions from each
+  workspace's `package-lock.json`. Non-breaking fixable findings appear under **Fix available**
+  with package, workspace, severity, installed version, vulnerable range, the patched version
+  reported by npm (or `fix available`), and advisory links. Findings with no published fix or
+  requiring a breaking major bump appear under **Needs a human**.
+- **Severity gate.** The run fails when any unexempted vulnerability in NuGet or npm meets or
+  exceeds **high** — including fixable advisories — so a serious advisory stays visible until a
+  fix is merged. Fixable advisories below the gate (such as `moderate` or `low`) leave the run
+  green and are listed under **Fix available** in the job summary. The threshold can be
+  overridden on manual runs via the `fail-on` input (`none`/`low`/`moderate`/`high`/`critical`).
+- **Fail closed.** An invalid or missing scan report from either ecosystem fails the job even
+  when `fail-on` is `none`. Both scanners run with `continue-on-error` so a failure in one
+  ecosystem does not hide the other ecosystem's report in the job summary.
 
 ## Known npm advisories
 
@@ -101,11 +79,10 @@ How the audit handles entries:
 - **When an entry no longer matches anything:** after a valid audit report, the workflow prints a
   `::warning::` and lists the entry in the summary as unused (`remove this entry`) without
   failing the run.
-- **Fail closed without swallowing NuGet fixes:** an unreadable or invalid list (missing or
-  unknown fields, duplicates, wildcards, bad dates), or an unreadable/error `npm audit` report
-  (after one retry), marks the npm step failed with `continue-on-error` so completed NuGet fixes
-  are still verified and opened as a pull request; the summary states that `npm audit` gave no
-  valid report, and the final gate step fails the job with its own error message.
+- **Fail closed:** an unreadable or invalid list (missing or unknown fields, duplicates,
+  wildcards, bad dates), or an unreadable/error `npm audit` report (after one retry), marks the
+  npm step failed; the summary states that `npm audit` gave no valid report, and the final gate
+  step fails the job with its own error message.
 
 **Re-checking before an end date:** test in a clean branch on Node 22 whether upgrading the
 parent packages (or adding an `overrides` entry in `website/package.json`) clears
@@ -114,29 +91,24 @@ index. If it does, apply the fix and delete the entries from
 [`.github/known-npm-advisories.json`](../.github/known-npm-advisories.json); otherwise only the
 repository owner may approve an extension.
 
-## Repository setup
-
-Two things are worth checking if the workflow cannot open a PR:
-
-1. **Settings → Actions → General → Workflow permissions**: *Allow GitHub Actions to create and
-   approve pull requests* must be enabled for the default `GITHUB_TOKEN` to work.
-2. **Optional `DEPS_PR_TOKEN` secret.** A PR opened with `GITHUB_TOKEN` does not trigger other
-   workflows, so the `.NET` CI will not run on it. Setting `DEPS_PR_TOKEN` to a PAT or GitHub App
-   token with `contents:write` + `pull_requests:write` gives the generated PR full CI. Without
-   it, closing and reopening the PR once also starts CI.
-
 ## Running it locally
 
-Both scripts work on Windows and Linux under PowerShell 7.2+ and are safe to run without `-Fix`:
+Both scripts are read-only and work on Windows and Linux under PowerShell 7.2+:
 
 ```powershell
-pwsh .github/scripts/Invoke-NuGetAudit.ps1                    # report only
-pwsh .github/scripts/Invoke-NuGetAudit.ps1 -Fix               # rewrite versions in place
-pwsh .github/scripts/Invoke-NpmAudit.ps1 -Fix -MarkdownOut npm.md
+pwsh .github/scripts/Invoke-NuGetAudit.ps1
+pwsh .github/scripts/Invoke-NpmAudit.ps1 -MarkdownOut npm.md
 ```
 
 Set `GITHUB_TOKEN` before running the NuGet script to avoid the unauthenticated GitHub Advisory
 API rate limit (60 requests/hour); `gh auth token` produces a usable value.
+
+Run the audit script unit tests locally with:
+
+```powershell
+pwsh .github/scripts/Test-NuGetAudit.ps1
+pwsh .github/scripts/Test-NpmAudit.ps1
+```
 
 ## Dropped rather than patched: the Postman collection generator
 

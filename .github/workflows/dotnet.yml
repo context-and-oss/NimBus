@@ -48,7 +48,9 @@ jobs:
     - uses: actions/checkout@v7
     - name: Dependency audit script tests
       shell: pwsh
-      run: ./.github/scripts/Test-NpmAudit.ps1
+      run: |
+        ./.github/scripts/Test-NuGetAudit.ps1
+        ./.github/scripts/Test-NpmAudit.ps1
     - name: Setup Node.js
       uses: actions/setup-node@v7
       with:
