@@ -257,9 +257,8 @@ function ConvertFrom-NuGetScanOutput {
                             throw "NuGet audit report for '$Target' contains a package entry missing 'id' or 'resolvedVersion'.$stderrSuffix"
                         }
                         $vulns = Get-NuGetProperty $pkg 'vulnerabilities'
-                        if ($null -eq $vulns) { continue }
-                        if ($vulns -isnot [System.Array]) {
-                            throw "NuGet audit report for '$Target' has an invalid 'vulnerabilities' array for '$pkgId'.$stderrSuffix"
+                        if ($null -eq $vulns -or $vulns -isnot [System.Array] -or $vulns.Length -eq 0) {
+                            throw "NuGet audit report for '$Target' contains a package entry '$pkgId' with missing or empty 'vulnerabilities'.$stderrSuffix"
                         }
                         foreach ($vuln in $vulns) {
                             if (-not (Test-NuGetJsonObject $vuln)) {
@@ -327,7 +326,10 @@ function ConvertTo-NuGetFindings {
             foreach ($scope in @('topLevelPackages', 'transitivePackages')) {
                 foreach ($package in @(Get-NuGetPropertyItem $framework $scope)) {
                     $vulnerabilities = @(Get-NuGetPropertyItem $package 'vulnerabilities')
-                    if ($vulnerabilities.Count -eq 0) { continue }
+                    if ($vulnerabilities.Count -eq 0) {
+                        $pkgId = [string](Get-NuGetProperty $package 'id')
+                        throw "NuGet audit project '$relative' contains a package entry '$pkgId' with missing or empty 'vulnerabilities'."
+                    }
 
                     $id = Get-NuGetProperty $package 'id'
                     $resolved = Get-NuGetProperty $package 'resolvedVersion'

@@ -189,6 +189,32 @@ Invoke-Test 'Invalid report: package missing vulnerability details throws naming
     } 'src/NimBus\.slnx'
 }
 
+Invoke-Test 'Invalid report: package with missing, null, or empty vulnerabilities throws' {
+    $missingVulns = '{"version":1,"projects":[{"path":"/repo/src/App/App.csproj","frameworks":[{"framework":"net10.0","topLevelPackages":[{"id":"Contoso.Pkg","resolvedVersion":"1.0.0"}]}]}]}'
+    Assert-Throws {
+        ConvertFrom-NuGetScanOutput -Stdout $missingVulns -Stderr '' -Target 'src/NimBus.slnx' -ExitCode 0
+    } 'src/NimBus\.slnx'
+    Assert-Throws {
+        ConvertTo-NuGetFindings -Projects @(($missingVulns | ConvertFrom-Json -NoEnumerate).projects) -RepositoryRoot '/repo'
+    } 'Contoso\.Pkg'
+
+    $nullVulns = '{"version":1,"projects":[{"path":"/repo/src/App/App.csproj","frameworks":[{"framework":"net10.0","topLevelPackages":[{"id":"Contoso.Pkg","resolvedVersion":"1.0.0","vulnerabilities":null}]}]}]}'
+    Assert-Throws {
+        ConvertFrom-NuGetScanOutput -Stdout $nullVulns -Stderr '' -Target 'src/NimBus.slnx' -ExitCode 0
+    } 'src/NimBus\.slnx'
+    Assert-Throws {
+        ConvertTo-NuGetFindings -Projects @(($nullVulns | ConvertFrom-Json -NoEnumerate).projects) -RepositoryRoot '/repo'
+    } 'Contoso\.Pkg'
+
+    $emptyVulns = '{"version":1,"projects":[{"path":"/repo/src/App/App.csproj","frameworks":[{"framework":"net10.0","topLevelPackages":[{"id":"Contoso.Pkg","resolvedVersion":"1.0.0","vulnerabilities":[]}]}]}]}'
+    Assert-Throws {
+        ConvertFrom-NuGetScanOutput -Stdout $emptyVulns -Stderr '' -Target 'src/NimBus.slnx' -ExitCode 0
+    } 'src/NimBus\.slnx'
+    Assert-Throws {
+        ConvertTo-NuGetFindings -Projects @(($emptyVulns | ConvertFrom-Json -NoEnumerate).projects) -RepositoryRoot '/repo'
+    } 'Contoso\.Pkg'
+}
+
 Invoke-Test 'Partial scan failure keeps earlier findings, marks report incomplete, and fails gate' {
     $criticalScan = ConvertFrom-NuGetScanOutput -Stdout (New-NuGetScanJson -ProjectPath '/repo/src/A/A.csproj' -TopLevel @(
         @{

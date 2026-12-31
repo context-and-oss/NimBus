@@ -88,8 +88,11 @@ How the audit handles entries:
   failing the run.
 - **Fail closed:** an unreadable or invalid list (missing or unknown fields, duplicates,
   wildcards, bad dates), or an unreadable/error `npm audit` report (after one retry), marks the
-  npm step failed; the summary states that `npm audit` gave no valid report, and the final gate
-  step fails the job with its own error message.
+  npm step failed. When an individual workspace fails while other workspaces succeed, the script
+  still writes an incomplete report retaining findings from the workspaces that worked and exits
+  non-zero; the "no valid report" warning is only the fallback when no npm markdown report was
+  produced (for example when `.github/known-npm-advisories.json` itself fails validation). In
+  either case, the final gate step fails the job with its own error message.
 
 **Re-checking before an end date:** test in a clean branch on Node 22 whether upgrading the
 parent packages (or adding an `overrides` entry in `website/package.json`) clears
