@@ -6,7 +6,7 @@
     <title>One failure, five steps — NimBus</title>
     <meta
       name="description"
-      content="How NimBus and an MCP agent work together when a message fails: seen, evidence, judged, permitted action, and checked."
+      content="An example of how NimBus and an MCP agent work together when a message fails: seen, evidence, judged, permitted action, and checked."
     />
     <link rel="canonical" href="https://context-and-oss.github.io/NimBus/incident-story.html" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
@@ -15,7 +15,7 @@
     <meta property="og:title" content="One failure, five steps — NimBus" />
     <meta
       property="og:description"
-      content="How NimBus and an MCP agent work together when a message fails: seen, evidence, judged, permitted action, and checked."
+      content="An example of how NimBus and an MCP agent work together when a message fails: seen, evidence, judged, permitted action, and checked."
     />
     <meta property="og:url" content="https://context-and-oss.github.io/NimBus/incident-story.html" />
     <meta property="og:image" content="https://context-and-oss.github.io/NimBus/social-card.png" />
@@ -31,6 +31,7 @@
       @supports not (color: light-dark(black, white)) {
         .inc-page { --bg:#f4f2ea; --surface:#faf8f2; --surface-2:#ece7da; --border:#ddd6c4; --border-strong:#c2b9a2; --ink:#1a1814; --ink-muted:#4a463d; --ink-subtle:#5c574c; --accent-text:#a14013; --st-moving:#3a6fb0; --st-moving-bg:#d8e3f2; --st-moving-ink:#1f4675; --st-deferred:#c98a1b; --st-deferred-bg:#f6e7c7; --st-deferred-ink:#734b09; }
       }
+      .inc-page .band { border-bottom: 0; }
       .inc-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
       .inc-step { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); }
       .inc-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 8px; }
@@ -93,35 +94,35 @@
         <div class="container">
           <p class="band-kicker">Agents in operation</p>
           <h1 id="story-title">One failure, five steps</h1>
-          <p class="band-lead">With the MCP endpoint switched on, an agent can help with a failure. Use your own, or the separate, private Ops Agent.</p>
-          <ol class="inc-steps">
+          <p class="band-lead">An example: your own agent helps with a failed message. The MCP endpoint and failure classification are switched on.</p>
+          <ol class="inc-steps" role="list">
             <li class="inc-step" data-actor="nimbus">
-              <div class="inc-head"><span class="inc-num" aria-hidden="true">01</span><span class="inc-who">NimBus</span></div>
+              <div class="inc-head"><span class="inc-num">01</span><span class="inc-who">NimBus</span></div>
               <h2>Seen</h2>
-              <p>A handler fails. NimBus stores the failure. While it waits for a decision, only that session is held back. An alert can notify the agent.</p>
+              <p>A handler error leaves a message marked Failed. Later messages in its session wait; other sessions go on. An alert can notify the agent.</p>
             </li>
             <li class="inc-step" data-actor="agent">
-              <div class="inc-head"><span class="inc-num" aria-hidden="true">02</span><span class="inc-who">Agent</span></div>
+              <div class="inc-head"><span class="inc-num">02</span><span class="inc-who">Agent</span></div>
               <h2>Evidence</h2>
-              <p>The agent reads the error, the retries and recent failures in the session. Payloads stay closed unless an Owner allows them.</p>
+              <p>The agent reads the error, the retry count and any earlier failures of this event. The payload is left out by default, but an error text can still contain values from it.</p>
             </li>
             <li class="inc-step" data-actor="agent">
-              <div class="inc-head"><span class="inc-num" aria-hidden="true">03</span><span class="inc-who">Agent</span></div>
+              <div class="inc-head"><span class="inc-num">03</span><span class="inc-who">Agent</span></div>
               <h2>Judged</h2>
               <p>The agent answers a fixed set of questions about the failure. The answers are advice and change no message. NimBus itself calls no model.</p>
             </li>
             <li class="inc-step" data-actor="mixed">
-              <div class="inc-head"><span class="inc-num" aria-hidden="true">04</span><span class="inc-who">Agent or person</span></div>
+              <div class="inc-head"><span class="inc-num">04</span><span class="inc-who">Agent or person</span></div>
               <h2>Permitted action</h2>
-              <p>An Owner decides what the agent may do, such as resubmit within a limit. A corrected value waits for a person to approve it.</p>
+              <p>An unattended agent can resubmit within the limits an Owner has set. For a wrong value it flags the field, and a person enters and approves the correction.</p>
             </li>
-            <li class="inc-step" data-actor="nimbus">
-              <div class="inc-head"><span class="inc-num" aria-hidden="true">05</span><span class="inc-who">NimBus</span></div>
+            <li class="inc-step" data-actor="mixed">
+              <div class="inc-head"><span class="inc-num">05</span><span class="inc-who">NimBus or person</span></div>
               <h2>Checked</h2>
-              <p>NimBus records what became of the resubmission. When the outcome is unknown, it is not sent again on its own; a person looks at it.</p>
+              <p>NimBus records the result it observes. If the outcome is unknown, it does not send the message again on its own. A person must decide.</p>
             </li>
           </ol>
-          <p class="inc-note">The operator MCP endpoint is off until switched on. NimBus Ops Agent is private and is not included with NimBus.</p>
+          <p class="inc-note">The MCP endpoint is off until switched on. NimBus Ops Agent, a separate agent for this work, is private and is not included with NimBus.</p>
           <p class="inc-links"><a class="text-link" href="docs/failure-agent">Failure-handling agent guide →</a><a class="text-link" href="docs/mcp-server#approval-requests">Approval requests →</a><a class="text-link" href="./#agents">Back to front page</a></p>
         </div>
       </section>

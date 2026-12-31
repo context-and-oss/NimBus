@@ -1221,25 +1221,45 @@ test("incident-story.html renders approved five-step text, light/dark WCAG AA co
         if (cr < minCr) contrastBad.push({ text: el.textContent.trim().slice(0, 28), cr: Number(cr.toFixed(2)), minCr });
       }
       return {
+        metaDesc: document.querySelector('meta[name="description"]')?.getAttribute("content") ?? "",
+        ogDesc: document.querySelector('meta[property="og:description"]')?.getAttribute("content") ?? "",
         h1: document.querySelector("main h1")?.textContent?.trim() ?? "",
         lead: document.querySelector("main .band-lead")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
         note: document.querySelector("main .inc-note")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
+        listRole: document.querySelector("ol.inc-steps")?.getAttribute("role") ?? "",
+        stepNums: [...document.querySelectorAll("ol.inc-steps .inc-num")].map(el => ({
+          text: el.textContent?.trim() ?? "",
+          ariaHidden: el.getAttribute("aria-hidden"),
+        })),
+        bandBorderBottom: getComputedStyle(document.querySelector("main .band")).borderBottomWidth,
         links: [...document.querySelectorAll("main .inc-links a")].map(a => a.getAttribute("href") ?? ""),
         headings, steps, contrastBad,
         text: document.querySelector("main")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
       };
     });
     assert.deepEqual(info.contrastBad, [], `incident-story.html ${colorScheme} WCAG AA failures`);
+    assert.match(info.metaDesc, /^An example\b/, "meta description must frame the page as an example");
+    assert.match(info.ogDesc, /^An example\b/, "og:description must frame the page as an example");
     assert.equal(info.h1, "One failure, five steps");
-    assert.equal(info.lead, "With the MCP endpoint switched on, an agent can help with a failure. Use your own, or the separate, private Ops Agent.");
-    assert.equal(info.note, "The operator MCP endpoint is off until switched on. NimBus Ops Agent is private and is not included with NimBus.");
+    assert.equal(info.lead, "An example: your own agent helps with a failed message. The MCP endpoint and failure classification are switched on.");
+    assert.equal(info.note, "The MCP endpoint is off until switched on. NimBus Ops Agent, a separate agent for this work, is private and is not included with NimBus.");
+    assert.equal(info.listRole, "list", "ol.inc-steps must carry role='list'");
+    assert.deepEqual(info.stepNums, [
+      { text: "01", ariaHidden: null },
+      { text: "02", ariaHidden: null },
+      { text: "03", ariaHidden: null },
+      { text: "04", ariaHidden: null },
+      { text: "05", ariaHidden: null },
+    ], "step numbers must be readable by screen readers");
+    assert.equal(info.bandBorderBottom, "0px", "band bottom border must be removed above footer");
+    assert.equal((info.text.match(/Ops Agent/g) || []).length, 1, "Ops Agent notice must appear once on the page");
     assert.deepEqual(info.headings, ["H1", "H2", "H2", "H2", "H2", "H2"]);
     assert.deepEqual(info.steps, [
-      { title: "Seen", actor: "NimBus", body: "A handler fails. NimBus stores the failure. While it waits for a decision, only that session is held back. An alert can notify the agent." },
-      { title: "Evidence", actor: "Agent", body: "The agent reads the error, the retries and recent failures in the session. Payloads stay closed unless an Owner allows them." },
+      { title: "Seen", actor: "NimBus", body: "A handler error leaves a message marked Failed. Later messages in its session wait; other sessions go on. An alert can notify the agent." },
+      { title: "Evidence", actor: "Agent", body: "The agent reads the error, the retry count and any earlier failures of this event. The payload is left out by default, but an error text can still contain values from it." },
       { title: "Judged", actor: "Agent", body: "The agent answers a fixed set of questions about the failure. The answers are advice and change no message. NimBus itself calls no model." },
-      { title: "Permitted action", actor: "Agent or person", body: "An Owner decides what the agent may do, such as resubmit within a limit. A corrected value waits for a person to approve it." },
-      { title: "Checked", actor: "NimBus", body: "NimBus records what became of the resubmission. When the outcome is unknown, it is not sent again on its own; a person looks at it." },
+      { title: "Permitted action", actor: "Agent or person", body: "An unattended agent can resubmit within the limits an Owner has set. For a wrong value it flags the field, and a person enters and approves the correction." },
+      { title: "Checked", actor: "NimBus or person", body: "NimBus records the result it observes. If the outcome is unknown, it does not send the message again on its own. A person must decide." },
     ]);
     assert.deepEqual(info.links, ["docs/failure-agent", "docs/mcp-server#approval-requests", "./#agents"]);
     for (const href of info.links.filter(l => l.startsWith("docs/"))) await verifyDocLink(href, docsDir, headingCache);
