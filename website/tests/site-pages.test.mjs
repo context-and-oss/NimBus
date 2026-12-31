@@ -228,7 +228,7 @@ function themedNavLook(page) {
     return [
       ...look(".nav-inner", ["gap", "paddingTop"]),
       ...look(".brand", ["fontSize", "color"]),
-      ...look(".nav-links", ["gap", "display"]),
+      ...look(".nav-links", ["gap", "display", "order"]),
       ...look(".nav-links a:not([aria-current])", ["fontSize", "fontWeight", "color"]),
       ...look(".nav-cta", ["fontSize", "paddingLeft", "backgroundColor"]),
     ];
@@ -307,9 +307,17 @@ for (const path of allSixSubpages) {
       const expectedAgents = `Agents -> ${new URL("#agents", site).href}`;
       assert.ok(mobileEntries.includes(expectedUseCases), `${path}: mobile menu Use cases destination (${mobileEntries.join(", ")})`);
       assert.ok(mobileEntries.includes(expectedAgents), `${path}: mobile menu Agents destination (${mobileEntries.join(", ")})`);
-      if (path === "platform.html" || path === "features.html") {
-        const underline = await page.locator('.nav-menu-list a[aria-current="page"]').evaluate(a => getComputedStyle(a).textDecorationLine);
-        assert.match(underline, /underline/, `${path}: mobile menu keeps visible current-page underline`);
+      const expectedMobileCurrent = path === "platform.html" || path === "features.html" ? [legacyNavPages[path]] : [];
+      const mobileCurrent = await page.locator('.nav-menu-list a[aria-current="page"]').evaluateAll(ls =>
+        ls.map(a => ({ text: a.textContent.trim(), underline: getComputedStyle(a).textDecorationLine }))
+      );
+      assert.deepEqual(
+        mobileCurrent.map(m => m.text),
+        expectedMobileCurrent,
+        `${path}: mobile menu aria-current="page" must match page's own label`
+      );
+      for (const m of mobileCurrent) {
+        assert.match(m.underline, /underline/, `${path}: mobile menu current link '${m.text}' keeps visible underline`);
       }
     }
     await page.keyboard.press("Escape");

@@ -200,15 +200,6 @@
   line-height: 1.6;
 }
 
-.subpage main pre code {
-  font-family: inherit;
-  font-size: inherit;
-  background: none;
-  border: 0;
-  padding: 0;
-  color: inherit;
-}
-
 .page-more {
   margin-top: 22px;
   color: var(--ink-muted);
