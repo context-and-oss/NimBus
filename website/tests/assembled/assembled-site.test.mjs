@@ -437,7 +437,10 @@ test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440p
     viewport: { width: 1440, height: 900 },
   });
   await kb.keyboard.press("Tab");
-  await kb.keyboard.press("Enter");
+  await Promise.all([
+    kb.waitForURL(url => url.pathname === `${BASE_PREFIX}/` && url.hash === "#main", { timeout: 4000 }),
+    kb.keyboard.press("Enter"),
+  ]);
   assert.equal(new URL(kb.url()).hash, "#main");
   await kb.locator("#themeToggle").focus();
   await kb.keyboard.press("Enter");

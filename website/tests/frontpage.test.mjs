@@ -692,7 +692,10 @@ test("keyboard navigation reaches skip link, enters main content, reaches nav li
     const skipBox = await skip.boundingBox();
     assert.ok(skipBox && skipBox.y >= 0);
 
-    await page.keyboard.press("Enter");
+    await Promise.all([
+      page.waitForURL(url => url.pathname === urlPath && url.hash === "#main", { timeout: 3000 }),
+      page.keyboard.press("Enter"),
+    ]);
     assert.equal(new URL(page.url()).hash, "#main");
     await page.keyboard.press("Tab");
     assert.ok(await page.evaluate(() => Boolean(document.activeElement?.closest("main"))), `${urlPath}: Tab after Skip enters <main>`);
