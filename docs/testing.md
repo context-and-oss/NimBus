@@ -87,6 +87,74 @@ dotnet test .\tests\NimBus.MessageStore.CosmosDb.Tests\NimBus.MessageStore.Cosmo
 When the env vars are missing, the live provider tests call `Assert.Inconclusive`
 locally and run against service containers in CI.
 
+### Outbox Cleanup Load Harness (Manual)
+
+`tests/NimBus.Outbox.SqlServer.Tests/CleanupLoad` includes a short live SQL
+correctness check (run automatically in CI's `sql-tests` job with a few hundred
+rows and no timing assertions) plus an opt-in manual load test for
+`SqlServerOutbox.PurgeDispatchedAsync`. In ordinary CI the manual entry point
+runs a fast fake self-check so the zero-skip gate stays green; set
+`NIMBUS_OUTBOX_CLEANUP_LOAD=1` to run the full ABBA (`without, with, with,
+without`) benchmark against a **disposable user database** (avoid `master`):
+
+```powershell
+# Create a disposable database once (test both READ_COMMITTED_SNAPSHOT OFF and ON if desired):
+# CREATE DATABASE NimBusOutboxCleanupLoad;
+# ALTER DATABASE NimBusOutboxCleanupLoad SET READ_COMMITTED_SNAPSHOT ON;
+$env:NIMBUS_SQL_TEST_CONNECTION = "Server=localhost,1433;Database=NimBusOutboxCleanupLoad;User Id=sa;Password=...;TrustServerCertificate=True"
+$env:NIMBUS_OUTBOX_CLEANUP_LOAD = "1"
+$env:NIMBUS_OUTBOX_CLEANUP_LOAD_ROWS = "200000"   # also 20000 or 1000000
+dotnet test .\tests\NimBus.Outbox.SqlServer.Tests\NimBus.Outbox.SqlServer.Tests.csproj -c Release `
+  --filter "FullyQualifiedName~OutboxCleanupLoadHarness_fake_self_check_or_live_sql_server_when_enabled" `
+  --logger "console;verbosity=detailed"
+```
+
+Optional settings: `NIMBUS_OUTBOX_CLEANUP_LOAD_ROUNDS` (default `1`),
+`NIMBUS_OUTBOX_CLEANUP_LOAD_MEASURED_SECONDS` (`10` post-warmup seconds), `NIMBUS_OUTBOX_CLEANUP_LOAD_WARMUP_SECONDS` (`2`),
+`NIMBUS_OUTBOX_CLEANUP_LOAD_PURGE_BATCH` (`1000`), `NIMBUS_OUTBOX_CLEANUP_LOAD_SENDER_MS` (`5`),
+`NIMBUS_OUTBOX_CLEANUP_LOAD_MAX_RUN_MINUTES` (`20`, up to the 24-minute held-sender ceiling),
+`NIMBUS_OUTBOX_CLEANUP_LOAD_JSON_PATH` (write JSON report), and
+`NIMBUS_OUTBOX_CLEANUP_LOAD_ALLOW_AZURE=1` (required to override the default refusal of
+`*.database.windows.net` on either `Server` or `Failover Partner`). The harness creates and
+drops only its own random schema (leaving it intact and printing its name if a task fails to
+stop during shutdown) and reports the database's `READ_COMMITTED_SNAPSHOT` state without modifying it.
+
+**Outcomes, scope, and limits:**
+
+- Every run ends `PASSED`, `FAILED` (a correctness invariant failed), or `INVALID` (boundary
+  sentinels were stamped >= 30 s before purge, hard cancellation was needed during shutdown, a
+  first timeout happened including observer stop, or `MaxRunDuration` expired during any database
+  work up to and including post-arm verification — post-verification in-memory metric arithmetic
+  touches nothing and cannot alter the verdict; unclean shutdown, timeout, or expiry skips
+  verification, reports deleted count as `not available`, and leaves the schema intact with its
+  name printed). `INVALID` never passes green in a manual run.
+- Calls `IOutboxCleanup.PurgeDispatchedAsync` directly once per cleanup arm; any hosted cleanup timer,
+  its options, and its error handling are not tested here.
+- Runs on a single machine against a local or container SQL Server, not Azure SQL (which has
+  different transaction log speed, I/O ceilings, and tier limits).
+- Uses a simulated sender delay and synthetic rows; correctness (preserving every non-eligible
+  sentinel by ID across all 20 columns, exact returned deletion count, all non-dispatch live-row
+  columns including `ParkedAtUtc`/`TraceParent`/`TraceState`, live-row `SequenceNumber`, and
+  sent/confirmed/table agreement with cleared leases) decides pass/fail. `SequenceNumber` is a
+  `DEFAULT (NEXT VALUE FOR ...)` sequence (not `IDENTITY`): rows read before cleanup match that
+  readback, and every sequential writer's rows (`StoreAsync` / `StoreBatchAsync` `ORDER BY [Ordinal]`)
+  must remain positive, unique, and strictly rising in store order (a changed number that still fits
+  the rising order is not detected for rows stored after the pre-cleanup readback, including rows
+  stored between that readback and purge start). Missing strict during-cleanup insert/confirmation
+  overlap fails only the short CI check; in the manual run it is reported at the top beside the
+  outcome as `Point 4: NOT PROVEN`.
+- All valid arms compare the same matched slice `[mark, mark + L]` (starting right after observer
+  startup, with `L` equal to the shortest cleanup across valid cleanup arms, capped at
+  `MeasuredDuration`); sends without a known store timestamp are excluded from percentiles and
+  counted separately, and percentiles with no known samples print `not available`. Matched-window
+  timings and advisory cost marks are reported only.
+- DMV polling (`sys.dm_tran_locks`, `sys.dm_os_waiting_tasks`, and `log space in use, highest seen`
+  from `sys.dm_db_log_space_usage`) sleeps 25 ms after each query completes (shorter locks or waits
+  can be missed, and any failed opening, closing, or sampled reading marks that metric
+  `not available` for the whole window); batch durations come from `SqlClientDiagnosticListener`
+  and table lock escalations from `sys.dm_db_index_operational_stats`.
+- No throughput numbers or performance claims are published here until a live SQL Server run is recorded.
+
 ## End-To-End Harness
 
 The E2E tests do not require Azure Service Bus. They use an in-memory sender and
