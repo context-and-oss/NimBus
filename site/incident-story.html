@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>One failure, five steps — NimBus</title>
+    <meta
+      name="description"
+      content="An example of how NimBus and an MCP agent work together when a message fails: seen, evidence, judged, permitted action, and checked."
+    />
+    <link rel="canonical" href="https://context-and-oss.github.io/NimBus/incident-story.html" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="NimBus" />
+    <meta property="og:title" content="One failure, five steps — NimBus" />
+    <meta
+      property="og:description"
+      content="An example of how NimBus and an MCP agent work together when a message fails: seen, evidence, judged, permitted action, and checked."
+    />
+    <meta property="og:url" content="https://context-and-oss.github.io/NimBus/incident-story.html" />
+    <meta property="og:image" content="https://context-and-oss.github.io/NimBus/social-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script src="js/theme-init.js"></script>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/base.css" />
+    <script defer src="js/theme.js"></script>
+    <style>
+      @supports not (color: light-dark(black, white)) {
+        .inc-page { --bg:#f4f2ea; --surface:#faf8f2; --surface-2:#ece7da; --border:#ddd6c4; --border-strong:#c2b9a2; --ink:#1a1814; --ink-muted:#4a463d; --ink-subtle:#5c574c; --accent-text:#a14013; --st-moving:#3a6fb0; --st-moving-bg:#d8e3f2; --st-moving-ink:#1f4675; --st-deferred:#c98a1b; --st-deferred-bg:#f6e7c7; --st-deferred-ink:#734b09; }
+      }
+      .inc-page .band { border-bottom: 0; }
+      .inc-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+      .inc-step { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); }
+      .inc-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 8px; }
+      .inc-num { font-family: var(--font-mono); font-size: 0.82rem; font-weight: 700; color: var(--ink-subtle); }
+      .inc-who { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink); font-size: 0.78rem; font-weight: 700; line-height: 1.35; }
+      .inc-step[data-actor="agent"] .inc-who { background: var(--st-moving-bg); border-color: var(--st-moving); color: var(--st-moving-ink); }
+      .inc-step[data-actor="mixed"] .inc-who { background: var(--st-deferred-bg); border-color: var(--st-deferred); color: var(--st-deferred-ink); }
+      .inc-step h2 { margin: 0; font-size: 1.06rem; line-height: 1.3; letter-spacing: -0.015em; font-weight: 700; color: var(--ink); }
+      .inc-step p { margin: 0; font-size: 0.9rem; line-height: 1.5; color: var(--ink-muted); }
+      .inc-note { margin: 20px 0 0; font-size: 0.9rem; line-height: 1.5; color: var(--ink-subtle); }
+      .inc-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 14px 0 0; font-size: 0.94rem; }
+      @media (min-width: 641px) and (max-width: 1099px) { .inc-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @media (max-width: 640px) { .inc-steps { grid-template-columns: minmax(0, 1fr); gap: 10px; } .inc-step { padding: 14px; } }
+    </style>
+  </head>
+  <body class="inc-page">
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <nav class="site-nav" aria-label="Primary">
+      <div class="nav-inner">
+        <a class="brand" href="./">
+          <svg width="22" height="22" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <path d="M5 22c0-3.5 2.8-6.3 6.3-6.3.7 0 1.4.1 2 .3.8-3.7 4.1-6.5 8-6.5 4.2 0 7.6 3.2 8.1 7.2 2.7.4 4.8 2.7 4.8 5.5 0 3.1-2.5 5.5-5.5 5.5H11.3C7.8 27.7 5 25 5 22z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" />
+            <circle class="brand-mark-dot" cx="29" cy="11" r="3.2" />
+          </svg>
+          <span>NimBus<span class="brand-dot" aria-hidden="true">.</span></span>
+        </a>
+        <ul class="nav-links">
+          <li><a href="platform.html">How it works</a></li>
+          <li><a href="features.html">Features</a></li>
+          <li><a href="getting-started.html">Try locally</a></li>
+          <li><a href="demo/">Simulation</a></li>
+          <li><a href="docs/">Docs</a></li>
+        </ul>
+        <div class="nav-tools">
+          <a class="nav-mobile-docs" href="docs/">Docs</a>
+          <a class="nav-gh" href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
+          <button type="button" class="theme-toggle" id="themeToggle" aria-label="Switch to light theme" hidden>
+            <svg id="themeIcon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.5" />
+              <path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+            <span id="themeLabel">Light</span>
+          </button>
+          <details class="nav-menu">
+            <summary>Menu</summary>
+            <ul class="nav-menu-list">
+              <li><a href="platform.html">How it works</a></li>
+              <li><a href="features.html">Features</a></li>
+              <li><a href="getting-started.html">Try locally</a></li>
+              <li><a href="demo/">Simulation</a></li>
+            </ul>
+          </details>
+        </div>
+      </div>
+    </nav>
+
+    <main id="main">
+      <section class="band" id="incident-story" aria-labelledby="story-title">
+        <div class="container">
+          <p class="band-kicker">Agents in operation</p>
+          <h1 id="story-title">One failure, five steps</h1>
+          <p class="band-lead">An example: your own agent helps with a failed message. The MCP endpoint and failure classification are switched on.</p>
+          <ol class="inc-steps" role="list">
+            <li class="inc-step" data-actor="nimbus">
+              <div class="inc-head"><span class="inc-num">01</span><span class="inc-who">NimBus</span></div>
+              <h2>Seen</h2>
+              <p>A handler error leaves a message marked Failed. Later messages in its session wait; other sessions go on. An alert can notify the agent.</p>
+            </li>
+            <li class="inc-step" data-actor="agent">
+              <div class="inc-head"><span class="inc-num">02</span><span class="inc-who">Agent</span></div>
+              <h2>Evidence</h2>
+              <p>The agent reads the error, the retry count and any earlier failures of this event. The payload is left out by default, but an error text can still contain values from it.</p>
+            </li>
+            <li class="inc-step" data-actor="agent">
+              <div class="inc-head"><span class="inc-num">03</span><span class="inc-who">Agent</span></div>
+              <h2>Judged</h2>
+              <p>The agent answers a fixed set of questions about the failure. The answers are advice and change no message. NimBus itself calls no model.</p>
+            </li>
+            <li class="inc-step" data-actor="mixed">
+              <div class="inc-head"><span class="inc-num">04</span><span class="inc-who">Agent or person</span></div>
+              <h2>Permitted action</h2>
+              <p>An unattended agent can resubmit within the limits an Owner has set. For a wrong value it flags the field, and a person enters and approves the correction.</p>
+            </li>
+            <li class="inc-step" data-actor="mixed">
+              <div class="inc-head"><span class="inc-num">05</span><span class="inc-who">NimBus or person</span></div>
+              <h2>Checked</h2>
+              <p>NimBus records the result it observes. If the outcome is unknown, it does not send the message again on its own. A person must decide.</p>
+            </li>
+          </ol>
+          <p class="inc-note">The MCP endpoint is off until switched on. NimBus Ops Agent, a separate agent for this work, is private and is not included with NimBus.</p>
+          <p class="inc-links"><a class="text-link" href="docs/failure-agent">Failure-handling agent guide →</a><a class="text-link" href="docs/mcp-server#approval-requests">Approval requests →</a><a class="text-link" href="./#agents">Back to front page</a></p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span>NimBus. Open-source .NET integration on Azure Service Bus.</span>
+        <div class="footer-links">
+          <a href="docs/">Documentation</a>
+          <a href="platform.html">How it works</a>
+          <a href="features.html">Features</a>
+          <a href="getting-started.html">Try locally</a>
+          <a href="https://github.com/context-and-oss/NimBus">GitHub</a>
+          <a href="https://github.com/context-and-oss/NimBus/releases">Releases</a>
+          <a href="https://www.nuget.org/packages?q=Akaule.NimBus">NuGet</a>
+          <a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE">License</a>
+          <a href="https://github.com/context-and-oss/NimBus/security">Security</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>
