@@ -159,6 +159,75 @@ Invoke-Test 'Invalid report: unexpected exit code throws even if JSON looks vali
     } 'src/NimBus\.slnx'
 }
 
+Invoke-Test 'Invalid report: exit code 1 with otherwise clean JSON throws naming target' {
+    $valid = New-NuGetScanJson
+    Assert-Throws {
+        ConvertFrom-NuGetScanOutput -Stdout $valid -Stderr 'restore warning' -Target 'src/NimBus.slnx' -ExitCode 1
+    } 'src/NimBus\.slnx'
+}
+
+Invoke-Test 'Invalid report: incomplete project record projects:[{}] throws naming target' {
+    Assert-Throws {
+        ConvertFrom-NuGetScanOutput -Stdout '{"version":1,"projects":[{}]}' -Stderr '' -Target 'src/NimBus.slnx' -ExitCode 0
+    } 'src/NimBus\.slnx'
+}
+
+Invoke-Test 'Invalid report: package missing vulnerability details throws naming target' {
+    $missingUrl = '{"version":1,"projects":[{"path":"/repo/src/App/App.csproj","frameworks":[{"framework":"net10.0","topLevelPackages":[{"id":"Contoso.Pkg","resolvedVersion":"1.0.0","vulnerabilities":[{"severity":"High"}]}]}]}]}'
+    Assert-Throws {
+        ConvertFrom-NuGetScanOutput -Stdout $missingUrl -Stderr '' -Target 'src/NimBus.slnx' -ExitCode 0
+    } 'src/NimBus\.slnx'
+
+    $missingSev = '{"version":1,"projects":[{"path":"/repo/src/App/App.csproj","frameworks":[{"framework":"net10.0","topLevelPackages":[{"id":"Contoso.Pkg","resolvedVersion":"1.0.0","vulnerabilities":[{"advisoryurl":"https://github.com/advisories/GHSA-1111-2222-3333"}]}]}]}]}'
+    Assert-Throws {
+        ConvertFrom-NuGetScanOutput -Stdout $missingSev -Stderr '' -Target 'src/NimBus.slnx' -ExitCode 0
+    } 'src/NimBus\.slnx'
+
+    $missingPkgId = '{"version":1,"projects":[{"path":"/repo/src/App/App.csproj","frameworks":[{"framework":"net10.0","topLevelPackages":[{"resolvedVersion":"1.0.0","vulnerabilities":[]}]}]}]}'
+    Assert-Throws {
+        ConvertFrom-NuGetScanOutput -Stdout $missingPkgId -Stderr '' -Target 'src/NimBus.slnx' -ExitCode 0
+    } 'src/NimBus\.slnx'
+}
+
+Invoke-Test 'Partial scan failure keeps earlier findings, marks report incomplete, and fails gate' {
+    $criticalScan = ConvertFrom-NuGetScanOutput -Stdout (New-NuGetScanJson -ProjectPath '/repo/src/A/A.csproj' -TopLevel @(
+        @{
+            id              = 'Contoso.Critical'
+            resolvedVersion = '1.0.0'
+            vulnerabilities = @(
+                @{ severity = 'Critical'; advisoryurl = 'https://github.com/advisories/GHSA-aaaa-1111-2222' }
+            )
+        }
+    )) -Target 'src/A.slnx' -ExitCode 0
+
+    $scanSet = Invoke-NuGetScanTargets -Targets @('src/A.slnx', 'src/Broken/Broken.csproj') -Scanner {
+        param($target)
+        if ($target -eq 'src/A.slnx') { return $criticalScan }
+        throw "dotnet list package failed for '$target'"
+    }
+
+    Assert-True $scanSet.Incomplete 'Scan set must be marked incomplete when any target fails.'
+    Assert-Equal 1 $scanSet.FailedTargets.Count 'FailedTargets count'
+    Assert-Equal 'src/Broken/Broken.csproj' $scanSet.FailedTargets[0].Target 'Failed target name'
+    Assert-Equal 1 $scanSet.Projects.Count 'Successful project scan must be retained'
+
+    $findings = ConvertTo-NuGetFindings -Projects $scanSet.Projects -RepositoryRoot '/repo'
+    $res = Resolve-NuGetAuditFindings -Findings $findings `
+        -AdvisoryResolver { param($u) New-NuGetAdvisory -PackageId 'Contoso.Critical' -Range '< 1.0.1' -FirstPatchedVersion '1.0.1' } `
+        -VersionPublishedChecker { param($p, $v) $true }
+
+    Assert-Equal 1 $res.Outstanding.Count 'Critical finding from working scan must be preserved'
+    Assert-Equal 'critical' $res.MaxSeverity 'Critical max severity must be preserved'
+
+    $md = Format-NuGetAuditMarkdown -Resolution $res -FailedTargets $scanSet.FailedTargets
+    Assert-True ($md -match 'incomplete') 'Markdown must mark the report incomplete.'
+    Assert-True ($md -match 'src/Broken/Broken\.csproj') 'Markdown must name the failed target.'
+    Assert-True ($md -match 'Contoso\.Critical') 'Markdown must still list findings from targets that succeeded.'
+
+    $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity $res.MaxSeverity -NpmMaxSeverity 'none' -NuGetOutcome 'failure' -NpmOutcome 'success'
+    Assert-True (-not $gate.Passed) 'Incomplete NuGet scan must fail the gate.'
+}
+
 Invoke-Test 'Clean report passes gate (green)' {
     $parsed = ConvertFrom-NuGetScanOutput -Stdout (New-NuGetScanJson) -Stderr '' -Target 'src/NimBus.slnx' -ExitCode 0
     $findings = ConvertTo-NuGetFindings -Projects @($parsed.projects) -RepositoryRoot '/repo'

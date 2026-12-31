@@ -105,20 +105,29 @@ $known = [System.Collections.Generic.List[object]]::new()
 $matchedEntries = [System.Collections.Generic.List[object]]::new()
 $expired = [System.Collections.Generic.List[object]]::new()
 $workspaceResults = [System.Collections.Generic.List[object]]::new()
+$failedWorkspaces = [System.Collections.Generic.List[object]]::new()
 
 foreach ($root in $roots) {
     $directory = Join-Path $RepositoryRoot $root
     Write-Host "  auditing $root"
 
     $lockVersions = Import-NpmLockfileVersions -Path (Join-Path $directory 'package-lock.json')
-    $auditReport = Invoke-NpmAudit -Directory $directory -Workspace $root
-    $resolution = Resolve-NpmAuditFindings -Report $auditReport -Workspace $root -KnownAdvisories $knownAdvisories -TodayUtc $evaluationDate -LockfileVersions $lockVersions
-    $workspaceResults.Add($resolution)
+    try {
+        $auditReport = Invoke-NpmAudit -Directory $directory -Workspace $root
+        $resolution = Resolve-NpmAuditFindings -Report $auditReport -Workspace $root -KnownAdvisories $knownAdvisories -TodayUtc $evaluationDate -LockfileVersions $lockVersions
+        $workspaceResults.Add($resolution)
 
-    foreach ($finding in $resolution.Outstanding) { $outstanding.Add($finding) }
-    foreach ($finding in $resolution.Known) { $known.Add($finding) }
-    foreach ($matched in $resolution.MatchedEntries) { $matchedEntries.Add($matched) }
-    foreach ($entry in $resolution.ExpiredEntries) { $expired.Add($entry) }
+        foreach ($finding in $resolution.Outstanding) { $outstanding.Add($finding) }
+        foreach ($finding in $resolution.Known) { $known.Add($finding) }
+        foreach ($matched in $resolution.MatchedEntries) { $matchedEntries.Add($matched) }
+        foreach ($entry in $resolution.ExpiredEntries) { $expired.Add($entry) }
+    }
+    catch {
+        $errMsg = $_.Exception.Message
+        Write-Host "::error::npm audit failed for ${root}: $errMsg"
+        $failedWorkspaces.Add([pscustomobject]@{ Workspace = $root; Error = $errMsg })
+        $workspaceResults.Add([pscustomobject]@{ Workspace = $root; IsValidReport = $false; MatchedEntryKeys = @() })
+    }
 }
 
 $totalCount = $outstanding.Count + $known.Count
@@ -135,19 +144,22 @@ $markdown = Format-NpmAuditMarkdown `
     -Known $known.ToArray() `
     -MatchedEntries $matchedEntries.ToArray() `
     -ExpiredEntries $expiredEntries `
-    -UnusedEntries $unusedEntries
+    -UnusedEntries $unusedEntries `
+    -FailedWorkspaces $failedWorkspaces.ToArray()
 
 $report = [pscustomobject]@{
-    ecosystem      = 'npm'
-    total          = $totalCount
-    fixable        = $fixableCount
-    known          = $known.Count
-    outstanding    = $outstanding.Count
-    findings       = $outstanding
-    knownFindings  = $known
-    matchedEntries = $matchedEntries
-    expiredEntries = $expiredEntries
-    unusedEntries  = $unusedEntries
+    ecosystem        = 'npm'
+    incomplete       = ($failedWorkspaces.Count -gt 0)
+    failedWorkspaces = $failedWorkspaces
+    total            = $totalCount
+    fixable          = $fixableCount
+    known            = $known.Count
+    outstanding      = $outstanding.Count
+    findings         = $outstanding
+    knownFindings    = $known
+    matchedEntries   = $matchedEntries
+    expiredEntries   = $expiredEntries
+    unusedEntries    = $unusedEntries
 }
 
 if ($JsonOut) { $report | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $JsonOut }
@@ -161,8 +173,12 @@ if ($env:GITHUB_OUTPUT) {
         "npm-known=$($known.Count)"
         "npm-outstanding=$($outstanding.Count)"
         "npm-max-severity=$worstSeverity"
+        "npm-incomplete=$($failedWorkspaces.Count -gt 0)"
     ) | Add-Content -LiteralPath $env:GITHUB_OUTPUT
 }
 
 Write-Host $markdown
+if ($failedWorkspaces.Count -gt 0) {
+    exit 1
+}
 exit 0

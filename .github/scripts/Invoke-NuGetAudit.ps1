@@ -134,28 +134,29 @@ $projects = @(Get-TrackedFile @('*.csproj'))
 
 Write-Host "Scanning $($solutions.Count) solution(s) and $($projects.Count) project(s) for vulnerable NuGet packages..."
 
-$results = [System.Collections.Generic.List[object]]::new()
+$solutionScan = Invoke-NuGetScanTargets -Targets $solutions -Scanner { param($t) Invoke-VulnerabilityScan $t }
+
 $covered = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-
-function Register-ScanResult {
-    param($ScanResult)
-
-    foreach ($project in @(Get-NuGetPropertyItem $ScanResult 'projects')) {
-        $path = Get-NuGetProperty $project 'path'
-        if ($path) { [void]$covered.Add(((Resolve-Path -LiteralPath $path -ErrorAction SilentlyContinue)?.Path ?? $path)) }
-        $results.Add($project)
-    }
+foreach ($project in $solutionScan.Projects) {
+    $path = Get-NuGetProperty $project 'path'
+    if ($path) { [void]$covered.Add(((Resolve-Path -LiteralPath $path -ErrorAction SilentlyContinue)?.Path ?? $path)) }
 }
 
-foreach ($solution in $solutions) { Register-ScanResult (Invoke-VulnerabilityScan $solution) }
+$uncoveredProjects = @($projects | Where-Object {
+    $full = (Resolve-Path -LiteralPath (Join-Path $RepositoryRoot $_)).Path
+    -not $covered.Contains($full)
+})
 
-foreach ($project in $projects) {
-    $full = (Resolve-Path -LiteralPath (Join-Path $RepositoryRoot $project)).Path
-    if ($covered.Contains($full)) { continue }
-    Register-ScanResult (Invoke-VulnerabilityScan $project)
+$projectScan = Invoke-NuGetScanTargets -Targets $uncoveredProjects -Scanner { param($t) Invoke-VulnerabilityScan $t }
+
+$allProjects = @($solutionScan.Projects) + @($projectScan.Projects)
+$failedTargets = @($solutionScan.FailedTargets) + @($projectScan.FailedTargets)
+
+foreach ($failure in $failedTargets) {
+    Write-Host "::error::NuGet scan failed for $($failure.Target): $($failure.Error)"
 }
 
-$findings = ConvertTo-NuGetFindings -Projects $results.ToArray() -RepositoryRoot $RepositoryRoot
+$findings = ConvertTo-NuGetFindings -Projects $allProjects -RepositoryRoot $RepositoryRoot
 Write-Host "Found $($findings.Count) vulnerable package version(s)."
 
 $resolution = Resolve-NuGetAuditFindings `
@@ -180,14 +181,16 @@ foreach ($finding in $resolution.Manual | Where-Object { $_.Status -eq 'manual-t
     finally { Pop-Location }
 }
 
-$markdown = Format-NuGetAuditMarkdown -Resolution $resolution
+$markdown = Format-NuGetAuditMarkdown -Resolution $resolution -FailedTargets $failedTargets
 
 $report = [pscustomobject]@{
-    ecosystem   = 'nuget'
-    total       = $resolution.Findings.Count
-    fixable     = $resolution.Fixable.Count
-    outstanding = $resolution.Outstanding.Count
-    findings    = $resolution.Findings
+    ecosystem     = 'nuget'
+    incomplete    = ($failedTargets.Count -gt 0)
+    failedTargets = $failedTargets
+    total         = $resolution.Findings.Count
+    fixable       = $resolution.Fixable.Count
+    outstanding   = $resolution.Outstanding.Count
+    findings      = $resolution.Findings
 }
 
 if ($JsonOut) { $report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $JsonOut }
@@ -199,12 +202,16 @@ if ($env:GITHUB_OUTPUT) {
         "nuget-fixable=$($resolution.Fixable.Count)"
         "nuget-outstanding=$($resolution.Outstanding.Count)"
         "nuget-max-severity=$($resolution.MaxSeverity)"
+        "nuget-incomplete=$($failedTargets.Count -gt 0)"
     ) | Add-Content -LiteralPath $env:GITHUB_OUTPUT
 }
 
 Write-Host $markdown
 
+if ($failedTargets.Count -gt 0) {
+    exit 1
+}
+
 # Finding vulnerabilities is a successful scan, not a script crash - the workflow's own gate
-# step decides whether they are bad enough to fail the job. An uncaught error (such as an
-# invalid scan report) still exits non-zero before reaching this line.
+# step decides whether they are bad enough to fail the job. An incomplete scan exited 1 above.
 exit 0

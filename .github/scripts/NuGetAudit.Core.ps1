@@ -158,8 +158,8 @@ function ConvertFrom-NuGetScanOutput {
     )
 
     $stderrSuffix = if (-not [string]::IsNullOrWhiteSpace($Stderr)) { " Stderr: $($Stderr.Trim())" } else { '' }
-    if ($ExitCode -ne 0 -and $ExitCode -ne 1) {
-        throw "dotnet list package exited with unexpected code '$ExitCode' for '$Target'.$stderrSuffix"
+    if ($ExitCode -ne 0) {
+        throw "dotnet list package exited with non-zero code '$ExitCode' for '$Target'.$stderrSuffix"
     }
     if ([string]::IsNullOrWhiteSpace($Stdout)) {
         throw "dotnet list package produced empty stdout for '$Target'.$stderrSuffix"
@@ -179,11 +179,20 @@ function ConvertFrom-NuGetScanOutput {
         throw "NuGet audit report for '$Target' must have version 1.$stderrSuffix"
     }
 
-    foreach ($problem in @(Get-NuGetPropertyItem $report 'problems')) {
-        $level = [string](Get-NuGetProperty $problem 'level')
-        if ($level -ieq 'error') {
-            $detail = [string](Get-NuGetProperty $problem 'text')
-            throw "NuGet audit reported an error for '$Target': $detail$stderrSuffix"
+    $topProblems = Get-NuGetProperty $report 'problems'
+    if ($null -ne $topProblems) {
+        if ($topProblems -isnot [System.Array]) {
+            throw "NuGet audit report for '$Target' has an invalid 'problems' field.$stderrSuffix"
+        }
+        foreach ($problem in $topProblems) {
+            if (-not (Test-NuGetJsonObject $problem)) {
+                throw "NuGet audit report for '$Target' contains an invalid problem entry.$stderrSuffix"
+            }
+            $level = [string](Get-NuGetProperty $problem 'level')
+            if ($level -ieq 'error') {
+                $detail = [string](Get-NuGetProperty $problem 'text')
+                throw "NuGet audit reported an error for '$Target': $detail$stderrSuffix"
+            }
         }
     }
 
@@ -193,16 +202,114 @@ function ConvertFrom-NuGetScanOutput {
     }
 
     foreach ($project in $projects) {
-        foreach ($problem in @(Get-NuGetPropertyItem $project 'problems')) {
-            $level = [string](Get-NuGetProperty $problem 'level')
-            if ($level -ieq 'error') {
-                $detail = [string](Get-NuGetProperty $problem 'text')
-                throw "NuGet audit reported a project error for '$Target': $detail$stderrSuffix"
+        if (-not (Test-NuGetJsonObject $project)) {
+            throw "NuGet audit report for '$Target' contains a non-object project entry.$stderrSuffix"
+        }
+        $projPath = Get-NuGetProperty $project 'path'
+        if ($projPath -isnot [string] -or [string]::IsNullOrWhiteSpace($projPath)) {
+            throw "NuGet audit report for '$Target' contains a project entry without a valid 'path'.$stderrSuffix"
+        }
+
+        $projProblems = Get-NuGetProperty $project 'problems'
+        if ($null -ne $projProblems) {
+            if ($projProblems -isnot [System.Array]) {
+                throw "NuGet audit report for '$Target' has an invalid project 'problems' field.$stderrSuffix"
+            }
+            foreach ($problem in $projProblems) {
+                if (-not (Test-NuGetJsonObject $problem)) {
+                    throw "NuGet audit report for '$Target' contains an invalid project problem entry.$stderrSuffix"
+                }
+                $level = [string](Get-NuGetProperty $problem 'level')
+                if ($level -ieq 'error') {
+                    $detail = [string](Get-NuGetProperty $problem 'text')
+                    throw "NuGet audit reported a project error for '$Target': $detail$stderrSuffix"
+                }
+            }
+        }
+
+        $frameworks = Get-NuGetProperty $project 'frameworks'
+        if ($null -ne $frameworks) {
+            if ($frameworks -isnot [System.Array]) {
+                throw "NuGet audit report for '$Target' has an invalid 'frameworks' field.$stderrSuffix"
+            }
+            foreach ($framework in $frameworks) {
+                if (-not (Test-NuGetJsonObject $framework)) {
+                    throw "NuGet audit report for '$Target' contains a non-object framework entry.$stderrSuffix"
+                }
+                $fwName = Get-NuGetProperty $framework 'framework'
+                if ($fwName -isnot [string] -or [string]::IsNullOrWhiteSpace($fwName)) {
+                    throw "NuGet audit report for '$Target' contains a framework entry without a name.$stderrSuffix"
+                }
+                foreach ($scope in @('topLevelPackages', 'transitivePackages')) {
+                    $pkgs = Get-NuGetProperty $framework $scope
+                    if ($null -eq $pkgs) { continue }
+                    if ($pkgs -isnot [System.Array]) {
+                        throw "NuGet audit report for '$Target' has an invalid '$scope' array.$stderrSuffix"
+                    }
+                    foreach ($pkg in $pkgs) {
+                        if (-not (Test-NuGetJsonObject $pkg)) {
+                            throw "NuGet audit report for '$Target' contains a non-object package entry.$stderrSuffix"
+                        }
+                        $pkgId = Get-NuGetProperty $pkg 'id'
+                        $pkgVer = Get-NuGetProperty $pkg 'resolvedVersion'
+                        if ($pkgId -isnot [string] -or [string]::IsNullOrWhiteSpace($pkgId) -or
+                            $pkgVer -isnot [string] -or [string]::IsNullOrWhiteSpace($pkgVer)) {
+                            throw "NuGet audit report for '$Target' contains a package entry missing 'id' or 'resolvedVersion'.$stderrSuffix"
+                        }
+                        $vulns = Get-NuGetProperty $pkg 'vulnerabilities'
+                        if ($null -eq $vulns) { continue }
+                        if ($vulns -isnot [System.Array]) {
+                            throw "NuGet audit report for '$Target' has an invalid 'vulnerabilities' array for '$pkgId'.$stderrSuffix"
+                        }
+                        foreach ($vuln in $vulns) {
+                            if (-not (Test-NuGetJsonObject $vuln)) {
+                                throw "NuGet audit report for '$Target' contains a non-object vulnerability entry for '$pkgId'.$stderrSuffix"
+                            }
+                            $vSev = Resolve-NuGetSeverity (Get-NuGetProperty $vuln 'severity')
+                            $vUrl = Get-NuGetProperty $vuln 'advisoryurl'
+                            if ($null -eq $vSev -or $vUrl -isnot [string] -or [string]::IsNullOrWhiteSpace($vUrl)) {
+                                throw "NuGet audit report for '$Target' contains an incomplete vulnerability entry for '$pkgId'.$stderrSuffix"
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     return $report
+}
+
+function Invoke-NuGetScanTargets {
+    param(
+        [AllowEmptyCollection()][string[]]$Targets = @(),
+        [Parameter(Mandatory)][scriptblock]$Scanner
+    )
+
+    $projects = [System.Collections.Generic.List[object]]::new()
+    $failedTargets = [System.Collections.Generic.List[object]]::new()
+
+    foreach ($target in $Targets) {
+        if ([string]::IsNullOrWhiteSpace($target)) { continue }
+        try {
+            $scanResult = & $Scanner $target
+            foreach ($project in @(Get-NuGetPropertyItem $scanResult 'projects')) {
+                $projects.Add($project)
+            }
+        }
+        catch {
+            $failedTargets.Add([pscustomobject]@{
+                Target = $target
+                Error  = $_.Exception.Message
+            })
+        }
+    }
+
+    return [pscustomobject]@{
+        Projects      = $projects.ToArray()
+        FailedTargets = $failedTargets.ToArray()
+        Incomplete    = ($failedTargets.Count -gt 0)
+    }
 }
 
 function ConvertTo-NuGetFindings {
@@ -376,7 +483,10 @@ function Resolve-NuGetAuditFindings {
 }
 
 function Format-NuGetAuditMarkdown {
-    param([Parameter(Mandatory)]$Resolution)
+    param(
+        [Parameter(Mandatory)]$Resolution,
+        [AllowEmptyCollection()][object[]]$FailedTargets = @()
+    )
 
     $findings = @($Resolution.Findings)
     $fixable = @($Resolution.Fixable)
@@ -386,8 +496,26 @@ function Format-NuGetAuditMarkdown {
     [void]$markdown.AppendLine('## NuGet')
     [void]$markdown.AppendLine()
 
+    if ($FailedTargets.Count -gt 0) {
+        [void]$markdown.AppendLine('> [!WARNING]')
+        [void]$markdown.AppendLine("> This NuGet report is incomplete: $($FailedTargets.Count) scan target(s) failed. Findings from targets that succeeded are listed below.")
+        [void]$markdown.AppendLine()
+        [void]$markdown.AppendLine('| Failed target | Error |')
+        [void]$markdown.AppendLine('| --- | --- |')
+        foreach ($failure in $FailedTargets) {
+            $msg = ([string]$failure.Error -replace '[\r\n]+', ' ').Replace('|', '\|')
+            [void]$markdown.AppendLine("| ``$($failure.Target)`` | $msg |")
+        }
+        [void]$markdown.AppendLine()
+    }
+
     if ($findings.Count -eq 0) {
-        [void]$markdown.AppendLine('No known vulnerabilities in any restored NuGet package.')
+        if ($FailedTargets.Count -gt 0) {
+            [void]$markdown.AppendLine('No known vulnerabilities were found in the projects that scanned successfully, but the report is incomplete.')
+        }
+        else {
+            [void]$markdown.AppendLine('No known vulnerabilities in any restored NuGet package.')
+        }
         return $markdown.ToString().TrimEnd()
     }
 

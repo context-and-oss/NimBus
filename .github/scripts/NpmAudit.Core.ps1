@@ -57,13 +57,44 @@ function Get-NpmAuditReportValidationError {
     $metadata = Get-Property $Report 'metadata'
     $metaVulns = if (Test-JsonObject $metadata) { Get-Property $metadata 'vulnerabilities' } else { $null }
     $metaTotal = if (Test-JsonObject $metaVulns) { Get-Property $metaVulns 'total' } else { $null }
-    if (-not (Test-JsonInteger $metaTotal)) {
-        return "npm audit report${ctx} is missing an integer metadata.vulnerabilities.total."
+    if (-not (Test-JsonInteger $metaTotal) -or $metaTotal -lt 0) {
+        return "npm audit report${ctx} is missing a non-negative integer metadata.vulnerabilities.total."
     }
 
     $entryCount = @($vulnerabilities.PSObject.Properties).Count
     if ($metaTotal -ne $entryCount) {
         return "npm audit report${ctx} metadata.vulnerabilities.total ($metaTotal) does not match vulnerabilities count ($entryCount)."
+    }
+
+    $actualBySeverity = @{ 'info' = 0; 'low' = 0; 'moderate' = 0; 'high' = 0; 'critical' = 0 }
+    foreach ($prop in $vulnerabilities.PSObject.Properties) {
+        $entrySev = Resolve-NpmSeverity (Get-Property $prop.Value 'severity')
+        if ($null -ne $entrySev) { $actualBySeverity[$entrySev]++ }
+    }
+
+    $presentBuckets = 0
+    $bucketSum = 0
+    foreach ($sevKey in @('info', 'low', 'moderate', 'high', 'critical')) {
+        $hasBucket = if ($metaVulns -is [System.Collections.IDictionary]) {
+            $metaVulns.Contains($sevKey)
+        }
+        else {
+            $null -ne $metaVulns.PSObject.Properties[$sevKey]
+        }
+        if (-not $hasBucket) { continue }
+
+        $bucketVal = Get-Property $metaVulns $sevKey
+        if (-not (Test-JsonInteger $bucketVal) -or $bucketVal -lt 0) {
+            return "npm audit report${ctx} metadata.vulnerabilities.$sevKey must be a non-negative integer."
+        }
+        if ($bucketVal -ne $actualBySeverity[$sevKey]) {
+            return "npm audit report${ctx} metadata.vulnerabilities.$sevKey ($bucketVal) does not match vulnerabilities with severity '$sevKey' ($($actualBySeverity[$sevKey]))."
+        }
+        $presentBuckets++
+        $bucketSum += $bucketVal
+    }
+    if ($bucketSum -gt $metaTotal -or ($presentBuckets -eq 5 -and $bucketSum -ne $metaTotal)) {
+        return "npm audit report${ctx} metadata.vulnerabilities severity buckets sum to $bucketSum, contradicting total ($metaTotal)."
     }
     return $null
 }
@@ -495,13 +526,28 @@ function Test-DependencyAuditGate {
     if ($NpmOutcome -ne 'success') {
         return [pscustomobject]@{ Passed = $false; Message = 'npm audit failed or gave no valid report; see the job summary and step logs.' }
     }
+
+    $parsedSeverities = [System.Collections.Generic.List[string]]::new()
+    foreach ($pair in @(@('NuGet', $NuGetMaxSeverity), @('npm', $NpmMaxSeverity))) {
+        $label = $pair[0]
+        $raw = $pair[1]
+        if ([string]::IsNullOrWhiteSpace($raw)) {
+            return [pscustomobject]@{ Passed = $false; Message = "$label audit reported success without a severity output; see the job summary and step logs." }
+        }
+        $norm = $raw.Trim().ToLowerInvariant()
+        if ($norm -ne 'none' -and $null -eq (Resolve-NpmSeverity $norm)) {
+            return [pscustomobject]@{ Passed = $false; Message = "$label audit reported success with an unrecognized severity output '$raw'; see the job summary and step logs." }
+        }
+        $parsedSeverities.Add($norm)
+    }
+
     $normalizedThreshold = $Threshold.Trim().ToLowerInvariant()
     if ($normalizedThreshold -eq 'none') {
         return [pscustomobject]@{ Passed = $true; Message = 'Severity gate disabled (threshold is none).' }
     }
     $thresholdRank = if ($script:NpmSeverityRank.ContainsKey($normalizedThreshold)) { $script:NpmSeverityRank[$normalizedThreshold] } else { 3 }
     $worst = 0
-    foreach ($sev in @($NuGetMaxSeverity, $NpmMaxSeverity)) {
+    foreach ($sev in $parsedSeverities) {
         $resolved = Resolve-NpmSeverity $sev
         if ($null -ne $resolved -and $script:NpmSeverityRank[$resolved] -gt $worst) { $worst = $script:NpmSeverityRank[$resolved] }
     }
@@ -517,13 +563,32 @@ function Format-NpmAuditMarkdown {
         [AllowEmptyCollection()][object[]]$Known = @(),
         [AllowEmptyCollection()][object[]]$MatchedEntries = @(),
         [AllowEmptyCollection()][object[]]$ExpiredEntries = @(),
-        [AllowEmptyCollection()][object[]]$UnusedEntries = @()
+        [AllowEmptyCollection()][object[]]$UnusedEntries = @(),
+        [AllowEmptyCollection()][object[]]$FailedWorkspaces = @()
     )
     $md = [System.Collections.Generic.List[string]]::new()
     $md.Add('## npm'); $md.Add('')
 
+    if ($FailedWorkspaces.Count -gt 0) {
+        $md.Add('> [!WARNING]')
+        $md.Add("> This npm report is incomplete: $($FailedWorkspaces.Count) workspace(s) failed. Findings from workspaces that succeeded are listed below.")
+        $md.Add('')
+        $md.Add('| Failed workspace | Error |')
+        $md.Add('| --- | --- |')
+        foreach ($failure in $FailedWorkspaces) {
+            $msg = ([string]$failure.Error -replace '[\r\n]+', ' ').Replace('|', '\|')
+            $md.Add("| ``$($failure.Workspace)`` | $msg |")
+        }
+        $md.Add('')
+    }
+
     if ($Outstanding.Count -eq 0 -and $Known.Count -eq 0) {
-        $md.Add('No known vulnerabilities in any npm workspace.')
+        if ($FailedWorkspaces.Count -gt 0) {
+            $md.Add('No known vulnerabilities were found in the workspaces that scanned successfully, but the report is incomplete.')
+        }
+        else {
+            $md.Add('No known vulnerabilities in any npm workspace.')
+        }
     }
     else {
         $fixable = @($Outstanding | Where-Object { [bool](Get-Property $_ 'HasFix') })

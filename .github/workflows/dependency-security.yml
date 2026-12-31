@@ -47,6 +47,12 @@ jobs:
         with:
           node-version: 22
 
+      - name: Upgrade npm
+        # Node 22 ships npm 10, whose audit graph and fixAvailable flags diverge from npm 11 on our lockfiles; keep npm 11 so findings and remediation advice stay accurate.
+        run: |
+          npm install -g npm@11
+          npm --version
+
       - name: Audit NuGet packages
         id: nuget
         # Continue so npm findings are still reported even if the NuGet scan fails;
@@ -77,33 +83,45 @@ jobs:
             echo
             echo "| Ecosystem | Vulnerable | Fix available | Known | Outstanding |"
             echo "| --- | --- | --- | --- | --- |"
-            if [ "$nuget_outcome" != "success" ] || [ ! -f audit-nuget.md ]; then
+            if [ "$nuget_outcome" != "success" ]; then
+              if [ -f audit-nuget.md ] && [ -n "${{ steps.nuget.outputs.nuget-total }}" ]; then
+                echo "| NuGet | incomplete (${{ steps.nuget.outputs.nuget-total }}) | ${{ steps.nuget.outputs.nuget-fixable }} | 0 | ${{ steps.nuget.outputs.nuget-outstanding }} |"
+              else
+                echo "| NuGet | failed | - | - | - |"
+              fi
+            elif [ ! -f audit-nuget.md ]; then
               echo "| NuGet | failed | - | - | - |"
             else
               echo "| NuGet | ${{ steps.nuget.outputs.nuget-total }} | ${{ steps.nuget.outputs.nuget-fixable }} | 0 | ${{ steps.nuget.outputs.nuget-outstanding }} |"
             fi
-            if [ "$npm_outcome" != "success" ] || [ ! -f audit-npm.md ]; then
+            if [ "$npm_outcome" != "success" ]; then
+              if [ -f audit-npm.md ] && [ -n "${{ steps.npm.outputs.npm-total }}" ]; then
+                echo "| npm | incomplete (${{ steps.npm.outputs.npm-total }}) | ${{ steps.npm.outputs.npm-fixable }} | ${{ steps.npm.outputs.npm-known }} | ${{ steps.npm.outputs.npm-outstanding }} |"
+              else
+                echo "| npm | failed | - | - | - |"
+              fi
+            elif [ ! -f audit-npm.md ]; then
               echo "| npm | failed | - | - | - |"
             else
               echo "| npm | ${{ steps.npm.outputs.npm-total }} | ${{ steps.npm.outputs.npm-fixable }} | ${{ steps.npm.outputs.npm-known }} | ${{ steps.npm.outputs.npm-outstanding }} |"
             fi
             echo
-            if [ "$nuget_outcome" != "success" ] || [ ! -f audit-nuget.md ]; then
+            if [ -f audit-nuget.md ]; then
+              cat audit-nuget.md
+            else
               echo "## NuGet"
               echo
               echo "> [!WARNING]"
               echo "> NuGet audit gave no valid report. Check the \`Audit NuGet packages\` step log."
-            else
-              cat audit-nuget.md
             fi
             echo
-            if [ "$npm_outcome" != "success" ] || [ ! -f audit-npm.md ]; then
+            if [ -f audit-npm.md ]; then
+              cat audit-npm.md
+            else
               echo "## npm"
               echo
               echo "> [!WARNING]"
               echo "> npm audit gave no valid report. Check the \`Audit npm packages\` step log."
-            else
-              cat audit-npm.md
             fi
             echo
             echo "---"

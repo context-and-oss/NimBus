@@ -817,6 +817,56 @@ Invoke-Test 'Report-only: known passes gate (green), expired fails gate (red), i
     Assert-True (-not $invalidGate.Passed) 'Invalid audit report outcome must fail gate (red).'
 }
 
+Invoke-Test 'Contradictory npm metadata severity totals are rejected' {
+    $sumMismatch = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"info":0,"low":0,"moderate":0,"high":1,"critical":0,"total":0}}}'
+    Assert-Throws {
+        ConvertFrom-NpmAuditOutput -Stdout $sumMismatch -Stderr '' -Workspace 'website'
+    } 'website'
+
+    $sevMismatch = '{"auditReportVersion":2,"vulnerabilities":{"pkg":{"name":"pkg","severity":"high","isDirect":true,"range":"*","fixAvailable":false,"via":[]}},"metadata":{"vulnerabilities":{"info":0,"low":0,"moderate":1,"high":0,"critical":0,"total":1}}}'
+    Assert-Throws {
+        ConvertFrom-NpmAuditOutput -Stdout $sevMismatch -Stderr '' -Workspace 'website'
+    } 'website'
+
+    $negativeBucket = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"info":0,"low":-1,"moderate":1,"high":0,"critical":0,"total":0}}}'
+    Assert-Throws {
+        ConvertFrom-NpmAuditOutput -Stdout $negativeBucket -Stderr '' -Workspace 'website'
+    } 'website'
+}
+
+Invoke-Test 'Gate fails red when a step reports success without a valid severity output' {
+    $gMissingNuget = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity '' -NpmMaxSeverity 'none' -NuGetOutcome 'success' -NpmOutcome 'success'
+    Assert-True (-not $gMissingNuget.Passed) 'Missing NuGet severity with success outcome must fail red.'
+    Assert-True ($gMissingNuget.Message -match 'NuGet') 'Error must name NuGet.'
+
+    $gMissingNpm = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity '' -NuGetOutcome 'success' -NpmOutcome 'success'
+    Assert-True (-not $gMissingNpm.Passed) 'Missing npm severity with success outcome must fail red.'
+    Assert-True ($gMissingNpm.Message -match 'npm') 'Error must name npm.'
+
+    $gMissingEvenAtNone = Test-DependencyAuditGate -Threshold 'none' -NuGetMaxSeverity '' -NpmMaxSeverity 'none' -NuGetOutcome 'success' -NpmOutcome 'success'
+    Assert-True (-not $gMissingEvenAtNone.Passed) 'Missing severity output must fail red even when threshold is none.'
+
+    $gBogus = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'bogus' -NpmMaxSeverity 'none' -NuGetOutcome 'success' -NpmOutcome 'success'
+    Assert-True (-not $gBogus.Passed) 'Unrecognized severity output with success outcome must fail red.'
+}
+
+Invoke-Test 'Partial npm failure keeps findings from working workspaces and marks report incomplete' {
+    $report = New-AuditReport @{
+        'crit-pkg' = @{
+            name = 'crit-pkg'; severity = 'critical'; isDirect = $true; range = '<1.0.0'
+            nodes = @('node_modules/crit-pkg'); fixAvailable = $false
+            via = @(New-AdvisoryObject -Package 'crit-pkg' -GhsaId 'GHSA-1111-aaaa-bbbb' -Severity 'critical' -Title 'Critical issue')
+        }
+    }
+    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'src/NimBus.WebApp/ClientApp' -KnownAdvisories @() -TodayUtc $beforeEnd
+    $failed = @([pscustomobject]@{ Workspace = 'website'; Error = 'npm audit failed for website' })
+
+    $md = Format-NpmAuditMarkdown -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @() -FailedWorkspaces $failed
+    Assert-True ($md -match 'incomplete') 'Markdown must mark the npm report incomplete.'
+    Assert-True ($md -match 'website') 'Markdown must name the failed workspace.'
+    Assert-True ($md -match 'crit-pkg') 'Markdown must still list findings from workspaces that succeeded.'
+}
+
 Write-Host ''
 Write-Host "Results: $script:Passed passed, $script:Failed failed."
 if (($script:Passed + $script:Failed) -eq 0) {

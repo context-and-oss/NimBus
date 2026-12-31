@@ -3,7 +3,8 @@
 The [`Dependency security audit`](../.github/workflows/dependency-security.yml) workflow runs
 daily at 04:17 UTC (and on demand via **Actions → Dependency security audit → Run workflow**).
 It scans every third-party NuGet and npm package the repository pulls in, writes the findings
-to the workflow job summary, and uploads the raw JSON reports as a workflow artifact.
+to the workflow job summary, and uploads the processed JSON findings (`audit-nuget.json` and
+`audit-npm.json`) as a workflow artifact.
 
 The workflow is **report-only** (`contents: read`): it never modifies repository files, pushes
 branches, or opens pull requests. Dependency update pull requests for both NuGet and npm are
@@ -33,20 +34,26 @@ judging severity:
   version (`From`), patched version (`To`), and advisory links. Transitive packages (with their
   `dotnet nuget why` dependency path) and advisories with no published fix appear under **Needs
   a human**.
-- **npm.** Runs `npm audit --json --package-lock-only` (no install and no postinstall scripts,
-  which also keeps Playwright from downloading browsers) and reads installed versions from each
-  workspace's `package-lock.json`. Non-breaking fixable findings appear under **Fix available**
-  with package, workspace, severity, installed version, vulnerable range, the patched version
-  reported by npm (or `fix available`), and advisory links. Findings with no published fix or
-  requiring a breaking major bump appear under **Needs a human**.
+- **npm.** Upgrades to `npm@11` (Node 22 ships npm 10, whose audit graph and `fixAvailable`
+  flags diverge from npm 11 on the tracked lockfiles), runs `npm audit --json --package-lock-only`
+  (no install and no postinstall scripts, which also keeps Playwright from downloading browsers),
+  and reads installed versions from each workspace's `package-lock.json`. Non-breaking fixable
+  findings appear under **Fix available** with package, workspace, severity, installed version,
+  vulnerable range, the patched version reported by npm (or `fix available`), and advisory links.
+  Findings with no published fix or requiring a breaking major bump appear under **Needs a
+  human**.
 - **Severity gate.** The run fails when any unexempted vulnerability in NuGet or npm meets or
   exceeds **high** — including fixable advisories — so a serious advisory stays visible until a
   fix is merged. Fixable advisories below the gate (such as `moderate` or `low`) leave the run
   green and are listed under **Fix available** in the job summary. The threshold can be
   overridden on manual runs via the `fail-on` input (`none`/`low`/`moderate`/`high`/`critical`).
-- **Fail closed.** An invalid or missing scan report from either ecosystem fails the job even
-  when `fail-on` is `none`. Both scanners run with `continue-on-error` so a failure in one
-  ecosystem does not hide the other ecosystem's report in the job summary.
+- **Fail closed while keeping partial findings.** Missing, malformed, or error scan output,
+  incomplete NuGet project or vulnerability records, non-zero NuGet exit codes, contradictory
+  npm severity totals, or a missing severity output from a scanner step fail the job even when
+  `fail-on` is `none`. If one scan target or workspace fails while others succeed, the scripts
+  still write the findings from the scans that worked, mark the report incomplete, and exit
+  non-zero so the gate fails the job. Both scanners run with `continue-on-error` so a failure
+  in one ecosystem does not hide the other ecosystem's report in the job summary.
 
 ## Known npm advisories
 
