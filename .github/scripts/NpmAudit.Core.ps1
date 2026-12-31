@@ -57,13 +57,44 @@ function Get-NpmAuditReportValidationError {
     $metadata = Get-Property $Report 'metadata'
     $metaVulns = if (Test-JsonObject $metadata) { Get-Property $metadata 'vulnerabilities' } else { $null }
     $metaTotal = if (Test-JsonObject $metaVulns) { Get-Property $metaVulns 'total' } else { $null }
-    if (-not (Test-JsonInteger $metaTotal)) {
-        return "npm audit report${ctx} is missing an integer metadata.vulnerabilities.total."
+    if (-not (Test-JsonInteger $metaTotal) -or $metaTotal -lt 0) {
+        return "npm audit report${ctx} is missing a non-negative integer metadata.vulnerabilities.total."
     }
 
     $entryCount = @($vulnerabilities.PSObject.Properties).Count
     if ($metaTotal -ne $entryCount) {
         return "npm audit report${ctx} metadata.vulnerabilities.total ($metaTotal) does not match vulnerabilities count ($entryCount)."
+    }
+
+    $actualBySeverity = @{ 'info' = 0; 'low' = 0; 'moderate' = 0; 'high' = 0; 'critical' = 0 }
+    foreach ($prop in $vulnerabilities.PSObject.Properties) {
+        $entrySev = Resolve-NpmSeverity (Get-Property $prop.Value 'severity')
+        if ($null -ne $entrySev) { $actualBySeverity[$entrySev]++ }
+    }
+
+    $presentBuckets = 0
+    $bucketSum = 0
+    foreach ($sevKey in @('info', 'low', 'moderate', 'high', 'critical')) {
+        $hasBucket = if ($metaVulns -is [System.Collections.IDictionary]) {
+            $metaVulns.Contains($sevKey)
+        }
+        else {
+            $null -ne $metaVulns.PSObject.Properties[$sevKey]
+        }
+        if (-not $hasBucket) { continue }
+
+        $bucketVal = Get-Property $metaVulns $sevKey
+        if (-not (Test-JsonInteger $bucketVal) -or $bucketVal -lt 0) {
+            return "npm audit report${ctx} metadata.vulnerabilities.$sevKey must be a non-negative integer."
+        }
+        if ($bucketVal -ne $actualBySeverity[$sevKey]) {
+            return "npm audit report${ctx} metadata.vulnerabilities.$sevKey ($bucketVal) does not match vulnerabilities with severity '$sevKey' ($($actualBySeverity[$sevKey]))."
+        }
+        $presentBuckets++
+        $bucketSum += $bucketVal
+    }
+    if ($bucketSum -gt $metaTotal -or ($presentBuckets -eq 5 -and $bucketSum -ne $metaTotal)) {
+        return "npm audit report${ctx} metadata.vulnerabilities severity buckets sum to $bucketSum, contradicting total ($metaTotal)."
     }
     return $null
 }
@@ -230,27 +261,94 @@ function Get-NpmMaxSeverity {
     return $worstName
 }
 
-function New-NpmFinding {
-    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)]$Vulnerability, [string]$SeverityOverride = '')
-    $viaRaw = Get-Property $Vulnerability 'via'
-    $directAdvisories = @(if ($viaRaw -is [System.Array]) {
-            $viaRaw | Where-Object { Test-JsonObject $_ } | ForEach-Object {
-                [pscustomobject]@{ Title = [string](Get-Property $_ 'title'); Url = [string](Get-Property $_ 'url') }
-            } | Sort-Object Url -Unique
-        })
-    $fix = Get-Property $Vulnerability 'fixAvailable'
-    $fixDesc = if ($fix -is [bool]) { if ($fix) { 'yes' } else { 'no fix published' } }
-    elseif (Test-JsonObject $fix) {
-        $suffix = if ((Get-Property $fix 'isSemVerMajor') -eq $true) { ' (breaking)' } else { '' }
-        "$(Get-Property $fix 'name')@$(Get-Property $fix 'version')$suffix"
+function ConvertFrom-NpmLockfileVersionsJson {
+    param([AllowEmptyString()][AllowNull()][string]$Json)
+    $versions = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    if ([string]::IsNullOrWhiteSpace($Json)) { return ,$versions }
+    try { $parsed = $Json | ConvertFrom-Json -AsHashtable }
+    catch { return ,$versions }
+    $packages = Get-Property $parsed 'packages'
+    if ($packages -isnot [System.Collections.IDictionary]) { return ,$versions }
+    foreach ($entry in $packages.GetEnumerator()) {
+        $key = [string]$entry.Key
+        if ([string]::IsNullOrEmpty($key)) { continue }
+        $ver = Get-Property $entry.Value 'version'
+        if ($ver -is [string] -and -not [string]::IsNullOrWhiteSpace($ver)) {
+            $versions[$key] = $ver.Trim()
+        }
     }
-    else { 'no fix published' }
+    return ,$versions
+}
+
+function Import-NpmLockfileVersions {
+    param([Parameter(Mandatory)][string]$Path)
+    $empty = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return ,$empty }
+    try { $raw = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop }
+    catch { return ,$empty }
+    return ,(ConvertFrom-NpmLockfileVersionsJson -Json $raw)
+}
+
+function New-NpmFinding {
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)]$Vulnerability,
+        [string]$SeverityOverride = '',
+        [System.Collections.IDictionary]$LockfileVersions = $null
+    )
+    $viaRaw = Get-Property $Vulnerability 'via'
+    $directAdvisories = @()
+    if ($viaRaw -is [System.Array]) {
+        $directAdvisories = @($viaRaw | Where-Object { Test-JsonObject $_ } | ForEach-Object {
+                [pscustomobject]@{ Title = [string](Get-Property $_ 'title'); Url = [string](Get-Property $_ 'url') }
+            } | Where-Object { -not [string]::IsNullOrWhiteSpace($_.Url) } | Sort-Object Url -Unique)
+    }
+
+    $installedList = [System.Collections.Generic.List[string]]::new()
+    $nodesRaw = Get-Property $Vulnerability 'nodes'
+    if ($null -ne $LockfileVersions -and $nodesRaw -is [System.Array]) {
+        foreach ($nodePath in $nodesRaw) {
+            if ($nodePath -isnot [string]) { continue }
+            $hasNode = if ($LockfileVersions -is [System.Collections.Generic.IDictionary[string, string]]) {
+                $LockfileVersions.ContainsKey($nodePath)
+            }
+            else {
+                $LockfileVersions.Contains($nodePath)
+            }
+            if ($hasNode) {
+                $ver = [string]$LockfileVersions[$nodePath]
+                if ($ver -and -not $installedList.Contains($ver)) { $installedList.Add($ver) }
+            }
+        }
+    }
+    $installedVersion = if ($installedList.Count -gt 0) { ($installedList | Sort-Object) -join ', ' } else { '' }
+
+    $fix = Get-Property $Vulnerability 'fixAvailable'
+    $hasFix = $false
+    $breaking = $false
+    $fixDesc = 'no fix published'
+    if ($fix -is [bool]) {
+        if ($fix) {
+            $hasFix = $true
+            $fixDesc = 'fix available'
+        }
+    }
+    elseif (Test-JsonObject $fix) {
+        $breaking = (Get-Property $fix 'isSemVerMajor') -eq $true
+        $hasFix = -not $breaking
+        $fixName = [string](Get-Property $fix 'name')
+        $fixVer = [string](Get-Property $fix 'version')
+        $target = if ([StringComparer]::Ordinal.Equals($fixName, $Name)) { $fixVer } else { "$fixName@$fixVer" }
+        $suffix = if ($breaking) { ' (breaking)' } else { '' }
+        $fixDesc = "$target$suffix"
+    }
 
     $sev = if ($SeverityOverride) { $SeverityOverride } else { Get-NpmSeverityOrHigh (Get-Property $Vulnerability 'severity') }
     return [pscustomobject]@{
         Root = $Root; Name = $Name; Severity = $sev; IsDirect = [bool](Get-Property $Vulnerability 'isDirect')
-        Range = [string](Get-Property $Vulnerability 'range'); Fix = $fixDesc
-        Breaking = ((Test-JsonObject $fix) -and (Get-Property $fix 'isSemVerMajor') -eq $true); Advisories = $directAdvisories
+        InstalledVersion = $installedVersion; Range = [string](Get-Property $Vulnerability 'range')
+        HasFix = $hasFix; Fix = $fixDesc; Breaking = $breaking; Advisories = $directAdvisories
     }
 }
 
@@ -259,7 +357,8 @@ function Resolve-NpmAuditFindings {
         $Report,
         [Parameter(Mandatory)][string]$Workspace,
         [AllowEmptyCollection()][object[]]$KnownAdvisories = @(),
-        [Parameter(Mandatory)][DateOnly]$TodayUtc
+        [Parameter(Mandatory)][DateOnly]$TodayUtc,
+        [System.Collections.IDictionary]$LockfileVersions = $null
     )
     if (-not (Test-ValidNpmAuditReport $Report)) {
         return [pscustomobject]@{
@@ -359,7 +458,7 @@ function Resolve-NpmAuditFindings {
             $matchedCounts[$entryKey]++
         }
 
-        $finding = New-NpmFinding -Root $Workspace -Name $pkgName -Vulnerability $vulnerability
+        $finding = New-NpmFinding -Root $Workspace -Name $pkgName -Vulnerability $vulnerability -LockfileVersions $LockfileVersions
         if ($allKnown -and $reachedAdvisory) {
             $finding | Add-Member -NotePropertyName 'MatchedEntries' -NotePropertyValue @($pkgMatchedEntries.Values | Sort-Object Advisory, Package, Workspace)
             $knownFindings.Add($finding)
@@ -427,13 +526,28 @@ function Test-DependencyAuditGate {
     if ($NpmOutcome -ne 'success') {
         return [pscustomobject]@{ Passed = $false; Message = 'npm audit failed or gave no valid report; see the job summary and step logs.' }
     }
+
+    $parsedSeverities = [System.Collections.Generic.List[string]]::new()
+    foreach ($pair in @(@('NuGet', $NuGetMaxSeverity), @('npm', $NpmMaxSeverity))) {
+        $label = $pair[0]
+        $raw = $pair[1]
+        if ([string]::IsNullOrWhiteSpace($raw)) {
+            return [pscustomobject]@{ Passed = $false; Message = "$label audit reported success without a severity output; see the job summary and step logs." }
+        }
+        $norm = $raw.Trim().ToLowerInvariant()
+        if ($norm -ne 'none' -and $null -eq (Resolve-NpmSeverity $norm)) {
+            return [pscustomobject]@{ Passed = $false; Message = "$label audit reported success with an unrecognized severity output '$raw'; see the job summary and step logs." }
+        }
+        $parsedSeverities.Add($norm)
+    }
+
     $normalizedThreshold = $Threshold.Trim().ToLowerInvariant()
     if ($normalizedThreshold -eq 'none') {
         return [pscustomobject]@{ Passed = $true; Message = 'Severity gate disabled (threshold is none).' }
     }
     $thresholdRank = if ($script:NpmSeverityRank.ContainsKey($normalizedThreshold)) { $script:NpmSeverityRank[$normalizedThreshold] } else { 3 }
     $worst = 0
-    foreach ($sev in @($NuGetMaxSeverity, $NpmMaxSeverity)) {
+    foreach ($sev in $parsedSeverities) {
         $resolved = Resolve-NpmSeverity $sev
         if ($null -ne $resolved -and $script:NpmSeverityRank[$resolved] -gt $worst) { $worst = $script:NpmSeverityRank[$resolved] }
     }
@@ -445,48 +559,71 @@ function Test-DependencyAuditGate {
 
 function Format-NpmAuditMarkdown {
     param(
-        [AllowEmptyCollection()][object[]]$Before = @(),
-        [AllowEmptyCollection()][object[]]$Resolved = @(),
         [AllowEmptyCollection()][object[]]$Outstanding = @(),
         [AllowEmptyCollection()][object[]]$Known = @(),
         [AllowEmptyCollection()][object[]]$MatchedEntries = @(),
         [AllowEmptyCollection()][object[]]$ExpiredEntries = @(),
         [AllowEmptyCollection()][object[]]$UnusedEntries = @(),
-        [AllowEmptyCollection()][string[]]$FixedRoots = @(),
-        [switch]$Fix
+        [AllowEmptyCollection()][object[]]$FailedWorkspaces = @()
     )
     $md = [System.Collections.Generic.List[string]]::new()
     $md.Add('## npm'); $md.Add('')
 
-    if ($Before.Count -eq 0) {
-        $md.Add('No known vulnerabilities in any npm workspace.')
+    if ($FailedWorkspaces.Count -gt 0) {
+        $md.Add('> [!WARNING]')
+        $md.Add("> This npm report is incomplete: $($FailedWorkspaces.Count) workspace(s) failed. Findings from workspaces that succeeded are listed below.")
+        $md.Add('')
+        $md.Add('| Failed workspace | Error |')
+        $md.Add('| --- | --- |')
+        foreach ($failure in $FailedWorkspaces) {
+            $msg = ([string]$failure.Error -replace '[\r\n]+', ' ').Replace('|', '\|')
+            $md.Add("| ``$($failure.Workspace)`` | $msg |")
+        }
+        $md.Add('')
+    }
+
+    if ($Outstanding.Count -eq 0 -and $Known.Count -eq 0) {
+        if ($FailedWorkspaces.Count -gt 0) {
+            $md.Add('No known vulnerabilities were found in the workspaces that scanned successfully, but the report is incomplete.')
+        }
+        else {
+            $md.Add('No known vulnerabilities in any npm workspace.')
+        }
     }
     else {
-        if ($Fix -and $Resolved.Count -gt 0) {
-            $lockList = ($FixedRoots | ForEach-Object { '`' + $_ + '/package-lock.json`' }) -join ', '
-            $md.Add("Fixed $($Resolved.Count) advisory package(s) by updating: $lockList"); $md.Add('')
-            $md.Add('| Package | Severity | Workspace |'); $md.Add('| --- | --- | --- |')
-            foreach ($f in $Resolved | Sort-Object @{ Expression = { $script:NpmSeverityRank[$_.Severity] }; Descending = $true }, Name) {
-                $md.Add("| $($f.Name) | $($f.Severity) | $($f.Root) |")
-            }
-            $md.Add('')
-        }
-        if ($Outstanding.Count -gt 0) {
-            $md.Add('### Needs a human'); $md.Add('')
-            $md.Add('| Package | Severity | Workspace | Direct | Vulnerable range | Fix | Advisories |')
+        $fixable = @($Outstanding | Where-Object { [bool](Get-Property $_ 'HasFix') })
+        $manual = @($Outstanding | Where-Object { -not [bool](Get-Property $_ 'HasFix') })
+
+        if ($fixable.Count -gt 0) {
+            $md.Add('### Fix available'); $md.Add('')
+            $md.Add('| Package | Workspace | Severity | Installed | Vulnerable range | Fix | Advisories |')
             $md.Add('| --- | --- | --- | --- | --- | --- | --- |')
-            foreach ($f in $Outstanding | Sort-Object @{ Expression = { $script:NpmSeverityRank[$_.Severity] }; Descending = $true }, Name) {
-                $links = ($f.Advisories | ForEach-Object { "[$($_.Title)]($($_.Url))" }) -join '<br>'
+            foreach ($f in $fixable | Sort-Object @{ Expression = { $script:NpmSeverityRank[$_.Severity] }; Descending = $true }, Name) {
+                $links = (@($f.Advisories | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace($_.Url) }) |
+                        ForEach-Object { "[$($_.Title)]($($_.Url))" }) -join '<br>'
                 if (-not $links) { $links = '-' }
-                $direct = if ($f.IsDirect) { 'yes' } else { 'no' }
-                $md.Add("| $($f.Name) | $($f.Severity) | $($f.Root) | $direct | ``$($f.Range)`` | $($f.Fix) | $links |")
+                $installed = [string](Get-Property $f 'InstalledVersion')
+                if ([string]::IsNullOrWhiteSpace($installed)) { $installed = '-' }
+                $md.Add("| $($f.Name) | $($f.Root) | $($f.Severity) | $installed | ``$($f.Range)`` | $($f.Fix) | $links |")
             }
             $md.Add('')
         }
-        elseif (-not $Fix -and $Known.Count -eq 0) {
-            $md.Add('Run this script with -Fix to apply the available updates.'); $md.Add('')
+        if ($manual.Count -gt 0) {
+            $md.Add('### Needs a human'); $md.Add('')
+            $md.Add('| Package | Workspace | Severity | Installed | Direct | Vulnerable range | Fix | Advisories |')
+            $md.Add('| --- | --- | --- | --- | --- | --- | --- | --- |')
+            foreach ($f in $manual | Sort-Object @{ Expression = { $script:NpmSeverityRank[$_.Severity] }; Descending = $true }, Name) {
+                $links = (@($f.Advisories | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace($_.Url) }) |
+                        ForEach-Object { "[$($_.Title)]($($_.Url))" }) -join '<br>'
+                if (-not $links) { $links = '-' }
+                $installed = [string](Get-Property $f 'InstalledVersion')
+                if ([string]::IsNullOrWhiteSpace($installed)) { $installed = '-' }
+                $direct = if ($f.IsDirect) { 'yes' } else { 'no' }
+                $md.Add("| $($f.Name) | $($f.Root) | $($f.Severity) | $installed | $direct | ``$($f.Range)`` | $($f.Fix) | $links |")
+            }
+            $md.Add('')
         }
-        elseif ($Known.Count -gt 0) {
+        elseif ($Outstanding.Count -eq 0 -and $Known.Count -gt 0) {
             $md.Add('No unexempted vulnerabilities remain.'); $md.Add('')
         }
         if ($MatchedEntries.Count -gt 0) {

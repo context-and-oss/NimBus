@@ -1,34 +1,29 @@
 #Requires -Version 7.2
 <#
 .SYNOPSIS
-    Audits every npm workspace in the repository and, optionally, applies the
-    non-breaking fixes npm can make on its own.
+    Audits every npm workspace in the repository and reports findings against the
+    checked-in known-advisories list.
 
 .DESCRIPTION
     Every tracked package-lock.json is one audit root (today: the WebApp ClientApp, the
     CrmErpDemo sample apps and Playwright suite, and the documentation website).
 
-    Both the audit and the fix run with --package-lock-only, so nothing is installed and
-    no postinstall script runs (which also keeps Playwright from downloading browsers).
-    `npm audit fix` without --force stays inside the semver range declared in
-    package.json; anything needing a major bump is reported for a human instead.
+    The audit runs with --package-lock-only, so nothing is installed, no postinstall
+    script runs (which also keeps Playwright from downloading browsers), and no files
+    are modified.
 
     Known advisories with an explicit UTC end date are loaded from
     .github/known-npm-advisories.json. Known findings remain visible in the report with
     their reason and last valid day, while npm-outstanding and npm-max-severity reflect
     only unexempted findings.
 
-.PARAMETER Fix
-    Apply `npm audit fix` and leave the updated lockfiles in the working tree.
-
 .EXAMPLE
     pwsh .github/scripts/Invoke-NpmAudit.ps1
-    pwsh .github/scripts/Invoke-NpmAudit.ps1 -Fix -JsonOut npm.json -MarkdownOut npm.md
+    pwsh .github/scripts/Invoke-NpmAudit.ps1 -JsonOut npm.json -MarkdownOut npm.md
 #>
 [CmdletBinding()]
 param(
     [string]$RepositoryRoot,
-    [switch]$Fix,
     [string]$JsonOut,
     [string]$MarkdownOut
 )
@@ -105,54 +100,38 @@ $roots = @($lockFiles |
 
 Write-Host "Auditing $($roots.Count) npm workspace(s) (UTC date: $($evaluationDate.ToString('yyyy-MM-dd')))..."
 
-$before = [System.Collections.Generic.List[object]]::new()
 $outstanding = [System.Collections.Generic.List[object]]::new()
 $known = [System.Collections.Generic.List[object]]::new()
 $matchedEntries = [System.Collections.Generic.List[object]]::new()
 $expired = [System.Collections.Generic.List[object]]::new()
 $workspaceResults = [System.Collections.Generic.List[object]]::new()
-$fixedRoots = [System.Collections.Generic.List[string]]::new()
+$failedWorkspaces = [System.Collections.Generic.List[object]]::new()
 
 foreach ($root in $roots) {
     $directory = Join-Path $RepositoryRoot $root
     Write-Host "  auditing $root"
 
-    $initialReport = Invoke-NpmAudit -Directory $directory -Workspace $root
-    $initialVulns = @((Get-Property $initialReport 'vulnerabilities').PSObject.Properties)
-    foreach ($prop in $initialVulns) {
-        $before.Add((New-NpmFinding -Root $root -Name $prop.Name -Vulnerability $prop.Value))
+    $lockVersions = Import-NpmLockfileVersions -Path (Join-Path $directory 'package-lock.json')
+    try {
+        $auditReport = Invoke-NpmAudit -Directory $directory -Workspace $root
+        $resolution = Resolve-NpmAuditFindings -Report $auditReport -Workspace $root -KnownAdvisories $knownAdvisories -TodayUtc $evaluationDate -LockfileVersions $lockVersions
+        $workspaceResults.Add($resolution)
+
+        foreach ($finding in $resolution.Outstanding) { $outstanding.Add($finding) }
+        foreach ($finding in $resolution.Known) { $known.Add($finding) }
+        foreach ($matched in $resolution.MatchedEntries) { $matchedEntries.Add($matched) }
+        foreach ($entry in $resolution.ExpiredEntries) { $expired.Add($entry) }
     }
-
-    $finalReport = $initialReport
-    if ($Fix -and $initialVulns.Count -gt 0) {
-        $lockPath = Join-Path $directory 'package-lock.json'
-        $hashBefore = (Get-FileHash -LiteralPath $lockPath).Hash
-
-        Push-Location $directory
-        try { & npm audit fix --package-lock-only 2>&1 | ForEach-Object { Write-Host "    $_" } }
-        finally { Pop-Location }
-
-        if ((Get-FileHash -LiteralPath $lockPath).Hash -ne $hashBefore) {
-            $fixedRoots.Add($root)
-            Write-Host "  updated $root/package-lock.json"
-        }
-
-        $finalReport = Invoke-NpmAudit -Directory $directory -Workspace $root
+    catch {
+        $errMsg = $_.Exception.Message
+        Write-Host "::error::npm audit failed for ${root}: $errMsg"
+        $failedWorkspaces.Add([pscustomobject]@{ Workspace = $root; Error = $errMsg })
+        $workspaceResults.Add([pscustomobject]@{ Workspace = $root; IsValidReport = $false; MatchedEntryKeys = @() })
     }
-
-    $resolution = Resolve-NpmAuditFindings -Report $finalReport -Workspace $root -KnownAdvisories $knownAdvisories -TodayUtc $evaluationDate
-    $workspaceResults.Add($resolution)
-
-    foreach ($finding in $resolution.Outstanding) { $outstanding.Add($finding) }
-    foreach ($finding in $resolution.Known) { $known.Add($finding) }
-    foreach ($matched in $resolution.MatchedEntries) { $matchedEntries.Add($matched) }
-    foreach ($entry in $resolution.ExpiredEntries) { $expired.Add($entry) }
 }
 
-$allRemaining = @($outstanding) + @($known)
-$remainingKeys = [System.Collections.Generic.HashSet[string]]::new(
-    [string[]]@($allRemaining | ForEach-Object { "$($_.Root)/$($_.Name)" }), [StringComparer]::Ordinal)
-$resolved = @($before | Where-Object { -not $remainingKeys.Contains("$($_.Root)/$($_.Name)") })
+$totalCount = $outstanding.Count + $known.Count
+$fixableCount = @($outstanding | Where-Object { [bool](Get-Property $_ 'HasFix') }).Count
 $expiredEntries = @($expired | Sort-Object Workspace, Package, Advisory -Unique)
 $unusedEntries = Get-UnusedKnownAdvisories -KnownAdvisories $knownAdvisories -WorkspaceResults $workspaceResults.ToArray()
 
@@ -161,28 +140,26 @@ foreach ($entry in $unusedEntries) {
 }
 
 $markdown = Format-NpmAuditMarkdown `
-    -Before $before.ToArray() `
-    -Resolved $resolved `
     -Outstanding $outstanding.ToArray() `
     -Known $known.ToArray() `
     -MatchedEntries $matchedEntries.ToArray() `
     -ExpiredEntries $expiredEntries `
     -UnusedEntries $unusedEntries `
-    -FixedRoots $fixedRoots.ToArray() `
-    -Fix:$Fix
+    -FailedWorkspaces $failedWorkspaces.ToArray()
 
 $report = [pscustomobject]@{
-    ecosystem      = 'npm'
-    total          = $before.Count
-    fixed          = $resolved.Count
-    known          = $known.Count
-    outstanding    = $outstanding.Count
-    roots          = $fixedRoots
-    findings       = $outstanding
-    knownFindings  = $known
-    matchedEntries = $matchedEntries
-    expiredEntries = $expiredEntries
-    unusedEntries  = $unusedEntries
+    ecosystem        = 'npm'
+    incomplete       = ($failedWorkspaces.Count -gt 0)
+    failedWorkspaces = $failedWorkspaces
+    total            = $totalCount
+    fixable          = $fixableCount
+    known            = $known.Count
+    outstanding      = $outstanding.Count
+    findings         = $outstanding
+    knownFindings    = $known
+    matchedEntries   = $matchedEntries
+    expiredEntries   = $expiredEntries
+    unusedEntries    = $unusedEntries
 }
 
 if ($JsonOut) { $report | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $JsonOut }
@@ -191,13 +168,17 @@ if ($MarkdownOut) { $markdown | Set-Content -LiteralPath $MarkdownOut }
 if ($env:GITHUB_OUTPUT) {
     $worstSeverity = Get-NpmMaxSeverity -Findings $outstanding.ToArray()
     @(
-        "npm-total=$($before.Count)"
-        "npm-fixed=$($resolved.Count)"
+        "npm-total=$totalCount"
+        "npm-fixable=$fixableCount"
         "npm-known=$($known.Count)"
         "npm-outstanding=$($outstanding.Count)"
         "npm-max-severity=$worstSeverity"
+        "npm-incomplete=$($failedWorkspaces.Count -gt 0)"
     ) | Add-Content -LiteralPath $env:GITHUB_OUTPUT
 }
 
 Write-Host $markdown
+if ($failedWorkspaces.Count -gt 0) {
+    exit 1
+}
 exit 0

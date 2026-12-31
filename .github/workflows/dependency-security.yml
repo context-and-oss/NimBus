@@ -1,8 +1,9 @@
 # Daily third-party dependency security audit.
 #
 # Scans every NuGet package the solutions restore (top-level and transitive) and every
-# tracked npm workspace, applies the minimal version bumps that clear the advisories, and
-# opens a pull request with the result. Nothing is pushed to master.
+# tracked npm workspace, writes the findings to the job summary, and fails the run when
+# an unexempted advisory meets or exceeds the severity threshold. Dependabot opens the
+# update pull requests; this workflow is read-only.
 #
 # The build gate in Directory.Build.props (NuGetAudit) only covers packages the compiler
 # sees at restore time and only fails a build once someone triggers one; this job runs on a
@@ -16,31 +17,18 @@ on:
     - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
-      create-pull-request:
-        description: 'Open/refresh a pull request when fixes are available'
-        type: boolean
-        default: true
       fail-on:
-        description: 'Fail the run when a vulnerability at or above this severity is left unfixed'
+        description: 'Fail the run when an unexempted vulnerability at or above this severity is found'
         type: choice
         options: [none, low, moderate, high, critical]
         default: high
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
-# One audit at a time: two runs racing on the same bot branch would clobber each other.
 concurrency:
   group: dependency-security
   cancel-in-progress: false
-
-env:
-  AUDIT_BRANCH: deps/security-audit
-  # A PR opened with GITHUB_TOKEN does not trigger other workflows, so the .NET CI would
-  # not run on it. Set the DEPS_PR_TOKEN secret (a PAT or GitHub App token with
-  # contents:write + pull_requests:write) to get full CI on the generated PR.
-  GH_TOKEN: ${{ secrets.DEPS_PR_TOKEN || secrets.GITHUB_TOKEN }}
 
 jobs:
   audit:
@@ -48,8 +36,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
-          token: ${{ secrets.DEPS_PR_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
@@ -62,177 +48,87 @@ jobs:
           node-version: 22
 
       - name: Upgrade npm
-        # Node 22 ships npm 10, which silently declines fixes that npm 11 applies - proven
-        # on fast-uri in the WebApp SPA: identical lockfile and flags, npm 10 leaves 3.1.4
-        # in place while npm 11 bumps it to the patched 3.1.5. Node itself stays on 22
-        # because the SPA build targets it; only the client is upgraded.
+        # Node 22 ships npm 10, whose audit graph and fixAvailable flags diverge from npm 11 on our lockfiles; keep npm 11 so findings and remediation advice stay accurate.
         run: |
           npm install -g npm@11
           npm --version
 
       - name: Audit NuGet packages
         id: nuget
+        # Continue so npm findings are still reported even if the NuGet scan fails;
+        # the final gate step fails the job when this step's outcome is not 'success'.
+        continue-on-error: true
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # raises the GitHub Advisory API rate limit
         run: |
-          ./.github/scripts/Invoke-NuGetAudit.ps1 -Fix -JsonOut audit-nuget.json -MarkdownOut audit-nuget.md
+          ./.github/scripts/Invoke-NuGetAudit.ps1 -JsonOut audit-nuget.json -MarkdownOut audit-nuget.md
 
       - name: Audit npm packages
         id: npm
-        # Continue so completed NuGet fixes are still verified, reported, and opened as a PR;
-        # the final gate step fails the job when this step's outcome is 'failure'.
+        # Continue so NuGet findings are still reported even if the npm scan fails;
+        # the final gate step fails the job when this step's outcome is not 'success'.
         continue-on-error: true
         shell: pwsh
         run: |
-          ./.github/scripts/Invoke-NpmAudit.ps1 -Fix -JsonOut audit-npm.json -MarkdownOut audit-npm.md
-
-      - name: Discard unverified npm changes on audit failure
-        if: steps.npm.outcome == 'failure'
-        run: |
-          # If npm audit fix updated a lockfile before a subsequent audit failed, drop those
-          # npm changes before collecting fixes so completed NuGet edits stay intact.
-          git checkout -- ':(glob)**/package.json' ':(glob)**/package-lock.json'
-
-      - name: Collect the applied fixes
-        id: changes
-        run: |
-          # Recorded before the verification build, which runs `npm install` for the
-          # WebApp SPA and can touch lockfiles we did not deliberately change.
-          git diff --name-only -z > /tmp/audit-changed.txt
-          echo "Files changed by the audit:"
-          git diff --name-only
-          if [ -s /tmp/audit-changed.txt ]; then
-            echo "has-changes=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has-changes=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Verify the bumped dependencies still build
-        id: verify
-        if: steps.changes.outputs.has-changes == 'true'
-        continue-on-error: true
-        run: |
-          # Release matches the CI configuration, where TreatWarningsAsErrors is on and a
-          # dependency bump can surface a compiler error that Debug hides.
-          # Projects outside a solution (e.g. deploy/package/NimBus.Deploy.csproj) are still
-          # covered at restore level by the re-scan below, which restores every tracked project.
-          set -e
-          # Two AppHosts set AspireUseCliBundle and would otherwise race to set the bundle up
-          # during the parallel build (ASPIRE009); see the script for the version.
-          .github/scripts/setup-aspire.sh
-          for solution in $(git ls-files '*.sln' '*.slnx'); do
-            echo "::group::dotnet build $solution"
-            dotnet build "$solution" --configuration Release
-            echo "::endgroup::"
-          done
-
-      - name: Confirm the advisories are cleared
-        id: rescan
-        if: steps.changes.outputs.has-changes == 'true'
-        shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # Written to its own file so the PR keeps both halves of the story: what the fix
-          # run changed, and what is left afterwards. The re-scan is what catches transitive
-          # advisories that the top-level bump already resolved - the fix run still lists
-          # those as outstanding, because it saw the tree before the bump.
-          ./.github/scripts/Invoke-NuGetAudit.ps1 -JsonOut audit-nuget-after.json -MarkdownOut audit-nuget-after.md
-
-      - name: Restrict the commit to the audit's own changes
-        if: steps.changes.outputs.has-changes == 'true'
-        run: |
-          git add --pathspec-from-file=/tmp/audit-changed.txt --pathspec-file-nul
-          # Everything else the build produced in tracked files goes back to HEAD.
-          git checkout -- .
-          git status --short
+          ./.github/scripts/Invoke-NpmAudit.ps1 -JsonOut audit-npm.json -MarkdownOut audit-npm.md
 
       - name: Build the report
         id: report
         run: |
-          # The re-scan, when it ran, is the authority on what is still outstanding.
-          nuget_outstanding='${{ steps.rescan.outputs.nuget-outstanding || steps.nuget.outputs.nuget-outstanding }}'
+          nuget_outcome='${{ steps.nuget.outcome }}'
           npm_outcome='${{ steps.npm.outcome }}'
           {
             echo "## Summary"
             echo
-            echo "| Ecosystem | Vulnerable | Fixed here | Known | Still outstanding |"
+            echo "| Ecosystem | Vulnerable | Fix available | Known | Outstanding |"
             echo "| --- | --- | --- | --- | --- |"
-            echo "| NuGet | ${{ steps.nuget.outputs.nuget-total }} | ${{ steps.nuget.outputs.nuget-fixed }} | 0 | ${nuget_outstanding} |"
-            if [ "$npm_outcome" != "success" ] || [ ! -f audit-npm.md ]; then
+            if [ "$nuget_outcome" != "success" ]; then
+              if [ -f audit-nuget.md ] && [ -n "${{ steps.nuget.outputs.nuget-total }}" ]; then
+                echo "| NuGet | incomplete (${{ steps.nuget.outputs.nuget-total }}) | ${{ steps.nuget.outputs.nuget-fixable }} | 0 | ${{ steps.nuget.outputs.nuget-outstanding }} |"
+              else
+                echo "| NuGet | failed | - | - | - |"
+              fi
+            elif [ ! -f audit-nuget.md ]; then
+              echo "| NuGet | failed | - | - | - |"
+            else
+              echo "| NuGet | ${{ steps.nuget.outputs.nuget-total }} | ${{ steps.nuget.outputs.nuget-fixable }} | 0 | ${{ steps.nuget.outputs.nuget-outstanding }} |"
+            fi
+            if [ "$npm_outcome" != "success" ]; then
+              if [ -f audit-npm.md ] && [ -n "${{ steps.npm.outputs.npm-total }}" ]; then
+                echo "| npm | incomplete (${{ steps.npm.outputs.npm-total }}) | ${{ steps.npm.outputs.npm-fixable }} | ${{ steps.npm.outputs.npm-known }} | ${{ steps.npm.outputs.npm-outstanding }} |"
+              else
+                echo "| npm | failed | - | - | - |"
+              fi
+            elif [ ! -f audit-npm.md ]; then
               echo "| npm | failed | - | - | - |"
             else
-              echo "| npm | ${{ steps.npm.outputs.npm-total }} | ${{ steps.npm.outputs.npm-fixed }} | ${{ steps.npm.outputs.npm-known }} | ${{ steps.npm.outputs.npm-outstanding }} |"
+              echo "| npm | ${{ steps.npm.outputs.npm-total }} | ${{ steps.npm.outputs.npm-fixable }} | ${{ steps.npm.outputs.npm-known }} | ${{ steps.npm.outputs.npm-outstanding }} |"
             fi
             echo
-            if [ "${{ steps.verify.outcome }}" = "failure" ]; then
+            if [ -f audit-nuget.md ]; then
+              cat audit-nuget.md
+            else
+              echo "## NuGet"
+              echo
               echo "> [!WARNING]"
-              echo "> The Release build failed after the bumps. The changes are pushed anyway so the"
-              echo "> break is visible, but this PR needs manual work before it can merge."
-              echo
+              echo "> NuGet audit gave no valid report. Check the \`Audit NuGet packages\` step log."
             fi
-            cat audit-nuget.md
             echo
-            if [ -f audit-nuget-after.md ]; then
-              echo "<details><summary>NuGet, re-scanned after the bumps</summary>"
-              echo
-              cat audit-nuget-after.md
-              echo
-              echo "</details>"
-              echo
-            fi
-            if [ "$npm_outcome" != "success" ] || [ ! -f audit-npm.md ]; then
+            if [ -f audit-npm.md ]; then
+              cat audit-npm.md
+            else
               echo "## npm"
               echo
               echo "> [!WARNING]"
               echo "> npm audit gave no valid report. Check the \`Audit npm packages\` step log."
-            else
-              cat audit-npm.md
             fi
             echo
             echo "---"
             echo
-            echo "Generated by [\`dependency-security.yml\`](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/.github/workflows/dependency-security.yml)."
-            echo "The \`${{ env.AUDIT_BRANCH }}\` branch is rebuilt from \`master\` on every run - do not commit to it by hand."
+            echo "Generated by [\`dependency-security.yml\`](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/.github/workflows/dependency-security.yml). Dependency update pull requests are opened by Dependabot."
           } > /tmp/audit-report.md
           cat /tmp/audit-report.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Open or refresh the pull request
-        id: pr
-        if: steps.changes.outputs.has-changes == 'true' && (github.event_name == 'schedule' || inputs.create-pull-request)
-        run: |
-          set -e
-          nuget_fixed=${{ steps.nuget.outputs.nuget-fixed || 0 }}
-          npm_fixed=${{ steps.npm.outputs.npm-fixed || 0 }}
-          fixed=$(( nuget_fixed + npm_fixed ))
-          if [ "$fixed" -eq 1 ]; then noun='advisory'; else noun='advisories'; fi
-          title="chore(deps): fix ${fixed} security ${noun} in third-party packages"
-          if [ "${{ steps.npm.outcome }}" = "failure" ]; then
-            npm_summary="npm: audit gave no valid report."
-          else
-            npm_summary="npm: ${npm_fixed} fixed, ${{ steps.npm.outputs.npm-known || 0 }} known, ${{ steps.npm.outputs.npm-outstanding || 0 }} outstanding."
-          fi
-
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit \
-            --message "$title" \
-            --message "NuGet: ${nuget_fixed} fixed, ${{ steps.nuget.outputs.nuget-outstanding || 0 }} outstanding. ${npm_summary}" \
-            --message "Opened by the daily dependency security audit; the full report is in the pull request."
-
-          # The branch is bot-owned and rebuilt from master daily, so force-push is the
-          # intended update mechanism (same model Dependabot uses).
-          git push --force origin "HEAD:refs/heads/${AUDIT_BRANCH}"
-
-          number=$(gh pr list --head "$AUDIT_BRANCH" --state open --json number --jq '.[0].number // empty')
-          if [ -n "$number" ]; then
-            gh pr edit "$number" --title "$title" --body-file /tmp/audit-report.md
-            echo "Refreshed PR #${number}"
-          else
-            gh pr create --base "${{ github.event.repository.default_branch }}" \
-              --head "$AUDIT_BRANCH" --title "$title" --body-file /tmp/audit-report.md
-          fi
 
       - name: Upload the audit reports
         if: always()
@@ -241,16 +137,15 @@ jobs:
           name: dependency-audit
           path: |
             audit-nuget.json
-            audit-nuget-after.json
             audit-npm.json
           if-no-files-found: warn
 
-      - name: Fail on unfixed vulnerabilities
+      - name: Fail on unexempted vulnerabilities
         if: always()
         shell: pwsh
         env:
           GATE_THRESHOLD: ${{ inputs.fail-on || 'high' }}
-          NUGET_MAX_SEVERITY: ${{ steps.rescan.outputs.nuget-max-severity || steps.nuget.outputs.nuget-max-severity }}
+          NUGET_MAX_SEVERITY: ${{ steps.nuget.outputs.nuget-max-severity }}
           NPM_MAX_SEVERITY: ${{ steps.npm.outputs.npm-max-severity }}
           NUGET_OUTCOME: ${{ steps.nuget.outcome }}
           NPM_OUTCOME: ${{ steps.npm.outcome }}

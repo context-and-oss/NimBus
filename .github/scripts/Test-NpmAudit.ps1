@@ -278,7 +278,7 @@ Invoke-Test 'Checked-in list passes real website fixture on 2027-01-31 (all 14 m
     $unused = Get-UnusedKnownAdvisories -KnownAdvisories $checkedInKnown -WorkspaceResults @($res)
     Assert-Equal 0 $unused.Count 'Unused count'
 
-    $md = Format-NpmAuditMarkdown -Before $res.Known -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries $unused
+    $md = Format-NpmAuditMarkdown -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries $unused
     Assert-True ($md -match 'Last valid day \(UTC\)') 'Column must be named Last valid day (UTC).'
     Assert-True ($md -match 'GHSA-42h4-gpjh-8xhf') 'Markdown must include known domutils advisory ID.'
     Assert-True ($md -match 'GHSA-8hjf-fpv2-qp3w') 'Markdown must include known html-minifier-terser advisory ID.'
@@ -294,7 +294,7 @@ Invoke-Test 'Checked-in list expires all 14 entries on 2027-02-01 and turns red'
     Assert-Equal 'high' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Max severity must be high'
     Assert-Equal 14 $res.ExpiredEntries.Count 'All 14 checked-in entries must expire on 2027-02-01'
 
-    $md = Format-NpmAuditMarkdown -Before $res.Outstanding -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    $md = Format-NpmAuditMarkdown -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
     Assert-True ($md -match 'expired') 'Markdown must state that entries have expired.'
     foreach ($entry in $checkedInKnown) {
         Assert-True ($md -match [regex]::Escape($entry.Advisory)) "Markdown must list expired advisory $($entry.Advisory)."
@@ -316,7 +316,7 @@ Invoke-Test 'B1 & S2: seventh moderate domutils advisory gives high (red gate) a
     $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $res.Outstanding) -NpmOutcome 'success'
     Assert-True (-not $gate.Passed) 'Gate must fail red when seventh moderate domutils advisory appears.'
 
-    $md = Format-NpmAuditMarkdown -Before (@($res.Outstanding) + @($res.Known)) -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    $md = Format-NpmAuditMarkdown -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
     Assert-True ($md -match '### Known advisories') 'Matched known entries must still appear in report when package counts.'
     Assert-True ($md -match 'GHSA-42h4-gpjh-8xhf') 'Matched known advisory ID must appear.'
     Assert-True ($md -match '2027-01-31') 'Matched known advisory end date must appear.'
@@ -336,7 +336,7 @@ Invoke-Test 'B1 & S2: ninth moderate html-minifier-terser advisory gives high (r
     $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $res.Outstanding) -NpmOutcome 'success'
     Assert-True (-not $gate.Passed) 'Gate must fail red when ninth moderate html-minifier-terser advisory appears.'
 
-    $md = Format-NpmAuditMarkdown -Before (@($res.Outstanding) + @($res.Known)) -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    $md = Format-NpmAuditMarkdown -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
     Assert-True ($md -match '### Known advisories') 'Matched known entries must still appear in report when package counts.'
     Assert-True ($md -match 'GHSA-8hjf-fpv2-qp3w') 'Matched known html-minifier-terser advisory ID must appear.'
     Assert-True ($md -match '2027-01-31') 'Matched known advisory end date must appear.'
@@ -358,7 +358,7 @@ Invoke-Test 'B1 & S2: unlisted advisories on both domutils and html-minifier-ter
     $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $res.Outstanding) -NpmOutcome 'success'
     Assert-True (-not $gate.Passed) 'Gate must fail red when unlisted advisories appear on both packages.'
 
-    $md = Format-NpmAuditMarkdown -Before $res.Outstanding -Resolved @() -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    $md = Format-NpmAuditMarkdown -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
     Assert-True ($md -match '### Known advisories') 'Known advisories table must still appear when zero findings are known.'
     Assert-True ($md -match '2027-01-31') 'Matched known advisory end date must appear.'
     foreach ($entry in $checkedInKnown) {
@@ -602,7 +602,7 @@ Invoke-Test 'Unused entry reported after valid audit report' {
     $unused = Get-UnusedKnownAdvisories -KnownAdvisories $known -WorkspaceResults @($res)
     Assert-Equal 1 $unused.Count 'Expected 1 unused entry'
 
-    $md = Format-NpmAuditMarkdown -Before @() -Resolved @() -Outstanding @() -Known @() -MatchedEntries @() -ExpiredEntries @() -UnusedEntries $unused
+    $md = Format-NpmAuditMarkdown -Outstanding @() -Known @() -MatchedEntries @() -ExpiredEntries @() -UnusedEntries $unused
     Assert-True ($md -match 'remove this entry') 'Markdown must tell user to remove this entry'
     Assert-True ($md -match 'GHSA-42h4-gpjh-8xhf') 'Markdown must name the unused advisory'
 }
@@ -704,6 +704,167 @@ foreach ($badDate in @('2027-02-30', '2027-13-01', '2027-1-31', 'not-a-date', '2
 Invoke-Test 'Valid empty list [] is allowed' {
     $list = ConvertFrom-KnownNpmAdvisoriesJson -Json '[]'
     Assert-Equal 0 $list.Count 'Empty list should parse as 0 entries'
+}
+
+# ---------------------------------------------------------------------------
+# 6. Report-only behavior: fixable findings (high = red, moderate = green + listed)
+# ---------------------------------------------------------------------------
+
+Invoke-Test 'Report-only: serious (high) npm advisory with a fix fails gate (red) and lists installed from and to' {
+    $lockJson = '{"lockfileVersion":3,"packages":{"node_modules/fast-pkg":{"version":"3.1.4"},"node_modules/other-fix":{"version":"1.2.0"}}}'
+    $lockVersions = ConvertFrom-NpmLockfileVersionsJson -Json $lockJson
+
+    $report = New-AuditReport @{
+        'fast-pkg' = @{
+            name = 'fast-pkg'; severity = 'high'; isDirect = $true; range = '<3.1.5'
+            nodes = @('node_modules/fast-pkg')
+            fixAvailable = $true
+            via = @(New-AdvisoryObject -Package 'fast-pkg' -GhsaId 'GHSA-aaaa-bbbb-cccc' -Severity 'high' -Title 'High fixable issue')
+        }
+        'other-fix' = @{
+            name = 'other-fix'; severity = 'high'; isDirect = $true; range = '<1.2.1'
+            nodes = @('node_modules/other-fix')
+            fixAvailable = @{ name = 'other-fix'; version = '1.2.1'; isSemVerMajor = $false }
+            via = @(New-AdvisoryObject -Package 'other-fix' -GhsaId 'GHSA-dddd-eeee-ffff' -Severity 'high' -Title 'Second high fixable issue')
+        }
+    }
+
+    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'src/NimBus.WebApp/ClientApp' -KnownAdvisories @() -TodayUtc $beforeEnd -LockfileVersions $lockVersions
+    Assert-Equal 2 $res.Outstanding.Count 'Both fixable findings must count as outstanding'
+    Assert-Equal 'high' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Max severity must be high'
+
+    $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $res.Outstanding)
+    Assert-True (-not $gate.Passed) 'High npm advisory with a fix must fail the gate until merged.'
+
+    $md = Format-NpmAuditMarkdown -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    Assert-True ($md -match '### Fix available') 'Markdown must have a Fix available section.'
+    Assert-True ($md -match 'fast-pkg' -and $md -match '3\.1\.4' -and $md -match 'fix available') 'Boolean fixAvailable must show package, installed version, and fix available.'
+    Assert-True ($md -match 'other-fix' -and $md -match '1\.2\.0' -and $md -match '1\.2\.1') 'Object fixAvailable must show package, installed from, and patched to.'
+}
+
+Invoke-Test 'Report-only: moderate npm advisory with a fix stays green and is listed with package, from, and to' {
+    $lockJson = '{"lockfileVersion":3,"packages":{"node_modules/glob":{"version":"15.0.3"},"node_modules/rimraf":{"version":"6.1.4"}}}'
+    $lockVersions = ConvertFrom-NpmLockfileVersionsJson -Json $lockJson
+
+    $report = New-AuditReport @{
+        'glob' = @{
+            name = 'glob'; severity = 'moderate'; isDirect = $false; range = '9.2.0 - 15.0.13'
+            nodes = @('node_modules/glob')
+            fixAvailable = $true
+            via = @(New-AdvisoryObject -Package 'glob' -GhsaId 'GHSA-ph72-6qx5-m2gq' -Severity 'moderate' -Title 'Glob issue')
+        }
+        'rimraf' = @{
+            name = 'rimraf'; severity = 'moderate'; isDirect = $true; range = '6.0.0 - 6.1.4'
+            nodes = @('node_modules/rimraf')
+            fixAvailable = @{ name = 'rimraf'; version = '6.1.5'; isSemVerMajor = $false }
+            via = @('glob')
+        }
+    }
+
+    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'src/NimBus.WebApp/ClientApp' -KnownAdvisories @() -TodayUtc $beforeEnd -LockfileVersions $lockVersions
+    Assert-Equal 2 $res.Outstanding.Count 'Both moderate fixable findings count as outstanding'
+    Assert-Equal 'moderate' (Get-NpmMaxSeverity -Findings $res.Outstanding) 'Max severity is moderate'
+
+    $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $res.Outstanding)
+    Assert-True $gate.Passed 'Moderate fixable npm advisory must pass the high gate.'
+
+    $md = Format-NpmAuditMarkdown -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    Assert-True ($md -match '### Fix available') 'Markdown must have a Fix available section.'
+    Assert-True ($md -match 'glob' -and $md -match '15\.0\.3' -and $md -match '9\.2\.0 - 15\.0\.13' -and $md -match 'fix available') 'glob row must show installed version, vulnerable range, and fix available.'
+    Assert-True ($md -match 'rimraf' -and $md -match '6\.1\.4' -and $md -match '6\.1\.5') 'rimraf row must show installed version and patched version.'
+    Assert-True ($md -notmatch '\[\]\(\)') 'Transitive findings without direct advisory objects must render - rather than empty markdown links.'
+    Assert-True ($md -notmatch '### Needs a human') 'Non-breaking fixable-only findings must not render Needs a human.'
+
+    $realLock = Import-NpmLockfileVersions -Path (Join-Path $repoRoot 'src' 'NimBus.WebApp' 'ClientApp' 'package-lock.json')
+    Assert-True ($realLock -is [System.Collections.Generic.IDictionary[string, string]]) 'Import-NpmLockfileVersions must return a dictionary without unrolling.'
+    Assert-True ($realLock.Count -gt 0) 'Real ClientApp package-lock.json must contain package versions.'
+}
+
+Invoke-Test 'Report-only: breaking major npm fix appears under Needs a human with installed version' {
+    $lockJson = '{"lockfileVersion":3,"packages":{"node_modules/major-pkg":{"version":"6.2.0"}}}'
+    $lockVersions = ConvertFrom-NpmLockfileVersionsJson -Json $lockJson
+
+    $report = New-AuditReport @{
+        'major-pkg' = @{
+            name = 'major-pkg'; severity = 'high'; isDirect = $true; range = '<7.0.0'
+            nodes = @('node_modules/major-pkg')
+            fixAvailable = @{ name = 'major-pkg'; version = '7.0.1'; isSemVerMajor = $true }
+            via = @(New-AdvisoryObject -Package 'major-pkg' -GhsaId 'GHSA-1234-5678-9abc' -Severity 'high' -Title 'Breaking fix issue')
+        }
+    }
+
+    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'website' -KnownAdvisories @() -TodayUtc $beforeEnd -LockfileVersions $lockVersions
+    Assert-Equal 1 $res.Outstanding.Count 'Breaking fix finding counts as outstanding'
+    $gate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $res.Outstanding)
+    Assert-True (-not $gate.Passed) 'High breaking fix advisory must fail gate.'
+
+    $md = Format-NpmAuditMarkdown -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @()
+    Assert-True ($md -match '### Needs a human') 'Breaking major fix must appear under Needs a human.'
+    Assert-True ($md -notmatch '### Fix available') 'Breaking major fix must not appear under Fix available.'
+    Assert-True ($md -match '6\.2\.0' -and $md -match '7\.0\.1 \(breaking\)') 'Breaking fix row must show installed version and breaking target.'
+}
+
+Invoke-Test 'Report-only: known passes gate (green), expired fails gate (red), invalid report fails gate (red)' {
+    $knownRes = Resolve-NpmAuditFindings -Report $websiteFixture -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $beforeEnd
+    $knownGate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $knownRes.Outstanding)
+    Assert-True $knownGate.Passed 'Known advisories before expiry must pass gate (green).'
+
+    $expiredRes = Resolve-NpmAuditFindings -Report $websiteFixture -Workspace 'website' -KnownAdvisories $checkedInKnown -TodayUtc $afterEnd
+    $expiredGate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity (Get-NpmMaxSeverity -Findings $expiredRes.Outstanding)
+    Assert-True (-not $expiredGate.Passed) 'Expired advisories must fail gate (red).'
+
+    $invalidGate = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity 'none' -NuGetOutcome 'success' -NpmOutcome 'failure'
+    Assert-True (-not $invalidGate.Passed) 'Invalid audit report outcome must fail gate (red).'
+}
+
+Invoke-Test 'Contradictory npm metadata severity totals are rejected' {
+    $sumMismatch = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"info":0,"low":0,"moderate":0,"high":1,"critical":0,"total":0}}}'
+    Assert-Throws {
+        ConvertFrom-NpmAuditOutput -Stdout $sumMismatch -Stderr '' -Workspace 'website'
+    } 'website'
+
+    $sevMismatch = '{"auditReportVersion":2,"vulnerabilities":{"pkg":{"name":"pkg","severity":"high","isDirect":true,"range":"*","fixAvailable":false,"via":[]}},"metadata":{"vulnerabilities":{"info":0,"low":0,"moderate":1,"high":0,"critical":0,"total":1}}}'
+    Assert-Throws {
+        ConvertFrom-NpmAuditOutput -Stdout $sevMismatch -Stderr '' -Workspace 'website'
+    } 'website'
+
+    $negativeBucket = '{"auditReportVersion":2,"vulnerabilities":{},"metadata":{"vulnerabilities":{"info":0,"low":-1,"moderate":1,"high":0,"critical":0,"total":0}}}'
+    Assert-Throws {
+        ConvertFrom-NpmAuditOutput -Stdout $negativeBucket -Stderr '' -Workspace 'website'
+    } 'website'
+}
+
+Invoke-Test 'Gate fails red when a step reports success without a valid severity output' {
+    $gMissingNuget = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity '' -NpmMaxSeverity 'none' -NuGetOutcome 'success' -NpmOutcome 'success'
+    Assert-True (-not $gMissingNuget.Passed) 'Missing NuGet severity with success outcome must fail red.'
+    Assert-True ($gMissingNuget.Message -match 'NuGet') 'Error must name NuGet.'
+
+    $gMissingNpm = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'none' -NpmMaxSeverity '' -NuGetOutcome 'success' -NpmOutcome 'success'
+    Assert-True (-not $gMissingNpm.Passed) 'Missing npm severity with success outcome must fail red.'
+    Assert-True ($gMissingNpm.Message -match 'npm') 'Error must name npm.'
+
+    $gMissingEvenAtNone = Test-DependencyAuditGate -Threshold 'none' -NuGetMaxSeverity '' -NpmMaxSeverity 'none' -NuGetOutcome 'success' -NpmOutcome 'success'
+    Assert-True (-not $gMissingEvenAtNone.Passed) 'Missing severity output must fail red even when threshold is none.'
+
+    $gBogus = Test-DependencyAuditGate -Threshold 'high' -NuGetMaxSeverity 'bogus' -NpmMaxSeverity 'none' -NuGetOutcome 'success' -NpmOutcome 'success'
+    Assert-True (-not $gBogus.Passed) 'Unrecognized severity output with success outcome must fail red.'
+}
+
+Invoke-Test 'Partial npm failure keeps findings from working workspaces and marks report incomplete' {
+    $report = New-AuditReport @{
+        'crit-pkg' = @{
+            name = 'crit-pkg'; severity = 'critical'; isDirect = $true; range = '<1.0.0'
+            nodes = @('node_modules/crit-pkg'); fixAvailable = $false
+            via = @(New-AdvisoryObject -Package 'crit-pkg' -GhsaId 'GHSA-1111-aaaa-bbbb' -Severity 'critical' -Title 'Critical issue')
+        }
+    }
+    $res = Resolve-NpmAuditFindings -Report $report -Workspace 'src/NimBus.WebApp/ClientApp' -KnownAdvisories @() -TodayUtc $beforeEnd
+    $failed = @([pscustomobject]@{ Workspace = 'website'; Error = 'npm audit failed for website' })
+
+    $md = Format-NpmAuditMarkdown -Outstanding $res.Outstanding -Known $res.Known -MatchedEntries $res.MatchedEntries -ExpiredEntries $res.ExpiredEntries -UnusedEntries @() -FailedWorkspaces $failed
+    Assert-True ($md -match 'incomplete') 'Markdown must mark the npm report incomplete.'
+    Assert-True ($md -match 'website') 'Markdown must name the failed workspace.'
+    Assert-True ($md -match 'crit-pkg') 'Markdown must still list findings from workspaces that succeeded.'
 }
 
 Write-Host ''

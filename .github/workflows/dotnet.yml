@@ -46,7 +46,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
-    - name: Dependency audit script tests
+    - name: NuGet audit script tests
+      shell: pwsh
+      run: ./.github/scripts/Test-NuGetAudit.ps1
+    - name: npm audit script tests
       shell: pwsh
       run: ./.github/scripts/Test-NpmAudit.ps1
     - name: Setup Node.js
