@@ -173,7 +173,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
     }
 
     private async Task<int> CountAsync(IQueryable<EventDbo> query) =>
-        (await CosmosExceptionTranslation.TranslateTransientAsync(() => query.CountAsync(), _logger)).Resource;
+        (await CosmosExceptionTranslation.TranslateTransientAsync(() => query.CountAsync(), CancellationToken.None, _logger)).Resource;
 
     // Whole-second string predicates, exact on Cosmos: a value's seconds field differs from the
     // whole-second bound's except in the bound's own second, and only there does string order
