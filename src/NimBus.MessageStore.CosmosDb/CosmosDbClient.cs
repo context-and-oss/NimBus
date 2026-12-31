@@ -209,6 +209,7 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
             // Shared containers keep TTL disabled at container level.
             return await CosmosExceptionTranslation.TranslateTransientAsync(
                 () => db.CreateContainerIfNotExistsAsync(containerId, partitionKeyPath),
+                CancellationToken.None,
                 _logger);
         }
 
@@ -218,6 +219,7 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
         };
         return await CosmosExceptionTranslation.TranslateTransientAsync(
             () => db.CreateContainerIfNotExistsAsync(properties),
+            CancellationToken.None,
             _logger);
     }
 
