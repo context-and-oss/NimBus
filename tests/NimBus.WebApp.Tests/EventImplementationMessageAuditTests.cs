@@ -155,6 +155,18 @@ public sealed class EventImplementationMessageAuditTests
     }
 
     [TestMethod]
+    public async Task Caller_without_read_access_gets_not_found_for_comment_matching_missing_event()
+    {
+        var store = await StoreWithHistoryAsync();
+        var sut = CreateSut(store, RoleAuthorizationService.SiteWide(AccessRole.None));
+
+        var post = await sut.PostMessageAuditAsync(new MessageAudit { Comment = "x" }, EventId);
+
+        Assert.IsInstanceOfType<NotFoundResult>(post);
+        Assert.IsFalse((await store.GetMessageAudits(EventId)).Any());
+    }
+
+    [TestMethod]
     public void Event_implementation_defaults_to_the_system_clock()
     {
         // Constructing without a TimeProvider must not throw; the default is TimeProvider.System.

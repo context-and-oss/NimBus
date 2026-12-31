@@ -66,3 +66,9 @@ screen that person's permissions everywhere.
 - A token in a bookmark is a long-lived credential. Mitigations: one token per wall, expiry by
   default, revocation within 30 seconds (2 minutes during a store outage), audit of every change,
   and a read-only scope.
+
+## Update — 2026-12-29
+
+The Monitor overview board and read-only dashboard tokens described in this ADR were released in `v4.11.0`.
+
+As of 2026-12-29, `NimBus.MessageStore.Abstractions` defines 8 separate optional store interfaces outside `INimBusMessageStore`: `IHeartbeatHistoryStore` and `ISubscriptionNotificationStore` (present before this ADR), `IMonitorMetricsStore` and `IDashboardTokenStore` (introduced here), plus `IOperatorOperationStore`, `IAlertRuleStore`, `IAlertSignalStore`, and `IApprovalRequestStore`. All 8 are implemented by the Cosmos DB, SQL Server, and in-memory stores. The interfaces remain separate.

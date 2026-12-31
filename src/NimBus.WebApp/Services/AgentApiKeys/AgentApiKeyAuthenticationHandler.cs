@@ -45,9 +45,12 @@ public sealed partial class AgentApiKeyAuthenticationHandler : AuthenticationHan
         if (!AgentApiKeyFormat.TryParse(presented, out var keyId, out var secret))
             return Refuse("malformed", keyId: null, anomalyReason: AgentApiAnomalyReasons.MalformedKey);
 
-        var settings = await _keys.GetAsync().ConfigureAwait(false);
+        var (settings, readAt) = await AgentApiKeyProvider.ReadSnapshotAsync(_keys).ConfigureAwait(false);
+        var now = _time.GetUtcNow();
         if (settings is null)
             return Refuse("key store unavailable", keyId);
+        if (readAt is not { } lastRead || now - lastRead > McpAgentKeyDefaults.StalenessBound)
+            return Refuse("key list is stale", keyId);
 
         // A key issued for MCP is refused like an unknown key: it opens /mcp only.
         var key = settings.Keys.FirstOrDefault(k => string.Equals(k.KeyId, keyId, StringComparison.Ordinal));
@@ -57,7 +60,7 @@ public sealed partial class AgentApiKeyAuthenticationHandler : AuthenticationHan
             return Refuse("unknown key", key.KeyId, agentId: key.AgentId, anomalyReason: AgentApiAnomalyReasons.UnknownKey);
         if (key.RevokedAtUtc is not null)
             return Refuse("revoked", key.KeyId, agentId: key.AgentId, anomalyReason: AgentApiAnomalyReasons.RevokedKey);
-        if (key.ExpiresAtUtc is { } expires && _time.GetUtcNow().UtcDateTime >= expires)
+        if (key.ExpiresAtUtc is { } expires && now.UtcDateTime >= expires)
             return Refuse("expired", key.KeyId, agentId: key.AgentId, anomalyReason: AgentApiAnomalyReasons.ExpiredKey);
 
         var principalName = "agent:" + key.AgentId;

@@ -241,9 +241,12 @@ Every resubmit, skip and resubmit with changes over MCP is an operation, stored 
 `/id`, item TTL on), or the in-memory store. Operations are kept for 30 days.
 
 - **The same idempotency key never runs twice.** The operation id is derived from the caller and
-  the key. Retrying with the same key returns the existing operation (`replayed: true`) and sends
-  nothing, even after the action token expired or the message changed. A key used for a resubmit
-  cannot be reused for a skip.
+  the key. Retrying a single-message command with the same key and matching arguments (action,
+  client, reason, and target when the token is still valid) returns the existing operation
+  (`replayed: true`) and sends nothing, even after the action token expired or the message changed,
+  as long as the caller still has read access to the endpoint. Reusing a key with different
+  arguments is refused with `[InvalidArgument]`, and a key used for a resubmit cannot be reused for
+  a skip.
 - **The outcome comes from the Resolver.** The command is published with the operation id as its
   Service Bus message id. When the Resolver has stored that message the operation is `Dispatched`,
   and the endpoint's response, whose `ParentMessageId` names it, makes it `Succeeded`
@@ -315,11 +318,14 @@ filed and resubmit them after the fix:
   a repeat changes nothing, not even the report time.
 - **Resubmit by ticket.** `nimbus_prepare_action` with `ticketId` (resubmit only) previews up to 50
   of the messages reported under it that are still failed, and `nimbus_resubmit_message` runs each as
-  its own journaled operation, keyed by the idempotency key and the event id. Stale members are
-  skipped; a workload's budget and cap apply per member. The preview's `remainingFailed` counts the
-  failed messages it leaves: prepare and resubmit again until it is 0. One preview inspects at most
-  the newest 500 reports under the ticket; past that, `remainingComplete` is false and the count is a
-  lower bound.
+  its own journaled operation, keyed by the idempotency key and the event id. Unlike a single-message
+  retry, retrying a batch requires a valid batch action token (an expired batch token answers
+  `[StaleMessage]`; poll `nimbus_get_operation` for earlier member operation ids instead). Stale
+  members and per-member argument conflicts (`InvalidArgument`) stop only that member and are
+  returned in `items` so earlier sent members are never lost; a workload's budget and cap apply per
+  member. The preview's `remainingFailed` counts the failed messages it leaves: prepare and resubmit
+  again until it is 0. One preview inspects at most the newest 500 reports under the ticket; past
+  that, `remainingComplete` is false and the count is a lower bound.
 - **Stack traces.** With `includeStackTrace`, `nimbus_get_failure_evidence` returns the scrubbed
   trace when the adapter stores one and an Owner allows it (see
   [Integration Intelligence](integration-intelligence.md)).
@@ -331,7 +337,10 @@ may mark messages reported** switch is on.
 
 Four read-only tools let an agent inspect how NimBus is configured without changing anything. All
 four require `nimbus.observe`, count against the normal MCP request limit, and write no audit row
-on success (refusals are audited as `McpAccessRefused`).
+on success (role and capability refusals are audited as `McpAccessRefused`; for
+`nimbus_get_endpoint_configuration` and `nimbus_list_access`, missing, hidden, unlisted, or
+unreadable endpoints answer `[EndpointNotFound]` without a refusal audit row, whereas
+`nimbus_get_topology_drift` checks site Owner first).
 
 - **`nimbus_get_endpoint_configuration`** returns one endpoint's ownership block (matching
   `nimbus_get_endpoint`, including `ownershipVersion`), heartbeat status, alert rules (definitions
@@ -343,7 +352,9 @@ on success (refusals are audited as `McpAccessRefused`).
   `owners`, `piiReaders`) when `endpointId` is omitted, or one endpoint's lists together with the
   `effectiveSiteGrants` that apply to it. Entries starting with `agent:` are flagged `isAgent: true`,
   and display labels are bounded to 100 characters and marked untrusted data. Requires a delegated
-  token and site Owner (for site access) or endpoint Owner / site Owner (for one endpoint).
+  token and site Owner (for site access) or endpoint Owner / site Owner (for one endpoint); an
+  endpoint the caller cannot read, or one that is hidden or unlisted (such as a demo endpoint
+  outside its showcase environment), answers `[EndpointNotFound]` like a missing one.
 - **`nimbus_get_platform_settings`** returns a read-only summary of heartbeat settings, audit
   logging settings (disabled, configurable and always-recorded types), MCP access settings (omitting
   the approval notification webhook URL), agent API keys (counts, active/revoked/expired breakdown,
@@ -470,9 +481,12 @@ An agent classifies a failure with its own model:
    `supersede` is true.
 
 A recording is advisory and changes no message. It counts against the request limit, not the
-change limit. The rationale is scrubbed like error text and is returned to other agents as untrusted
-data. Every recording is audited as `FailureClassified` with the provider `Agent` and the client
-application.
+change limit. The rationale is scrubbed by replacing the parser's normalized marked values literally
+(trailing decimal zeros and alternate exponent spellings are not matched verbatim) and then
+surviving complete written ISO and `/Date(...)/` date strings (including forms with both slashes
+escaped as `\/`; a failed second read adds nothing), plus credential-shaped values, and is returned
+to other agents as untrusted data. Every recording is audited as `FailureClassified` with the
+provider `Agent` and the client application.
 
 The evidence carries a redacted payload only when an Owner turns on **Settings → Failure
 intelligence → Agents may see redacted payloads** (off by default). Values not marked sensitive in
@@ -552,9 +566,12 @@ A message has one pending request at a time. The refusal for a pending request n
 client that filed it, and `yours` says whether that was you: adopt your own, leave another's alone.
 
 **Free text is untrusted.** The summary, the reasons and the evidence values are plain text,
-bounded, and scrubbed like a classification rationale: the message's sensitive values and
-credential-shaped values are replaced, and a text with control characters or a stack trace is
-refused. They are shown only to people who hold Contributor on the endpoint.
+bounded, and scrubbed like a classification rationale: the parser's normalized marked values
+literally (trailing decimal zeros and alternate exponent spellings are not matched verbatim) and
+then surviving complete written ISO and `/Date(...)/` date strings (including forms with both
+slashes escaped as `\/`; a failed second read adds nothing), plus credential-shaped values, are
+replaced, and a text with control characters or a stack trace is refused. They are shown only to
+people who hold Contributor on the endpoint.
 
 **Who may file.** A workload needs the `Nimbus.Workload.RequestApproval` app role and the Owner's
 **Workloads may request approvals** switch in **Settings → MCP access**, which is off by default
@@ -746,8 +763,9 @@ MCP key never works there.
 - **Rotate** a key in Settings → Agent keys before it expires: the successor keeps the agent, use
   and grant, and both work until you revoke the old one. A key that expires within 14 days is marked
   **Expires soon**, and `nimbus_get_capabilities` returns `caller.credentialExpiresAtUtc`.
-- **Revocation** applies at once on the instance that saved it and within 30 seconds elsewhere. An
-  instance that has not read the key list for 5 minutes refuses every MCP key.
+- **Revocation** applies at once on the instance that saved it and within 30 seconds elsewhere
+  (at most 5 minutes when the store cannot be read). An instance that has not read the key list
+  for 5 minutes refuses every MCP key.
 
 ## Connect a client
 

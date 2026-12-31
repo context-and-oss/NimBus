@@ -191,7 +191,11 @@ public sealed record OperatorCommandTarget(
 /// <summary>The result of finding a target.</summary>
 /// <param name="Status"><see cref="OperatorCommandStatus.Accepted"/> when found.</param>
 /// <param name="Target">The target, when found.</param>
-public sealed record OperatorTargetLookup(OperatorCommandStatus Status, OperatorCommandTarget? Target = null);
+public sealed record OperatorTargetLookup(OperatorCommandStatus Status, OperatorCommandTarget? Target = null)
+{
+    /// <summary>Endpoint id carried for denial auditing when <see cref="Status"/> is <see cref="OperatorCommandStatus.Forbidden"/> without a target.</summary>
+    internal string? DeniedEndpointId { get; init; }
+}
 
 /// <summary>The result of an operator command.</summary>
 /// <param name="Status">What happened.</param>

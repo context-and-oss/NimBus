@@ -3,6 +3,7 @@ using NimBus.Core.Messages;
 using NimBus.Core.Messages.PII;
 using NimBus.MessageStore;
 using NimBus.MessageStore.Abstractions;
+using NimBus.Shared;
 
 namespace NimBus.Extensions.IntegrationIntelligence.Evidence;
 
@@ -72,7 +73,7 @@ public sealed class FailureEvidenceBuilder
             ? await _messages.GetEventHistory(eventId).ConfigureAwait(false) : [];
         var (source, originating) = Senders(target, current, history);
         input = input with { SourceEndpoint = source, OriginatingEndpoint = originating };
-        var priorFailures = history
+        var priorRows = history
             .Where(row => string.Equals(row.EndpointId, target.EndpointId, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(row.SessionId, target.SessionId, StringComparison.Ordinal)
                 && row.MessageId != target.MessageId
@@ -82,16 +83,16 @@ public sealed class FailureEvidenceBuilder
                     || !string.IsNullOrWhiteSpace(row.DeadLetterErrorDescription)))
             .OrderBy(row => row.EnqueuedTimeUtc)
             .ThenBy(row => row.MessageId, StringComparer.Ordinal)
-            .Select((row, index) => new FailureHistoryItem(
+            .Select((row, index) => (Row: row, Item: new FailureHistoryItem(
                 index + 1,
                 row.MessageType.ToString(),
                 row.MessageContent?.ErrorContent?.ErrorType,
                 ScrubSourceText(row, row.MessageContent?.ErrorContent?.ErrorText, 500),
-                row.EnqueuedTimeUtc))
+                row.EnqueuedTimeUtc)))
             .TakeLast(Math.Max(0, _options.MaximumHistoryItems))
             .ToArray();
 
-        input = input with { RecentHistory = priorFailures };
+        input = input with { RecentHistory = priorRows.Select(p => p.Item).ToArray() };
         if (_options.IncludeStackTrace)
             input = input with { StackTrace = ScrubStackTrace(target, error?.ExceptionStackTrace) };
         if (_options.IncludeEventPayload && _redactor is not null)
@@ -107,8 +108,14 @@ public sealed class FailureEvidenceBuilder
             }
         }
 
-        return Bound(input);
+        input = Bound(input);
+        var dates = CollectDates(target);
+        var historyRows = priorRows.ToDictionary(p => p.Item.Attempt, p => p.Row);
+        return input with { Exception = input.Exception with { Message = WrittenDateScrubber.Scrub(input.Exception.Message, dates) }, DeadLetterReason = WrittenDateScrubber.Scrub(input.DeadLetterReason, dates), StackTrace = WrittenDateScrubber.Scrub(input.StackTrace, dates), RecentHistory = [.. input.RecentHistory.Select(h => h with { ErrorMessage = WrittenDateScrubber.Scrub(h.ErrorMessage, CollectDates(historyRows[h.Attempt])) })] };
     }
+
+    private IReadOnlyList<string> CollectDates(MessageEntity row)
+        => row.MessageContent?.EventContent?.EventJson is { Length: > 0 } p && _masker.TryCollectSensitiveValues(row.EventTypeId, p, out var v) ? WrittenDateScrubber.Collect(p, v) : [];
 
     private string? ScrubSourceText(MessageEntity row, string? text, int? maximumLength = null)
     {
@@ -158,7 +165,7 @@ public sealed class FailureEvidenceBuilder
         var scrubbed = text;
         foreach (var value in values.Where(value => !string.IsNullOrWhiteSpace(value)).OrderByDescending(value => value.Length))
             scrubbed = scrubbed.Replace(value, EventJsonMasker.DefaultRedactToken, StringComparison.Ordinal);
-        return IntelligenceDataRedactor.ScrubText(scrubbed, maximumLength);
+        return WrittenDateScrubber.Scrub(IntelligenceDataRedactor.ScrubText(scrubbed, maximumLength), WrittenDateScrubber.Collect(payload, values));
     }
 
     /// <summary>

@@ -190,6 +190,7 @@ internal sealed class TransientTranslatingCosmosClientAdapter : ICosmosClientAda
     public Task<ConsistencyLevel?> GetAccountConsistencyLevelAsync(CancellationToken cancellationToken) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.GetAccountConsistencyLevelAsync(cancellationToken),
+            cancellationToken,
             _logger);
 }
 
@@ -219,6 +220,7 @@ internal sealed class TransientTranslatingCosmosDatabaseAdapter : ICosmosDatabas
     {
         var container = await CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.CreateContainerIfNotExistsAsync(id, partitionKeyPath),
+            CancellationToken.None,
             _logger);
         return new TransientTranslatingCosmosContainerAdapter(container, _logger);
     }
@@ -230,6 +232,7 @@ internal sealed class TransientTranslatingCosmosDatabaseAdapter : ICosmosDatabas
     {
         var container = await CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.CreateContainerIfNotExistsAsync(id, partitionKeyPath, cancellationToken),
+            cancellationToken,
             _logger);
         return new TransientTranslatingCosmosContainerAdapter(container, _logger);
     }
@@ -243,6 +246,7 @@ internal sealed class TransientTranslatingCosmosDatabaseAdapter : ICosmosDatabas
     {
         var container = await CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.CreateContainerIfNotExistsAsync(containerProperties, cancellationToken),
+            cancellationToken,
             _logger);
         return new TransientTranslatingCosmosContainerAdapter(container, _logger);
     }
@@ -302,6 +306,7 @@ internal sealed class TransientTranslatingCosmosContainerAdapter : ICosmosContai
         PartitionKey partitionKey = default) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.CreateItemAsync(item, partitionKey),
+            CancellationToken.None,
             _logger);
 
     public Task<ItemResponse<T>> CreateItemAsync<T>(
@@ -310,6 +315,7 @@ internal sealed class TransientTranslatingCosmosContainerAdapter : ICosmosContai
         CancellationToken cancellationToken) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.CreateItemAsync(item, partitionKey, cancellationToken),
+            cancellationToken,
             _logger);
 
     public Task<ItemResponse<T>> UpsertItemAsync<T>(
@@ -318,11 +324,14 @@ internal sealed class TransientTranslatingCosmosContainerAdapter : ICosmosContai
         ItemRequestOptions? requestOptions = null) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.UpsertItemAsync(item, partitionKey, requestOptions),
+            CancellationToken.None,
             _logger);
 
     public Task<ItemResponse<T>> ReplaceItemAsync<T>(T item, string id, PartitionKey partitionKey, ItemRequestOptions requestOptions) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
-            () => _inner.ReplaceItemAsync(item, id, partitionKey, requestOptions), _logger);
+            () => _inner.ReplaceItemAsync(item, id, partitionKey, requestOptions),
+            CancellationToken.None,
+            _logger);
 
     /// <inheritdoc />
     public Task<ItemResponse<T>> DeleteItemAsync<T>(
@@ -330,6 +339,7 @@ internal sealed class TransientTranslatingCosmosContainerAdapter : ICosmosContai
         PartitionKey partitionKey) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.DeleteItemAsync<T>(id, partitionKey),
+            CancellationToken.None,
             _logger);
 
     public Task<ItemResponse<T>> DeleteItemAsync<T>(
@@ -338,6 +348,7 @@ internal sealed class TransientTranslatingCosmosContainerAdapter : ICosmosContai
         CancellationToken cancellationToken) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.DeleteItemAsync<T>(id, partitionKey, cancellationToken),
+            cancellationToken,
             _logger);
 
     public Task<ItemResponse<T>> DeleteItemAsync<T>(
@@ -347,6 +358,7 @@ internal sealed class TransientTranslatingCosmosContainerAdapter : ICosmosContai
         CancellationToken cancellationToken) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.DeleteItemAsync<T>(id, partitionKey, requestOptions, cancellationToken),
+            cancellationToken,
             _logger);
 
     /// <inheritdoc />
@@ -355,6 +367,7 @@ internal sealed class TransientTranslatingCosmosContainerAdapter : ICosmosContai
         PartitionKey partitionKey) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.ReadItemAsync<T>(id, partitionKey),
+            CancellationToken.None,
             _logger);
 
     public Task<ItemResponse<T>> ReadItemAsync<T>(
@@ -364,6 +377,7 @@ internal sealed class TransientTranslatingCosmosContainerAdapter : ICosmosContai
         CancellationToken cancellationToken) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.ReadItemAsync<T>(id, partitionKey, requestOptions, cancellationToken),
+            cancellationToken,
             _logger);
 
     public Task<ItemResponse<T>> ReadItemAsync<T>(
@@ -372,6 +386,7 @@ internal sealed class TransientTranslatingCosmosContainerAdapter : ICosmosContai
         ItemRequestOptions requestOptions) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.ReadItemAsync<T>(id, partitionKey, requestOptions),
+            CancellationToken.None,
             _logger);
 
     public Task<ItemResponse<T>> PatchItemAsync<T>(
@@ -380,17 +395,20 @@ internal sealed class TransientTranslatingCosmosContainerAdapter : ICosmosContai
         IReadOnlyList<PatchOperation> patchOperations) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.PatchItemAsync<T>(id, partitionKey, patchOperations),
+            CancellationToken.None,
             _logger);
 
     public Task<ContainerResponse> DeleteContainerAsync() =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             _inner.DeleteContainerAsync,
+            CancellationToken.None,
             _logger);
 
     public Task<FeedResponse<T>> ReadManyItemsAsync<T>(
         IReadOnlyList<(string id, PartitionKey partitionKey)> items) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _inner.ReadManyItemsAsync<T>(items),
+            CancellationToken.None,
             _logger);
 
     private FeedIterator<T> WrapQueryIterator<T>(Func<FeedIterator<T>> createIterator)
@@ -433,6 +451,7 @@ public sealed class CosmosClientAdapter : ICosmosClientAdapter
 
         var account = await CosmosExceptionTranslation.TranslateTransientAsync(
             () => _client.ReadAccountAsync(),
+            cancellationToken,
             _logger);
         return account?.Consistency?.DefaultConsistencyLevel;
     }
@@ -460,6 +479,7 @@ public sealed class CosmosDatabaseAdapter : ICosmosDatabaseAdapter
     {
         var response = await CosmosExceptionTranslation.TranslateTransientAsync(
             () => _database.CreateContainerIfNotExistsAsync(id, partitionKeyPath),
+            CancellationToken.None,
             _logger);
         return new CosmosContainerAdapter(response.Container, _logger);
     }
@@ -475,6 +495,7 @@ public sealed class CosmosDatabaseAdapter : ICosmosDatabaseAdapter
                 id,
                 partitionKeyPath,
                 cancellationToken: cancellationToken),
+            cancellationToken,
             _logger);
         return new CosmosContainerAdapter(response.Container, _logger);
     }
@@ -488,6 +509,7 @@ public sealed class CosmosDatabaseAdapter : ICosmosDatabaseAdapter
             () => _database.CreateContainerIfNotExistsAsync(
                 containerProperties,
                 cancellationToken: cancellationToken),
+            cancellationToken,
             _logger);
         return new CosmosContainerAdapter(response.Container, _logger, response.Resource);
     }
@@ -530,7 +552,7 @@ public sealed class CosmosContainerAdapter : ICosmosContainerAdapter
         _container.GetItemLinqQueryable<T>(allowSynchronousQueryExecution, continuationToken, requestOptions);
 
     public Task<ItemResponse<T>> CreateItemAsync<T>(T item, PartitionKey partitionKey = default) =>
-        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.CreateItemAsync(item, partitionKey), _logger);
+        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.CreateItemAsync(item, partitionKey), CancellationToken.None, _logger);
 
     /// <inheritdoc />
     public Task<ItemResponse<T>> CreateItemAsync<T>(
@@ -539,16 +561,17 @@ public sealed class CosmosContainerAdapter : ICosmosContainerAdapter
         CancellationToken cancellationToken) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _container.CreateItemAsync(item, partitionKey, cancellationToken: cancellationToken),
+            cancellationToken,
             _logger);
 
     public Task<ItemResponse<T>> UpsertItemAsync<T>(T item, PartitionKey partitionKey = default, ItemRequestOptions? requestOptions = null) =>
-        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.UpsertItemAsync(item, partitionKey, requestOptions), _logger);
+        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.UpsertItemAsync(item, partitionKey, requestOptions), CancellationToken.None, _logger);
 
     public Task<ItemResponse<T>> ReplaceItemAsync<T>(T item, string id, PartitionKey partitionKey, ItemRequestOptions requestOptions) =>
-        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.ReplaceItemAsync(item, id, partitionKey, requestOptions), _logger);
+        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.ReplaceItemAsync(item, id, partitionKey, requestOptions), CancellationToken.None, _logger);
 
     public Task<ItemResponse<T>> DeleteItemAsync<T>(string id, PartitionKey partitionKey) =>
-        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.DeleteItemAsync<T>(id, partitionKey), _logger);
+        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.DeleteItemAsync<T>(id, partitionKey), CancellationToken.None, _logger);
 
     /// <inheritdoc />
     public Task<ItemResponse<T>> DeleteItemAsync<T>(
@@ -557,6 +580,7 @@ public sealed class CosmosContainerAdapter : ICosmosContainerAdapter
         CancellationToken cancellationToken) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _container.DeleteItemAsync<T>(id, partitionKey, cancellationToken: cancellationToken),
+            cancellationToken,
             _logger);
 
     /// <inheritdoc />
@@ -567,10 +591,11 @@ public sealed class CosmosContainerAdapter : ICosmosContainerAdapter
         CancellationToken cancellationToken) =>
         CosmosExceptionTranslation.TranslateTransientAsync(
             () => _container.DeleteItemAsync<T>(id, partitionKey, requestOptions, cancellationToken),
+            cancellationToken,
             _logger);
 
     public Task<ItemResponse<T>> ReadItemAsync<T>(string id, PartitionKey partitionKey) =>
-        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.ReadItemAsync<T>(id, partitionKey), _logger);
+        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.ReadItemAsync<T>(id, partitionKey), CancellationToken.None, _logger);
 
     /// <inheritdoc />
     public Task<ItemResponse<T>> ReadItemAsync<T>(
@@ -584,17 +609,18 @@ public sealed class CosmosContainerAdapter : ICosmosContainerAdapter
                 partitionKey,
                 requestOptions,
                 cancellationToken),
+            cancellationToken,
             _logger);
 
     public Task<ItemResponse<T>> ReadItemAsync<T>(string id, PartitionKey partitionKey, ItemRequestOptions requestOptions) =>
-        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.ReadItemAsync<T>(id, partitionKey, requestOptions), _logger);
+        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.ReadItemAsync<T>(id, partitionKey, requestOptions), CancellationToken.None, _logger);
 
     public Task<ItemResponse<T>> PatchItemAsync<T>(string id, PartitionKey partitionKey, IReadOnlyList<PatchOperation> patchOperations) =>
-        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.PatchItemAsync<T>(id, partitionKey, patchOperations), _logger);
+        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.PatchItemAsync<T>(id, partitionKey, patchOperations), CancellationToken.None, _logger);
 
     public Task<ContainerResponse> DeleteContainerAsync() =>
-        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.DeleteContainerAsync(), _logger);
+        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.DeleteContainerAsync(), CancellationToken.None, _logger);
 
     public Task<FeedResponse<T>> ReadManyItemsAsync<T>(IReadOnlyList<(string id, PartitionKey partitionKey)> items) =>
-        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.ReadManyItemsAsync<T>(items), _logger);
+        CosmosExceptionTranslation.TranslateTransientAsync(() => _container.ReadManyItemsAsync<T>(items), CancellationToken.None, _logger);
 }

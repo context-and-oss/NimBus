@@ -1,11 +1,10 @@
 namespace NimBus.MessageStore.Abstractions;
 
 /// <summary>
-/// Marker interface registered exactly once per active storage provider. The NimBus
-/// builder enumerates all <see cref="IStorageProviderRegistration"/> registrations at
-/// <c>Build()</c> time and fails fast when zero or more than one provider is present.
-/// Provider packages register a singleton implementation as part of their
-/// <c>Add{Provider}MessageStore()</c> extension method.
+/// Marker interface registered by the active storage provider. Provider packages
+/// register a singleton implementation as part of their
+/// <c>Add{Provider}MessageStore()</c> extension method so hosts such as the
+/// management WebApp can report the active provider name in status and diagnostics.
 /// </summary>
 public interface IStorageProviderRegistration
 {

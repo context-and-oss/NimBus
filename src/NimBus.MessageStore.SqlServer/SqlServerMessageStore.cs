@@ -10,8 +10,8 @@ namespace NimBus.MessageStore.SqlServer;
 
 /// <summary>
 /// SQL Server-backed implementation of every NimBus storage contract. Single class
-/// mirrors the surface of CosmosDbClient and the four interfaces it satisfies via
-/// <see cref="INimBusMessageStore"/>.
+/// mirrors the surface of CosmosDbClient and the storage contracts it satisfies via
+/// <see cref="INimBusMessageStore"/> and the optional store interfaces.
 ///
 /// Schema layout: one table per concern with EndpointId as a discriminator
 /// (rather than the per-endpoint container model used by Cosmos). Indexes target
@@ -28,6 +28,7 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
     private readonly SqlServerMessageStoreOptions _options;
     private readonly string _schema;
     private readonly int _commandTimeout;
+    private readonly bool _poolingEnabled;
     private readonly SqlServerMetricsStore _metrics;
     private readonly SqlServerEventSchemaStore _eventSchemas;
     private readonly SqlServerAccessControlStore _accessControl;
@@ -66,6 +67,7 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
         _options = options.Value;
         _schema = _options.Schema;
         _commandTimeout = _options.CommandTimeoutSeconds;
+        _poolingEnabled = ParsePoolingEnabled(_options.ConnectionString);
 
         var context = new SqlServerStoreContext
         {
@@ -91,17 +93,43 @@ public sealed class SqlServerMessageStore : INimBusMessageStore, IHeartbeatHisto
 
     private async Task<SqlConnection> OpenAsync()
     {
+        if (string.IsNullOrWhiteSpace(_options.ConnectionString))
+        {
+            throw new InvalidOperationException("SqlServerMessageStoreOptions.ConnectionString is required.");
+        }
+
         var conn = new SqlConnection(_options.ConnectionString);
         SqlServerExceptionTranslation.AssociateLogger(conn, _logger);
         try
         {
-            await SqlServerExceptionTranslation.TranslateAsync(() => conn.OpenAsync(), _logger).ConfigureAwait(false);
+            await SqlServerExceptionTranslation.TranslateOpenAsync(
+                () => conn.OpenAsync(),
+                conn.ConnectionTimeout,
+                _poolingEnabled,
+                _logger).ConfigureAwait(false);
             return conn;
         }
         catch
         {
             await conn.DisposeAsync().ConfigureAwait(false);
             throw;
+        }
+    }
+
+    internal static bool ParsePoolingEnabled(string? connectionString)
+    {
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return false;
+        }
+
+        try
+        {
+            return new SqlConnectionStringBuilder(connectionString).Pooling;
+        }
+        catch (ArgumentException)
+        {
+            return false;
         }
     }
 

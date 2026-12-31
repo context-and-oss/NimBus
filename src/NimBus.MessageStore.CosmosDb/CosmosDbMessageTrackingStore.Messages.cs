@@ -115,6 +115,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
         {
             var feed = await CosmosExceptionTranslation.TranslateTransientAsync(
                 () => result.ReadNextAsync(),
+                CancellationToken.None,
                 _logger);
             foreach (var doc in feed)
             {
@@ -146,6 +147,7 @@ internal sealed partial class CosmosDbMessageTrackingStore
         {
             var feed = await CosmosExceptionTranslation.TranslateTransientAsync(
                 () => result.ReadNextAsync(),
+                CancellationToken.None,
                 _logger);
             foreach (var row in feed)
             {

@@ -226,6 +226,7 @@ public partial class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMe
             // Containers without a container-level TTL setting keep TTL disabled.
             return await CosmosExceptionTranslation.TranslateTransientAsync(
                 () => db.CreateContainerIfNotExistsAsync(containerId, partitionKeyPath),
+                CancellationToken.None,
                 _logger);
         }
 
@@ -235,6 +236,7 @@ public partial class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMe
         };
         var container = await CosmosExceptionTranslation.TranslateTransientAsync(
             () => db.CreateContainerIfNotExistsAsync(properties),
+            CancellationToken.None,
             _logger);
 
         if (warnIfTtlDisabled

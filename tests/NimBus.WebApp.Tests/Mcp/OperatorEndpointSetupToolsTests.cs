@@ -34,9 +34,9 @@ using McpChangeScope = NimBus.MessageStore.States.McpChangeScope;
 namespace NimBus.WebApp.Tests.Mcp;
 
 /// <summary>
-/// Spec 058 §6.2–§6.5 & §11: end-to-end tests over the real MCP pipeline for the four endpoint
-/// setup tools, expanded <c>nimbus_get_capabilities</c>, validation parity with REST, zero-secret
-/// guarantee, audit ordering, and full access enforcement.
+/// End-to-end tests over the real MCP pipeline for the four endpoint setup tools, expanded
+/// <c>nimbus_get_capabilities</c>, validation parity with REST, zero-secret guarantee, audit
+/// ordering, and full access enforcement.
 /// </summary>
 [TestClass]
 public class OperatorEndpointSetupToolsTests
@@ -592,16 +592,17 @@ public class OperatorEndpointSetupToolsTests
 
         await using var ownerClient = await ownerHost.CreateClientAsync(McpTestHost.CreateToken(scopes: SetupScopes, name: "Agent Operator"));
 
-        // Another endpoint's subscription id is refused and not deleted
-        var wrongEndpoint = await ownerClient.CallToolAsync("nimbus_unsubscribe_endpoint_alerts", new Dictionary<string, object?>
+        // Another endpoint's subscription id returns removed: false without deleting it or writing an audit row
+        var wrongEndpoint = await CallJsonAsync(ownerClient, "nimbus_unsubscribe_endpoint_alerts", new()
         {
             ["endpointId"] = Endpoint,
             ["subscriptionId"] = otherEndpointSub.Id,
             ["reason"] = "Wrong endpoint",
         });
-        Assert.IsTrue(wrongEndpoint.IsError);
-        StringAssert.Contains(ErrorText(wrongEndpoint), "[PermissionDenied]", StringComparison.Ordinal);
+        Assert.IsFalse(wrongEndpoint.GetProperty("removed").GetBoolean());
+        Assert.AreEqual(otherEndpointSub.Id, wrongEndpoint.GetProperty("subscriptionId").GetString());
         Assert.HasCount(1, (await store.GetSubscriptionsOnEndpoint(OtherEndpoint)).ToList());
+        Assert.AreEqual(0, ownerHost.Get<McpTestHost.RecordingAuditLog>().Rows.Count);
 
         // Another author's subscription is refused for non-site-owner
         var wrongAuthor = await ownerClient.CallToolAsync("nimbus_unsubscribe_endpoint_alerts", new Dictionary<string, object?>
@@ -757,6 +758,72 @@ public class OperatorEndpointSetupToolsTests
 
     private static string[] Strings(JsonElement array)
         => array.EnumerateArray().Select(e => e.GetString()!).ToArray();
+
+    private sealed class CountingSubscriptionStore(ISubscriptionStore inner) : ISubscriptionStore
+    {
+        public List<string> QueriedEndpoints { get; } = [];
+
+        public Task<NimBus.MessageStore.States.EndpointSubscription?> SubscribeToEndpointNotification(string endpointId, string mail, string type,
+            string author, string url, List<string> eventTypes, string payload, int frequency)
+            => inner.SubscribeToEndpointNotification(endpointId, mail, type, author, url, eventTypes, payload, frequency);
+
+        public Task<IEnumerable<NimBus.MessageStore.States.EndpointSubscription>> GetSubscriptionsOnEndpoint(string endpointId)
+        {
+            QueriedEndpoints.Add(endpointId);
+            return inner.GetSubscriptionsOnEndpoint(endpointId);
+        }
+
+        public Task<IEnumerable<NimBus.MessageStore.States.EndpointSubscription>> GetSubscriptionsOnEndpointWithEventtype(string endpoint,
+            string eventtypes, string payload, string errorText)
+            => inner.GetSubscriptionsOnEndpointWithEventtype(endpoint, eventtypes, payload, errorText);
+
+        public Task<bool> UpdateSubscription(NimBus.MessageStore.States.EndpointSubscription subscription) => inner.UpdateSubscription(subscription);
+        public Task<bool> UnsubscribeById(string endpointId, string id) => inner.UnsubscribeById(endpointId, id);
+        public Task<bool> UnsubscribeByMail(string endpointId, string mail) => inner.UnsubscribeByMail(endpointId, mail);
+        public Task<bool> DeleteSubscription(string subscriptionId) => inner.DeleteSubscription(subscriptionId);
+    }
+
+    [TestMethod]
+    public async Task Unsubscribe_local_miss_returns_removed_false_with_one_local_read_only()
+    {
+        // Seed subscriptions on a readable other endpoint (ErpEndpoint), an unreadable endpoint
+        // (BillingEndpoint), and test with hidden and absent ids too.
+        var backing = new InMemoryMessageStore();
+        var counting = new CountingSubscriptionStore(backing);
+        var readableOtherSub = (await backing.SubscribeToEndpointNotification(OtherEndpoint, "", "webhook", "Agent Operator", $"{AllowedPrefix}/erp", [], "", 300))!;
+        var unreadableSub = (await backing.SubscribeToEndpointNotification("BillingEndpoint", "", "webhook", "Agent Operator", $"{AllowedPrefix}/billing", [], "", 300))!;
+
+        await using var host = await StartHostAsync(
+            new McpTestHost.StubAccess { Owners = [Endpoint] },
+            policy =>
+            {
+                policy.Endpoints.Visibility = McpEndpointVisibility.AllExcept;
+                policy.Endpoints.Hidden = ["BillingEndpoint"];
+            },
+            store: backing,
+            configureServices: services => services.AddSingleton<ISubscriptionStore>(counting));
+
+        await using var client = await host.CreateClientAsync(McpTestHost.CreateToken(scopes: SetupScopes, name: "Agent Operator"));
+
+        foreach (var id in new[] { readableOtherSub.Id, unreadableSub.Id, "missing-subscription-id" })
+        {
+            counting.QueriedEndpoints.Clear();
+            var result = await CallJsonAsync(client, "nimbus_unsubscribe_endpoint_alerts", new()
+            {
+                ["endpointId"] = Endpoint,
+                ["subscriptionId"] = id,
+                ["reason"] = "Check local miss",
+            });
+
+            Assert.IsFalse(result.GetProperty("removed").GetBoolean(), id);
+            Assert.AreEqual(id, result.GetProperty("subscriptionId").GetString());
+            CollectionAssert.AreEqual(new[] { Endpoint }, counting.QueriedEndpoints, $"Must read only {Endpoint} for {id}.");
+        }
+
+        Assert.AreEqual(0, host.Get<McpTestHost.RecordingAuditLog>().Rows.Count);
+        Assert.HasCount(1, (await backing.GetSubscriptionsOnEndpoint(OtherEndpoint)).ToList());
+        Assert.HasCount(1, (await backing.GetSubscriptionsOnEndpoint("BillingEndpoint")).ToList());
+    }
 
     private sealed class FailingAuditLog : IAuditLogService
     {

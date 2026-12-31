@@ -5,12 +5,10 @@ using NimBus.MessageStore.Abstractions;
 namespace NimBus.Testing;
 
 /// <summary>
-/// Test-only registration that satisfies <see cref="IStorageProviderRegistration"/>
-/// for the NimBus builder validation. Tests that compose just the pipeline and
-/// lifecycle infrastructure (and don't actually persist messages) can call
-/// <see cref="AddInMemoryMessageStore(INimBusBuilder)"/> to bypass storage setup.
-/// The conformance suite (NimBus.Testing.Conformance) provides full in-memory
-/// implementations of the four storage contracts for tests that need them.
+/// Test-only registration that registers <see cref="IStorageProviderRegistration"/>
+/// and <see cref="IStorageProviderCapabilities"/> without provisioning a backing
+/// store. The conformance suite (NimBus.Testing.Conformance) provides full in-memory
+/// implementations of the storage contracts for tests that need them.
 /// </summary>
 public static class InMemoryMessageStoreServiceCollectionExtensions
 {

@@ -177,7 +177,7 @@ public sealed partial class OperatorConfigurationTools
                 EffectiveSiteGrants: null);
         }
 
-        var canonical = ResolveVisibleEndpoint(endpointId);
+        var canonical = await _catalog.RequireReadableAsync(endpointId).ConfigureAwait(false);
         await RequireOwnerRoleAsync(toolName, canonical).ConfigureAwait(false);
 
         var endpointAcl = await _accessControl.GetEndpointAccessControl(canonical).ConfigureAwait(false) ?? new AccessControlList();

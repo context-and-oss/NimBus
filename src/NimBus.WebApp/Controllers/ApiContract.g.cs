@@ -2704,7 +2704,7 @@ namespace NimBus.WebApp.ManagementApi
         /// </summary>
 
         /// <remarks>
-        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops working on every instance within 30 seconds and stays listed until it is removed.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops working on every instance within 30 seconds (at most 5 minutes when the store cannot be read) and stays listed until it is removed.
         /// </remarks>
 
         /// <returns>OK</returns>
@@ -2795,7 +2795,7 @@ namespace NimBus.WebApp.ManagementApi
         /// Revoke an agent API key
         /// </summary>
         /// <remarks>
-        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops working on every instance within 30 seconds and stays listed until it is removed.
+        /// Site Owner only; requires the X-NimBus-CSRF antiforgery header. The key stops working on every instance within 30 seconds (at most 5 minutes when the store cannot be read) and stays listed until it is removed.
         /// </remarks>
         /// <returns>OK</returns>
         [Microsoft.AspNetCore.Mvc.HttpPost, Microsoft.AspNetCore.Mvc.Route("api/v1/admin/agent-keys/{keyId}/revoke")]

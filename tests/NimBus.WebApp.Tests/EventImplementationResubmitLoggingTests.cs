@@ -240,7 +240,8 @@ public sealed class EventImplementationResubmitLoggingTests
 
     private sealed class RoleAuthorizationService(bool isContributor, bool canReadPii) : IEndpointAuthorizationService
     {
-        public Task<bool> HasRoleAsync(AccessRole required, string? endpointId = null) => Task.FromResult(isContributor);
+        public Task<bool> HasRoleAsync(AccessRole required, string? endpointId = null)
+            => Task.FromResult(isContributor || required <= AccessRole.Reader);
 
         public Task<bool> CanReadPiiAsync() => Task.FromResult(canReadPii);
 
