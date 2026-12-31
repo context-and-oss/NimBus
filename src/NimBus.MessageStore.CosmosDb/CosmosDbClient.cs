@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 
 namespace NimBus.MessageStore;
 
-public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageStore, IHeartbeatHistoryStore, ISubscriptionNotificationStore, IMonitorMetricsStore, IDashboardTokenStore, IOperatorOperationStore, IAlertRuleStore, IAlertSignalStore, IApprovalRequestStore
+public partial class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageStore, IHeartbeatHistoryStore, ISubscriptionNotificationStore, IMonitorMetricsStore, IDashboardTokenStore, IOperatorOperationStore, IAlertRuleStore, IAlertSignalStore, IApprovalRequestStore
 {
     /// <inheritdoc />
     public bool PrunesHeartbeatHistoryAutomatically => _heartbeatHistory.PrunesHeartbeatHistoryAutomatically;
@@ -43,6 +43,13 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
     private readonly CosmosDbMessageTrackingStore _messageTracking;
 
     internal const string DatabaseId = "MessageDatabase";
+
+    /// <summary>
+    /// Structured log event id emitted once per client and container when
+    /// <see cref="CosmosDbMessageStoreOptions.EnableMessagesAndAuditsContainerTtl"/> is enabled
+    /// and the resolved container already exists with Time to Live disabled.
+    /// </summary>
+    internal const int ContainerTtlDisabledEventId = 4200;
 
     // Hot-path writes only ever inspect StatusCode on the response; skipping the
     // response body (which echoes the whole document, EventJson included) saves
@@ -83,6 +90,8 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
     // Seconds stamped as the document ttl on non-terminal tracking rows. -1 disables
     // expiry, which is the default and the behaviour before the option existed.
     private readonly int _unresolvedTtlSeconds;
+    private readonly bool _enableMessagesAndAuditsContainerTtl;
+    private readonly ConcurrentDictionary<string, byte> _ttlDisabledWarnedContainers = new(StringComparer.Ordinal);
 
     public CosmosDbClient(CosmosClient cosmosClient, ILogger<CosmosDbClient>? logger = null)
         : this(cosmosClient, logger, new CosmosDbMessageStoreOptions())
@@ -98,6 +107,7 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
         _unresolvedTtlSeconds = options.ResolveUnresolvedTimeToLiveSeconds();
+        _enableMessagesAndAuditsContainerTtl = options.EnableMessagesAndAuditsContainerTtl;
         _logger = logger;
         _cosmosClient = new CosmosClientAdapter(cosmosClient, _logger);
         _metrics = new CosmosDbMetricsStore(GetMessagesContainer);
@@ -129,6 +139,7 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
         _unresolvedTtlSeconds = options.ResolveUnresolvedTimeToLiveSeconds();
+        _enableMessagesAndAuditsContainerTtl = options.EnableMessagesAndAuditsContainerTtl;
         _logger = logger;
         _cosmosClient = new TransientTranslatingCosmosClientAdapter(cosmosClient, _logger);
         _metrics = new CosmosDbMetricsStore(GetMessagesContainer);
@@ -176,16 +187,21 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
     // A faulted creation is never left cached: the faulted entry is evicted
     // (key + value match, so a newer good entry is never removed) and the
     // next caller retries.
-    // defaultTimeToLive is null for every shared container (TTL stays disabled at container
-    // level) and set only for per-endpoint tracking containers. Keying the cache by container
-    // id alone stays safe because reserved ids are rejected below, so an id can never be
+    // defaultTimeToLive is null for containers whose TTL stays disabled at container level,
+    // and -1 for containers that use item-level TTL (per-endpoint tracking containers,
+    // operatoroperations, approvalrequests, heartbeat history, and messages/audits when
+    // EnableMessagesAndAuditsContainerTtl is enabled). Keying the cache by container id
+    // alone stays safe because reserved ids are rejected below, so an id can never be
     // reached with two different TTL modes.
     private async Task<ICosmosContainerAdapter> GetCachedContainerAsync(
         string containerId,
         string partitionKeyPath,
-        int? defaultTimeToLive = null)
+        int? defaultTimeToLive = null,
+        bool warnIfTtlDisabled = false)
     {
-        var containerTask = _containerCache.GetOrAdd(containerId, id => EnsureContainerExistsAsync(id, partitionKeyPath, defaultTimeToLive));
+        var containerTask = _containerCache.GetOrAdd(
+            containerId,
+            id => EnsureContainerExistsAsync(id, partitionKeyPath, defaultTimeToLive, warnIfTtlDisabled));
         try
         {
             return await containerTask;
@@ -200,13 +216,14 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
     private async Task<ICosmosContainerAdapter> EnsureContainerExistsAsync(
         string containerId,
         string partitionKeyPath,
-        int? defaultTimeToLive)
+        int? defaultTimeToLive,
+        bool warnIfTtlDisabled)
     {
         var db = _cosmosClient.GetDatabase(DatabaseId);
 
         if (defaultTimeToLive is null)
         {
-            // Shared containers keep TTL disabled at container level.
+            // Containers without a container-level TTL setting keep TTL disabled.
             return await CosmosExceptionTranslation.TranslateTransientAsync(
                 () => db.CreateContainerIfNotExistsAsync(containerId, partitionKeyPath),
                 CancellationToken.None,
@@ -217,10 +234,20 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
         {
             DefaultTimeToLive = defaultTimeToLive,
         };
-        return await CosmosExceptionTranslation.TranslateTransientAsync(
+        var container = await CosmosExceptionTranslation.TranslateTransientAsync(
             () => db.CreateContainerIfNotExistsAsync(properties),
             CancellationToken.None,
             _logger);
+
+        if (warnIfTtlDisabled
+            && _logger is not null
+            && container.ResolvedProperties is { DefaultTimeToLive: null }
+            && _ttlDisabledWarnedContainers.TryAdd(containerId, 0))
+        {
+            LogCosmosContainerTtlDisabled(_logger, containerId);
+        }
+
+        return container;
     }
 
     private Task<ICosmosContainerAdapter> GetEndpointContainer(string endpointId)
@@ -248,10 +275,22 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
         GetCachedContainerAsync(MetadataContainer, "/id");
 
     private Task<ICosmosContainerAdapter> GetMessagesContainer() =>
-        GetCachedContainerAsync(MessagesContainer, "/eventId");
+        _enableMessagesAndAuditsContainerTtl
+            ? GetCachedContainerAsync(
+                MessagesContainer,
+                "/eventId",
+                CosmosContainerDefaults.EndpointContainerDefaultTimeToLive,
+                warnIfTtlDisabled: true)
+            : GetCachedContainerAsync(MessagesContainer, "/eventId");
 
     private Task<ICosmosContainerAdapter> GetAuditsContainer() =>
-        GetCachedContainerAsync(AuditsContainer, "/eventId");
+        _enableMessagesAndAuditsContainerTtl
+            ? GetCachedContainerAsync(
+                AuditsContainer,
+                "/eventId",
+                CosmosContainerDefaults.EndpointContainerDefaultTimeToLive,
+                warnIfTtlDisabled: true)
+            : GetCachedContainerAsync(AuditsContainer, "/eventId");
 
     private Task<ICosmosContainerAdapter> GetEventSchemasContainer() =>
         GetCachedContainerAsync(EventSchemasContainer, "/id");
@@ -516,4 +555,11 @@ public class CosmosDbClient : NimBus.MessageStore.Abstractions.INimBusMessageSto
     public Task<LatencyTimeSeriesResult> GetLatencyTimeSeriesMetrics(DateTime from, DateTime to, int substringLength, string bucketLabel) => _metrics.GetLatencyTimeSeriesMetrics(from, to, substringLength, bucketLabel);
 
     public Task<int> GetBlockedSessionCount(string endpointId) => _messageTracking.GetBlockedSessionCount(endpointId);
+
+    [LoggerMessage(
+        EventId = ContainerTtlDisabledEventId,
+        EventName = "CosmosContainerTtlDisabled",
+        Level = LogLevel.Warning,
+        Message = "Cosmos container '{ContainerId}' already exists with Time to Live disabled (DefaultTimeToLive is unset). EnableMessagesAndAuditsContainerTtl only applies when creating new containers; existing containers are never modified automatically. Enable Time to Live (On, no default) on '{ContainerId}' manually so document TTLs take effect.")]
+    private static partial void LogCosmosContainerTtlDisabled(ILogger logger, string containerId);
 }

@@ -21,6 +21,7 @@ public sealed class CosmosDbMessageStoreOptionsTests
         Assert.AreEqual(-1, CosmosDbMessageStoreOptions.UnlimitedRetentionDays);
         Assert.AreEqual(365, CosmosDbMessageStoreOptions.MaxRetentionDays);
         Assert.AreEqual("NimBus:Cosmos", CosmosDbMessageStoreOptions.SectionName);
+        Assert.IsFalse(options.EnableMessagesAndAuditsContainerTtl);
     }
 
     [TestMethod]

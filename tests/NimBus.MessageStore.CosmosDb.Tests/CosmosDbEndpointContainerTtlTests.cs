@@ -64,4 +64,44 @@ public sealed class CosmosDbEndpointContainerTtlTests
             }
         }
     }
+
+    [TestMethod]
+    public async Task Database_adapter_reports_resolved_container_ttl_for_new_and_preexisting_containers()
+    {
+        _ = CosmosDbStoreTestHarness.CreateStore(); // ensures harness is configured & database exists
+        var database = CosmosDbStoreTestHarness.RawClient.GetDatabase("MessageDatabase");
+        var adapter = new CosmosDatabaseAdapter(database);
+
+        var freshId = $"ttl-fresh-{Guid.NewGuid():N}";
+        var legacyId = $"ttl-legacy-{Guid.NewGuid():N}";
+
+        try
+        {
+            // 1. Fresh container created with DefaultTimeToLive = -1 reports -1.
+            var fresh = await adapter.CreateContainerIfNotExistsAsync(
+                new ContainerProperties(freshId, "/eventId") { DefaultTimeToLive = -1 });
+            Assert.IsNotNull(fresh.ResolvedProperties);
+            Assert.AreEqual(-1, fresh.ResolvedProperties.DefaultTimeToLive);
+
+            // 2. Pre-existing container created without TTL still reports null when resolved with -1.
+            await database.CreateContainerIfNotExistsAsync(legacyId, "/eventId");
+            var legacy = await adapter.CreateContainerIfNotExistsAsync(
+                new ContainerProperties(legacyId, "/eventId") { DefaultTimeToLive = -1 });
+            Assert.IsNotNull(legacy.ResolvedProperties);
+            Assert.IsNull(legacy.ResolvedProperties.DefaultTimeToLive);
+        }
+        finally
+        {
+            foreach (var id in new[] { freshId, legacyId })
+            {
+                try
+                {
+                    await database.GetContainer(id).DeleteContainerAsync();
+                }
+                catch (CosmosException exception) when (exception.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.InternalServerError)
+                {
+                }
+            }
+        }
+    }
 }

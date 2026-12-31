@@ -1,10 +1,14 @@
 #pragma warning disable CA1707, CA2007
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Azure.Cosmos;
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using NimBus.Core.Messages;
 using NimBus.MessageStore.Abstractions;
 using NimBus.MessageStore.States;
 
@@ -324,8 +328,175 @@ public sealed class CosmosDbClientRetentionTests
         var client = new CosmosDbClient(adapter, null!, new CosmosDbMessageStoreOptions());
 
         await client.SetEndpointMetadata(new EndpointMetadata { EndpointId = "endpoint-1" });
+        await client.StoreMessage(new MessageEntity { MessageId = "message-1", EventId = "event-1", EndpointId = "endpoint-1" });
+        await client.StoreMessageAudit("event-1", new MessageAuditEntity(), "endpoint-1", "event-type-1");
 
         CollectionAssert.Contains(adapter.ContainerCreations, "Metadata");
+        CollectionAssert.Contains(adapter.ContainerCreations, "messages");
+        CollectionAssert.Contains(adapter.ContainerCreations, "audits");
+    }
+
+    // ── Opt-in container TTL for messages and audits ──
+
+    [TestMethod]
+    public async Task Messages_and_audits_containers_enable_ttl_when_opted_in_while_other_shared_containers_stay_unchanged()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        var logger = new CapturingLogger();
+        var client = new CosmosDbClient(adapter, logger,
+            new CosmosDbMessageStoreOptions { EnableMessagesAndAuditsContainerTtl = true });
+
+        await client.StoreMessage(new MessageEntity { MessageId = "message-1", EventId = "event-1", EndpointId = "endpoint-1" });
+        await client.StoreMessageAudit("event-1", new MessageAuditEntity(), "endpoint-1", "event-type-1");
+        await client.GetSubscriptionsOnEndpoint("endpoint-1");
+        await client.SetEndpointMetadata(new EndpointMetadata { EndpointId = "endpoint-1" });
+
+        var messagesProps = adapter.CreationPropertiesFor("messages");
+        Assert.IsNotNull(messagesProps);
+        Assert.AreEqual("messages", messagesProps.Id);
+        Assert.AreEqual("/eventId", messagesProps.PartitionKeyPath);
+        Assert.AreEqual(-1, messagesProps.DefaultTimeToLive);
+
+        var auditsProps = adapter.CreationPropertiesFor("audits");
+        Assert.IsNotNull(auditsProps);
+        Assert.AreEqual("audits", auditsProps.Id);
+        Assert.AreEqual("/eventId", auditsProps.PartitionKeyPath);
+        Assert.AreEqual(-1, auditsProps.DefaultTimeToLive);
+
+        Assert.IsNull(adapter.CreationPropertiesFor("subscriptions"));
+        Assert.IsNull(adapter.CreationPropertiesFor("Metadata"));
+        Assert.IsFalse(logger.Entries.Any(e => e.Level == LogLevel.Warning),
+            "Missing container properties must not produce a warning.");
+    }
+
+    [TestMethod]
+    public async Task Adapter_without_the_container_properties_overload_fails_closed_for_messages_and_audits_when_opted_in()
+    {
+        var adapter = new LegacyCosmosClientAdapter();
+        var client = new CosmosDbClient(adapter, null!,
+            new CosmosDbMessageStoreOptions { EnableMessagesAndAuditsContainerTtl = true });
+
+        await Assert.ThrowsExactlyAsync<NotSupportedException>(
+            () => client.StoreMessage(new MessageEntity { MessageId = "message-1", EventId = "event-1", EndpointId = "endpoint-1" }));
+        await Assert.ThrowsExactlyAsync<NotSupportedException>(
+            () => client.StoreMessageAudit("event-1", new MessageAuditEntity(), "endpoint-1", "event-type-1"));
+
+        Assert.AreEqual(0, adapter.ContainerCreations.Count);
+    }
+
+    [TestMethod]
+    public async Task Existing_messages_or_audits_container_without_ttl_warns_once_per_client_and_container()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        adapter.SetResolvedProperties("messages", new ContainerProperties("messages", "/eventId") { DefaultTimeToLive = null });
+        adapter.SetResolvedProperties("audits", new ContainerProperties("audits", "/eventId") { DefaultTimeToLive = null });
+        var logger = new CapturingLogger();
+        var client = new CosmosDbClient(adapter, logger,
+            new CosmosDbMessageStoreOptions { EnableMessagesAndAuditsContainerTtl = true });
+
+        await client.StoreMessage(new MessageEntity { MessageId = "m1", EventId = "e1", EndpointId = "ep" });
+        await client.StoreMessage(new MessageEntity { MessageId = "m2", EventId = "e1", EndpointId = "ep" });
+        await client.StoreMessageAudit("e1", new MessageAuditEntity(), "ep", "t1");
+        await client.StoreMessageAudit("e1", new MessageAuditEntity(), "ep", "t1");
+
+        var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning).ToList();
+        Assert.HasCount(2, warnings, "Must log exactly one warning for messages and one for audits.");
+        Assert.IsTrue(warnings.All(w => w.EventId.Id == CosmosDbClient.ContainerTtlDisabledEventId));
+        Assert.IsTrue(warnings.Any(w => w.Message.Contains("messages", StringComparison.Ordinal)));
+        Assert.IsTrue(warnings.Any(w => w.Message.Contains("audits", StringComparison.Ordinal)));
+
+        // A second CosmosDbClient instance gets its own one-time warning per container.
+        var secondLogger = new CapturingLogger();
+        var secondClient = new CosmosDbClient(adapter, secondLogger,
+            new CosmosDbMessageStoreOptions { EnableMessagesAndAuditsContainerTtl = true });
+        await secondClient.StoreMessage(new MessageEntity { MessageId = "m3", EventId = "e1", EndpointId = "ep" });
+        Assert.HasCount(1, secondLogger.Entries.Where(e => e.Level == LogLevel.Warning).ToList());
+    }
+
+    [TestMethod]
+    [DataRow(-1)]
+    [DataRow(7_776_000)]
+    public async Task Existing_messages_container_with_ttl_enabled_emits_no_warning(int existingDefaultTtl)
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        adapter.SetResolvedProperties("messages", new ContainerProperties("messages", "/eventId") { DefaultTimeToLive = existingDefaultTtl });
+        var logger = new CapturingLogger();
+        var client = new CosmosDbClient(adapter, logger,
+            new CosmosDbMessageStoreOptions { EnableMessagesAndAuditsContainerTtl = true });
+
+        await client.StoreMessage(new MessageEntity { MessageId = "m1", EventId = "e1", EndpointId = "ep" });
+
+        Assert.IsFalse(logger.Entries.Any(e => e.Level == LogLevel.Warning));
+    }
+
+    [TestMethod]
+    public async Task Existing_container_without_ttl_does_not_warn_when_option_is_off()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        adapter.SetResolvedProperties("messages", new ContainerProperties("messages", "/eventId") { DefaultTimeToLive = null });
+        var logger = new CapturingLogger();
+        var client = new CosmosDbClient(adapter, logger, new CosmosDbMessageStoreOptions());
+
+        await client.StoreMessage(new MessageEntity { MessageId = "m1", EventId = "e1", EndpointId = "ep" });
+
+        Assert.IsFalse(logger.Entries.Any(e => e.Level == LogLevel.Warning));
+    }
+
+    [TestMethod]
+    public async Task Concurrent_first_access_to_existing_ttl_disabled_container_emits_one_warning()
+    {
+        var adapter = new RecordingCosmosClientAdapter();
+        adapter.SetResolvedProperties("messages", new ContainerProperties("messages", "/eventId") { DefaultTimeToLive = null });
+
+        // Synchronously block inside the factory before it returns a Task to
+        // ConcurrentDictionary.GetOrAdd so two callers provably race through
+        // EnsureContainerExistsAsync at the same time and exercise warning deduplication.
+        using var barrier = new Barrier(2);
+        var entered = 0;
+        adapter.OnCreateContainerEntering = _ =>
+        {
+            if (Interlocked.Increment(ref entered) <= 2)
+                Assert.IsTrue(barrier.SignalAndWait(TimeSpan.FromSeconds(5)), "Both competing factories must reach the barrier.");
+        };
+
+        var logger = new CapturingLogger();
+        var client = new CosmosDbClient(adapter, logger,
+            new CosmosDbMessageStoreOptions { EnableMessagesAndAuditsContainerTtl = true });
+
+        var calls = Enumerable.Range(0, 2)
+            .Select(i => Task.Factory.StartNew(
+                () => client.StoreMessage(new MessageEntity
+                {
+                    MessageId = $"m-{i}",
+                    EventId = "e1",
+                    EndpointId = "ep",
+                }),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default).Unwrap())
+            .ToArray();
+        await Task.WhenAll(calls);
+
+        Assert.AreEqual(2, entered, "Two competing GetOrAdd factories must have entered EnsureContainerExistsAsync.");
+        var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning).ToList();
+        Assert.HasCount(1, warnings, "Concurrent first access must emit exactly one warning per client and container.");
+        Assert.AreEqual(CosmosDbClient.ContainerTtlDisabledEventId, warnings[0].EventId.Id);
+    }
+
+    private sealed record LogEntry(LogLevel Level, EventId EventId, string Message);
+
+    private sealed class CapturingLogger : ILogger<CosmosDbClient>
+    {
+        private readonly ConcurrentQueue<LogEntry> _entries = new();
+
+        public IReadOnlyList<LogEntry> Entries => _entries.ToList();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => _entries.Enqueue(new LogEntry(logLevel, eventId, formatter(state, exception)));
     }
 
     // ── The write `nb container resubmit` performs ──

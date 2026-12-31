@@ -34,7 +34,32 @@ public sealed class CosmosDbMessageStoreRegistrationTests
     [TestMethod]
     public void Retention_defaults_to_unlimited_when_configuration_is_silent()
     {
-        Assert.AreEqual(-1, Resolve().UnresolvedRetentionDays);
+        var options = Resolve();
+
+        Assert.AreEqual(-1, options.UnresolvedRetentionDays);
+        Assert.IsFalse(options.EnableMessagesAndAuditsContainerTtl);
+    }
+
+    [TestMethod]
+    public void Messages_and_audits_container_ttl_binds_from_configuration()
+    {
+        var options = Resolve(config: new() { ["NimBus:Cosmos:EnableMessagesAndAuditsContainerTtl"] = "true" });
+
+        Assert.IsTrue(options.EnableMessagesAndAuditsContainerTtl);
+    }
+
+    [TestMethod]
+    public void Messages_and_audits_container_ttl_code_configuration_wins_over_configuration()
+    {
+        var disabled = Resolve(
+            config: new() { ["NimBus:Cosmos:EnableMessagesAndAuditsContainerTtl"] = "true" },
+            configure: o => o.EnableMessagesAndAuditsContainerTtl = false);
+        var enabled = Resolve(
+            config: new() { ["NimBus:Cosmos:EnableMessagesAndAuditsContainerTtl"] = "false" },
+            configure: o => o.EnableMessagesAndAuditsContainerTtl = true);
+
+        Assert.IsFalse(disabled.EnableMessagesAndAuditsContainerTtl);
+        Assert.IsTrue(enabled.EnableMessagesAndAuditsContainerTtl);
     }
 
     [TestMethod]

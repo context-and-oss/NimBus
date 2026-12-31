@@ -72,6 +72,13 @@ public interface ICosmosDatabaseAdapter
 
 public interface ICosmosContainerAdapter
 {
+    /// <summary>
+    /// Container properties returned by the server when this handle was resolved through
+    /// <see cref="ICosmosDatabaseAdapter.CreateContainerIfNotExistsAsync(ContainerProperties, CancellationToken)"/>,
+    /// or <see langword="null"/> when the adapter does not report them.
+    /// </summary>
+    ContainerProperties? ResolvedProperties => null;
+
     FeedIterator<T> GetItemQueryIterator<T>(QueryDefinition queryDefinition);
     FeedIterator<T> GetItemQueryIterator<T>(QueryDefinition queryDefinition, string? continuationToken = null, QueryRequestOptions? requestOptions = null);
     FeedIterator<T> GetItemQueryIterator<T>(string queryText);
@@ -255,6 +262,8 @@ internal sealed class TransientTranslatingCosmosContainerAdapter : ICosmosContai
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _logger = logger;
     }
+
+    public ContainerProperties? ResolvedProperties => _inner.ResolvedProperties;
 
     public FeedIterator<T> GetItemQueryIterator<T>(QueryDefinition queryDefinition) =>
         WrapQueryIterator(() => _inner.GetItemQueryIterator<T>(queryDefinition));
@@ -502,7 +511,7 @@ public sealed class CosmosDatabaseAdapter : ICosmosDatabaseAdapter
                 cancellationToken: cancellationToken),
             cancellationToken,
             _logger);
-        return new CosmosContainerAdapter(response.Container, _logger);
+        return new CosmosContainerAdapter(response.Container, _logger, response.Resource);
     }
 }
 
@@ -510,17 +519,22 @@ public sealed class CosmosContainerAdapter : ICosmosContainerAdapter
 {
     private readonly Container _container;
     private readonly ILogger? _logger;
+    private readonly ContainerProperties? _resolvedProperties;
 
     public CosmosContainerAdapter(Container container)
-        : this(container, null)
+        : this(container, null, null)
     {
     }
 
-    internal CosmosContainerAdapter(Container container, ILogger? logger)
+    internal CosmosContainerAdapter(Container container, ILogger? logger, ContainerProperties? resolvedProperties = null)
     {
         _container = container;
         _logger = logger;
+        _resolvedProperties = resolvedProperties;
     }
+
+    /// <inheritdoc />
+    public ContainerProperties? ResolvedProperties => _resolvedProperties;
 
     public FeedIterator<T> GetItemQueryIterator<T>(QueryDefinition queryDefinition) =>
         CosmosExceptionTranslation.Wrap(_container.GetItemQueryIterator<T>(queryDefinition), _logger);

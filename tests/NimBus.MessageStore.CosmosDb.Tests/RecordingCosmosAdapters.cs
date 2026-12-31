@@ -19,11 +19,31 @@ namespace NimBus.MessageStore.CosmosDb.Tests;
 /// </summary>
 internal sealed class RecordingCosmosClientAdapter : ICosmosClientAdapter, ICosmosDatabaseAdapter
 {
+    private readonly object _gate = new();
     private readonly Dictionary<string, RecordingCosmosContainerAdapter> _containers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ContainerProperties?> _resolvedPropertiesByContainer = new(StringComparer.Ordinal);
 
     /// <summary>Every container creation in order: the id, and the properties when the
     /// <see cref="ContainerProperties"/> overload was used (null when the id/partition-key one was).</summary>
     public List<(string Id, ContainerProperties? Properties)> ContainerCreations { get; } = new();
+
+    /// <summary>Optional synchronous hook run inside <see cref="CreateContainerIfNotExistsAsync(ContainerProperties, CancellationToken)"/>
+    /// before returning its task, so concurrency tests can hold competing <c>ConcurrentDictionary.GetOrAdd</c>
+    /// factory invocations at a synchronous barrier.</summary>
+    public Action<string>? OnCreateContainerEntering { get; set; }
+
+    /// <summary>Scripts the server-side <see cref="ContainerProperties"/> reported by the returned
+    /// container adapter for <paramref name="containerId"/> (or <see langword="null"/> to simulate
+    /// an adapter that does not report container properties).</summary>
+    public void SetResolvedProperties(string containerId, ContainerProperties? properties)
+    {
+        lock (_gate)
+        {
+            _resolvedPropertiesByContainer[containerId] = properties;
+            if (_containers.TryGetValue(containerId, out var existing))
+                existing.ResolvedProperties = properties;
+        }
+    }
 
     public ICosmosDatabaseAdapter GetDatabase(string id) => this;
 
@@ -31,26 +51,38 @@ internal sealed class RecordingCosmosClientAdapter : ICosmosClientAdapter, ICosm
 
     public RecordingCosmosContainerAdapter Container(string id)
     {
-        if (!_containers.TryGetValue(id, out var container))
+        lock (_gate)
         {
-            container = new RecordingCosmosContainerAdapter();
-            _containers[id] = container;
-        }
+            if (!_containers.TryGetValue(id, out var container))
+            {
+                container = new RecordingCosmosContainerAdapter();
+                if (_resolvedPropertiesByContainer.TryGetValue(id, out var props))
+                    container.ResolvedProperties = props;
+                _containers[id] = container;
+            }
 
-        return container;
+            return container;
+        }
     }
 
     /// <summary>The properties a container was created with, or null when it was created
     /// through the id/partition-key overload. Throws when the container was never created.</summary>
-    public ContainerProperties? CreationPropertiesFor(string id) =>
-        ContainerCreations.Single(c => string.Equals(c.Id, id, StringComparison.Ordinal)).Properties;
+    public ContainerProperties? CreationPropertiesFor(string id)
+    {
+        lock (_gate)
+            return ContainerCreations.Single(c => string.Equals(c.Id, id, StringComparison.Ordinal)).Properties;
+    }
 
-    public bool WasCreated(string id) =>
-        ContainerCreations.Exists(c => string.Equals(c.Id, id, StringComparison.Ordinal));
+    public bool WasCreated(string id)
+    {
+        lock (_gate)
+            return ContainerCreations.Exists(c => string.Equals(c.Id, id, StringComparison.Ordinal));
+    }
 
     public Task<ICosmosContainerAdapter> CreateContainerIfNotExistsAsync(string id, string partitionKeyPath)
     {
-        ContainerCreations.Add((id, null));
+        lock (_gate)
+            ContainerCreations.Add((id, null));
         return Task.FromResult<ICosmosContainerAdapter>(Container(id));
     }
 
@@ -59,7 +91,9 @@ internal sealed class RecordingCosmosClientAdapter : ICosmosClientAdapter, ICosm
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(containerProperties);
-        ContainerCreations.Add((containerProperties.Id, containerProperties));
+        OnCreateContainerEntering?.Invoke(containerProperties.Id);
+        lock (_gate)
+            ContainerCreations.Add((containerProperties.Id, containerProperties));
         return Task.FromResult<ICosmosContainerAdapter>(Container(containerProperties.Id));
     }
 }
@@ -88,6 +122,10 @@ internal sealed class LegacyCosmosClientAdapter : ICosmosClientAdapter, ICosmosD
 
 internal sealed class RecordingCosmosContainerAdapter : ICosmosContainerAdapter
 {
+    private readonly object _writeGate = new();
+
+    public ContainerProperties? ResolvedProperties { get; set; }
+
     public List<string> ReplacedIds { get; } = new();
 
     public Task<ItemResponse<T>> ReplaceItemAsync<T>(T item, string id, PartitionKey partitionKey, ItemRequestOptions requestOptions)
@@ -207,14 +245,18 @@ internal sealed class RecordingCosmosContainerAdapter : ICosmosContainerAdapter
 
     public Task<ItemResponse<T>> UpsertItemAsync<T>(T item, PartitionKey partitionKey = default, ItemRequestOptions? requestOptions = null)
     {
-        if (ScriptedUpsertFailures.Count > 0 && ScriptedUpsertFailures.Dequeue() is { } failure)
+        lock (_writeGate)
         {
+            if (ScriptedUpsertFailures.Count > 0 && ScriptedUpsertFailures.Dequeue() is { } failure)
+            {
+                CapturedRequestOptions.Add(requestOptions);
+                return Task.FromException<ItemResponse<T>>(failure);
+            }
+
+            UpsertedItems.Add(item);
             CapturedRequestOptions.Add(requestOptions);
-            return Task.FromException<ItemResponse<T>>(failure);
         }
 
-        UpsertedItems.Add(item);
-        CapturedRequestOptions.Add(requestOptions);
         // Like the Cosmos SDK, a successful upsert always returns a response: the stores log
         // its status code.
         return Task.FromResult<ItemResponse<T>>(new FakeItemResponse<T>(item, "\"etag\""));
