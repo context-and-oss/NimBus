@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NimBus · Interactive data flow simulation</title>
 <meta name="description" content="Watch simulated traffic flow through a NimBus topology: session blocking, deferral, operator or AI recovery, and the Resolver audit trail.">
-<link rel="stylesheet" href="../overview.css">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="NimBus">
@@ -17,120 +16,177 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console.">
 <meta name="twitter:card" content="summary_large_image">
+<script src="../js/theme-init.js"></script>
+<link rel="stylesheet" href="../css/tokens.css">
+<link rel="stylesheet" href="../css/base.css">
+<link rel="stylesheet" href="../css/pages.css">
+<script defer src="../js/theme.js"></script>
 <style>
+  @supports not (color: light-dark(black, white)) {
+    .sim {
+      --ev-order:#1d4ed8; --ev-customer:#b03a6f; --ev-payment:#0369a1;
+      --ev-shipment:#c2541a; --ev-inventory:#4d7c0f; --ev-notified:#a21caf;
+      --sim-edge:#6b6456; --sim-platform:#4e5c6e; --sim-manager-bg:#f7dfe9;
+      --sim-glow:rgb(26 24 20 / .24);
+    }
+  }
+  @supports (color: light-dark(black, white)) {
+    .sim {
+      --ev-order: light-dark(#1d4ed8, #60a5fa);
+      --ev-customer: light-dark(#b03a6f, #f07fb2);
+      --ev-payment: light-dark(#0369a1, #38bdf8);
+      --ev-shipment: light-dark(#c2541a, #fb923c);
+      --ev-inventory: light-dark(#4d7c0f, #a3e635);
+      --ev-notified: light-dark(#a21caf, #e879f9);
+      --sim-edge: light-dark(#6b6456, #877f6e);
+      --sim-platform: light-dark(#4e5c6e, #8ea0b8);
+      --sim-manager-bg: light-dark(#f7dfe9, #2b1622);
+      --sim-glow: light-dark(rgb(26 24 20 / .24), currentColor);
+    }
+  }
   .sim{
-    --bg:#0b1220; --panel:#111a2c; --panel2:#0e1626; --border:#1e2a44;
-    --text:#e2e8f0; --muted:#8aa0bf; --faint:#5b7299;
-    background:var(--bg);color:var(--text);font-size:14px;line-height:1.45;
+    background:var(--bg);color:var(--ink);font-size:14px;line-height:1.45;
     border-top:1px solid var(--border);
   }
   .sim p{margin:0}
-  .sim code{color:inherit;background:rgba(255,255,255,.06);border-color:var(--border)}
   .controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
-    padding:12px 22px;background:var(--panel2);border-bottom:1px solid var(--border)}
-  .controls button{background:#1b2a47;border:1px solid #2c3e63;color:var(--text);
-    padding:6px 12px;border-radius:8px;font-size:12.5px;cursor:pointer}
-  .controls button:hover{background:#23365a}
-  .controls button.armed{background:#5b1d1d;border-color:#f87171;color:#fecaca}
-  .controls label{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
-  .controls input[type=range]{width:110px;accent-color:#60a5fa}
+    padding:12px 22px;background:var(--surface);border-bottom:1px solid var(--border)}
+  .controls button{background:var(--surface-2);border:1px solid var(--border-strong);color:var(--ink);
+    padding:6px 12px;border-radius:var(--radius-md);font-family:var(--font-sans);font-size:12.5px;font-weight:600;cursor:pointer}
+  .controls button:hover{background:var(--surface-3);border-color:var(--ink-subtle)}
+  .controls button.armed{background:var(--st-failed-bg);border-color:var(--st-failed);color:var(--st-failed-ink)}
+  .controls label{font-size:12.5px;color:var(--ink-muted);display:flex;align-items:center;gap:6px}
+  .controls input[type=range]{width:110px;accent-color:var(--accent)}
+  .controls input[type=checkbox]{accent-color:var(--accent)}
   .sim-body{display:flex;align-items:flex-start}
   .canvas{flex:1;min-width:0;padding:10px 6px 16px 14px}
   .scroller{overflow-x:auto}
   .scroller svg{width:100%;min-width:860px;height:auto;display:block}
-  .sim aside{width:392px;flex:none;border-left:1px solid var(--border);background:var(--panel);
+  .sim aside{width:392px;flex:none;border-left:1px solid var(--border);background:var(--surface);
     padding:14px 16px;display:flex;flex-direction:column;gap:12px;
     height:100vh;overflow-y:auto;position:sticky;top:0}
-  .sim aside h2{margin:0;font-size:14px;line-height:1.45;letter-spacing:0;font-weight:650}
-  .sim aside h2 small{color:var(--muted);font-weight:400}
-  .sim aside h3{margin:8px 0 2px;font-size:11px;line-height:1.45;text-transform:uppercase;letter-spacing:.8px;color:var(--faint)}
+  .sim aside h2{margin:0;font-size:14px;line-height:1.45;letter-spacing:0;font-weight:700;color:var(--ink)}
+  .sim aside h2 small{color:var(--ink-muted);font-weight:400}
+  .sim aside h3{margin:8px 0 2px;font-size:11px;line-height:1.45;text-transform:uppercase;letter-spacing:.8px;color:var(--ink-subtle)}
   .gauges{display:flex;gap:8px}
-  .gauge{flex:1;background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:8px 10px}
-  .gauge b{display:block;font-size:20px;font-weight:650}
-  .gauge span{font-size:10.5px;color:var(--muted)}
-  .srow{display:grid;grid-template-columns:96px 34px 1fr;align-items:center;gap:8px;margin:3px 0;font-size:12px}
-  .srow .cnt{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
-  .bar{height:7px;border-radius:4px;background:#1a2640;overflow:hidden}
+  .gauge{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);padding:8px 10px}
+  .gauge b{display:block;font-size:20px;font-weight:700;color:var(--ink)}
+  .gauge span{font-size:10.5px;color:var(--ink-muted)}
+  .srow{display:grid;grid-template-columns:96px 34px 1fr;align-items:center;gap:8px;margin:3px 0;font-size:12px;font-weight:600}
+  .srow .cnt{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-muted);font-weight:500}
+  .bar{height:7px;border-radius:4px;background:var(--surface-2);border:1px solid var(--border);overflow:hidden}
   .bar i{display:block;height:100%;border-radius:4px;width:0%;transition:width .35s}
-  #blocked .empty{font-size:12px;color:var(--faint);padding:6px 2px}
+  #blocked .empty{font-size:12px;color:var(--ink-subtle);padding:6px 2px}
   .brow{display:flex;justify-content:space-between;align-items:center;gap:8px;
-    background:#1c1426;border:1px solid #4c2a35;border-radius:9px;padding:7px 10px;margin:5px 0;font-size:12px}
-  .brow b{color:#fca5a5}
-  .brow span{color:var(--muted);font-size:11px}
+    background:var(--st-failed-wash);border:1px solid var(--st-failed-border);border-radius:var(--radius-lg);padding:7px 10px;margin:5px 0;font-size:12px}
+  .brow b{color:var(--st-failed-ink)}
+  .brow span{color:var(--ink-muted);font-size:11px}
   .bbtns{display:flex;gap:5px}
-  .bbtns button{background:#1b2a47;border:1px solid #2c3e63;color:var(--text);
-    font-size:11px;padding:3px 8px;border-radius:6px;cursor:pointer}
-  .bbtns button:hover{background:#23365a}
-  #log{flex:1;min-height:160px;overflow-y:auto;display:flex;flex-direction:column;gap:1px}
-  .lrow{display:flex;gap:7px;align-items:baseline;font-size:11.5px;padding:2.5px 4px;border-radius:5px}
-  .lrow:nth-child(odd){background:rgba(255,255,255,.025)}
-  .lrow time{color:var(--faint);font-variant-numeric:tabular-nums;flex:none;font-size:10.5px}
+  .bbtns button{background:var(--surface);border:1px solid var(--border-strong);color:var(--ink);
+    font-family:var(--font-sans);font-size:11px;font-weight:600;padding:3px 8px;border-radius:var(--radius-sm);cursor:pointer}
+  .bbtns button:hover{background:var(--surface-2);border-color:var(--ink-subtle)}
+  #log{flex:1;min-height:160px;overflow-y:auto;display:flex;flex-direction:column;gap:2px}
+  .lrow{display:flex;gap:7px;align-items:baseline;font-size:11.5px;padding:3px 5px;border-radius:var(--radius-sm)}
+  .lrow:nth-child(odd){background:var(--surface-2)}
+  .lrow time{color:var(--ink-subtle);font-variant-numeric:tabular-nums;flex:none;font-size:10.5px;font-family:var(--font-mono)}
   .lrow .chip{flex:none;font-size:9px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;
-    padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.06)}
+    padding:1px 5px;border-radius:4px;background:var(--bg);border:1px solid var(--border)}
   .lrow .bullet{flex:none;width:7px;height:7px;border-radius:50%;display:inline-block;position:relative;top:0}
-  .lrow .msg{color:#c7d4e8;min-width:0}
-  .legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:8px 6px 0;font-size:11px;color:var(--muted)}
-  .legend .grp{font-weight:600;color:var(--faint);text-transform:uppercase;font-size:10px;letter-spacing:.6px;align-self:center}
+  .lrow .msg{color:var(--ink);min-width:0}
+  .legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:8px 6px 0;font-size:11.5px;color:var(--ink-muted)}
+  .legend .grp{font-weight:700;color:var(--ink-subtle);text-transform:uppercase;font-size:10px;letter-spacing:.6px;align-self:center}
   .legend .it{display:flex;align-items:center;gap:5px}
   .legend .dot{width:9px;height:9px;border-radius:50%}
-  .footnote{font-size:11px;color:var(--faint);margin:8px 6px 0;max-width:1100px}
+  .legend .dot.outcome-dot{outline:1.5px dashed var(--ink);outline-offset:1.5px}
+  .footnote{font-size:11.5px;color:var(--ink-subtle);margin:10px 6px 0;max-width:1100px}
   @media (max-width:1279px){
     .sim-body{flex-direction:column;align-items:stretch}
     .sim aside{width:auto;height:auto;position:static;border-left:0;border-top:1px solid var(--border)}
     #log{max-height:320px}
   }
   /* SVG */
-  .busbox{fill:#0d1830;stroke:#22335a;stroke-width:1.2;rx:14}
-  .bustitle{fill:#9db4d8;font-size:14px;font-weight:650}
-  .bussub{fill:#5b7299;font-size:10.5px}
-  .node{fill:#131e33;stroke-width:1.4;rx:11}
-  .node.producer{stroke:#3b82f6}
-  .node.endpoint{stroke:#2dd4bf}
-  .node.agent{stroke:#a78bfa;fill:#171430}
-  .node.platform{stroke:#64748b}
+  .busbox{fill:var(--surface);stroke:var(--border-strong);stroke-width:1.2;rx:14}
+  .bustitle{fill:var(--ink);font-size:14px;font-weight:700}
+  .bussub{fill:var(--ink-subtle);font-size:10.5px}
+  .node{fill:var(--surface);stroke-width:1.5;rx:11}
+  .node.producer{stroke:var(--st-moving)}
+  .node.endpoint{stroke:var(--tone-teal)}
+  .node.agent{stroke:var(--tone-violet);fill:var(--tone-violet-bg)}
+  .node.platform{stroke:var(--border-strong)}
   .ntag{font-size:9px;font-weight:700;letter-spacing:1px}
-  .ntag.producer{fill:#60a5fa}.ntag.endpoint{fill:#2dd4bf}.ntag.agent{fill:#c4b5fd}.ntag.platform{fill:#94a3b8}
-  .ntitle{fill:#e8eefb;font-size:15px;font-weight:650}
-  .nsub{fill:#8aa0bf;font-size:10.5px}
-  .chiprect{fill:#16233c;stroke:#2c3e63;stroke-width:1.1;rx:9}
-  .chiprect.resolver{stroke:#818cf8;fill:#161a38}
-  .chiprect.manager{stroke:#f472b6;fill:#1d1530}
-  .chiplabel{fill:#d7e2f4;font-size:13px;font-weight:600}
-  .chipnote{fill:#5b7299;font-size:9.5px}
-  .edge{fill:none;stroke:#36486c;stroke-width:1.4;stroke-opacity:.5;transition:stroke .25s,stroke-opacity .25s,stroke-width .25s}
-  .edge.dashed{stroke-dasharray:5 5;stroke:#43536f}
-  .edge.on{stroke:#7dd3fc;stroke-opacity:.95;stroke-width:2}
-  .parkstrip{fill:none;stroke:#fbbf24;stroke-opacity:.45;stroke-dasharray:3 4;stroke-width:1;rx:7}
-  .parklabel{fill:#b9933a;font-size:9px}
-  .parkdot{fill:#fbbf24;animation:parkpulse 1.4s ease-in-out infinite}
-  @keyframes parkpulse{0%,100%{opacity:.55}50%{opacity:1}}
+  .ntag.producer{fill:var(--st-moving-ink)}.ntag.endpoint{fill:var(--tone-teal-ink)}.ntag.agent{fill:var(--tone-violet-ink)}.ntag.platform{fill:var(--ink-muted)}
+  .ntitle{fill:var(--ink);font-size:15px;font-weight:700}
+  .nsub{fill:var(--ink-muted);font-size:10.5px}
+  .chiprect{fill:var(--surface-2);stroke:var(--border-strong);stroke-width:1.1;rx:9}
+  .chiprect.resolver{stroke:var(--tone-violet);fill:var(--tone-violet-bg)}
+  .chiprect.manager{stroke:var(--ev-customer);fill:var(--sim-manager-bg)}
+  .chiplabel{fill:var(--ink);font-size:13px;font-weight:600}
+  .chipnote{fill:var(--ink-subtle);font-size:9.5px}
+  .chipnote.is-blocked{fill:var(--st-failed-ink);font-weight:700}
+  .edge{fill:none;stroke:var(--sim-edge);stroke-width:1.4;stroke-opacity:.72;transition:stroke .25s,stroke-opacity .25s,stroke-width .25s}
+  .edge.dashed{stroke-dasharray:5 5;stroke:var(--sim-edge)}
+  .edge.on{stroke:var(--accent);stroke-opacity:1;stroke-width:2.2}
+  .edge-arrow{fill:var(--sim-edge)}
+  .parkstrip{fill:var(--st-deferred-wash);stroke:var(--st-deferred-ink);stroke-opacity:.7;stroke-dasharray:3 4;stroke-width:1.2;rx:7}
+  .parklabel{fill:var(--st-deferred-ink);font-size:9.5px;font-weight:600}
+  .parkdot{fill:var(--st-deferred-ink);stroke:var(--bg);stroke-width:1;animation:parkpulse 1.4s ease-in-out infinite}
+  @keyframes parkpulse{0%,100%{opacity:.65}50%{opacity:1}}
   .pulse{animation:nodepulse .6s ease-out}
-  @keyframes nodepulse{0%{stroke-width:5;filter:drop-shadow(0 0 6px currentColor)}100%{stroke-width:1.4}}
-  .msgdot{filter:drop-shadow(0 0 4px currentColor)}
+  @keyframes nodepulse{0%{stroke-width:5;filter:drop-shadow(0 0 6px currentColor)}100%{stroke-width:1.5}}
+  .msgdot{filter:drop-shadow(0 0 3px var(--sim-glow))}
+  .msgdot.outcome-dot{stroke:var(--ink);stroke-width:1.8;stroke-dasharray:2.2 1.6}
+  @media print{
+    .controls{display:none}
+    .scroller svg{min-width:0}
+    .sim aside{position:static;height:auto;width:auto}
+  }
 </style>
 </head>
-<body>
-<a class="skip" href="#main">Skip to content</a>
-<nav aria-label="Main navigation">
-  <div class="wrap">
-    <a class="brand" href="../"><img src="../favicon.svg" width="32" height="32" alt="">NimBus</a>
-    <div class="links">
-      <a href="../#use-cases">Use cases</a>
-      <a href="../platform.html">How it works</a>
-      <a href="../features.html">Features</a>
-      <a href="../#agents">Agents</a>
-      <a href="../docs/">Docs</a>
-    </div>
-    <div class="tools">
-      <a href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
-      <a class="button" href="../getting-started.html">Try locally</a>
+<body class="subpage">
+<a class="skip-link" href="#main">Skip to content</a>
+<nav class="site-nav" aria-label="Main navigation">
+  <div class="nav-inner">
+    <a class="brand" href="../">
+      <svg width="22" height="22" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <path d="M5 22c0-3.5 2.8-6.3 6.3-6.3.7 0 1.4.1 2 .3.8-3.7 4.1-6.5 8-6.5 4.2 0 7.6 3.2 8.1 7.2 2.7.4 4.8 2.7 4.8 5.5 0 3.1-2.5 5.5-5.5 5.5H11.3C7.8 27.7 5 25 5 22z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
+        <circle class="brand-mark-dot" cx="29" cy="11" r="3.2"/>
+      </svg>
+      <span>NimBus<span class="brand-dot" aria-hidden="true">.</span></span>
+    </a>
+    <ul class="nav-links">
+      <li><a href="../#use-cases">Use cases</a></li>
+      <li><a href="../platform.html">How it works</a></li>
+      <li><a href="../features.html">Features</a></li>
+      <li><a href="../#agents">Agents</a></li>
+      <li><a href="../docs/">Docs</a></li>
+    </ul>
+    <div class="nav-tools">
+      <a class="nav-gh" href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="nav-cta" href="../getting-started.html">Try locally</a>
+      <button type="button" class="theme-toggle" id="themeToggle" aria-label="Switch to light theme" hidden>
+        <svg id="themeIcon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+        <span id="themeLabel">Light</span>
+      </button>
+      <details class="nav-menu">
+        <summary>Menu</summary>
+        <ul class="nav-menu-list">
+          <li><a href="../#use-cases">Use cases</a></li>
+          <li><a href="../platform.html">How it works</a></li>
+          <li><a href="../features.html">Features</a></li>
+          <li><a href="../#agents">Agents</a></li>
+          <li><a href="../docs/">Docs</a></li>
+        </ul>
+      </details>
     </div>
   </div>
 </nav>
 <main id="main">
-<header class="compact">
-  <div class="wrap">
-    <div class="eyebrow">Interactive simulation</div>
+<header class="page-head page-head-compact">
+  <div class="container">
+    <p class="band-kicker">Interactive simulation</p>
     <h1>Watch messages flow through NimBus.</h1>
     <p>Simulated CRM, ERP, and storefront traffic on a NimBus topology. Inject a payment failure to watch a session block, defer later messages, and recover.</p>
   </div>
@@ -176,6 +232,16 @@
   </div>
 </div>
 </main>
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <span>NimBus · Open-source .NET integration on Azure Service Bus</span>
+    <div class="footer-links">
+      <a href="../docs/">Documentation</a>
+      <a href="../docs/deployment">Deploy to Azure</a>
+      <a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE">MIT License</a>
+    </div>
+  </div>
+</footer>
 <script>
 'use strict';
 /* ---------- static model ---------- */
@@ -222,21 +288,21 @@ Object.entries(NODES).forEach(([id,n])=>ALL[id]=n);
 Object.entries(CHIPS).forEach(([id,c])=>ALL[id]={x:CHIP_X,y:c.y,w:CHIP_W,h:CHIP_H});
 
 const EV = {
-  OrderPlaced:        {name:'OrderPlaced',        color:'#60a5fa'},
-  CustomerRegistered: {name:'CustomerRegistered', color:'#f472b6'},
-  PaymentCaptured:    {name:'PaymentCaptured',    color:'#2dd4bf'},
-  ShipmentDispatched: {name:'ShipmentDispatched', color:'#fb923c'},
-  InventoryReserved:  {name:'InventoryReserved',  color:'#a3e635'},
-  CustomerNotified:   {name:'CustomerNotified',   color:'#e879f9'},
+  OrderPlaced:        {name:'OrderPlaced',        color:'var(--ev-order)'},
+  CustomerRegistered: {name:'CustomerRegistered', color:'var(--ev-customer)'},
+  PaymentCaptured:    {name:'PaymentCaptured',    color:'var(--ev-payment)'},
+  ShipmentDispatched: {name:'ShipmentDispatched', color:'var(--ev-shipment)'},
+  InventoryReserved:  {name:'InventoryReserved',  color:'var(--ev-inventory)'},
+  CustomerNotified:   {name:'CustomerNotified',   color:'var(--ev-notified)'},
 };
 const ST = {
-  published:   {label:'Published',    color:'#60a5fa'},
-  completed:   {label:'Completed',    color:'#34d399'},
-  failed:      {label:'Failed',       color:'#f87171'},
-  deferred:    {label:'Deferred',     color:'#fbbf24'},
-  resubmitted: {label:'Resubmitted',  color:'#22d3ee'},
-  skipped:     {label:'Skipped',      color:'#94a3b8'},
-  deadlettered:{label:'Dead-lettered',color:'#c084fc'},
+  published:   {label:'Published',    color:'var(--st-moving)',       ink:'var(--st-moving-ink)'},
+  completed:   {label:'Completed',    color:'var(--st-completed)',    ink:'var(--st-completed-ink)'},
+  failed:      {label:'Failed',       color:'var(--st-failed)',       ink:'var(--st-failed-ink)'},
+  deferred:    {label:'Deferred',     color:'var(--st-deferred-ink)', ink:'var(--st-deferred-ink)'},
+  resubmitted: {label:'Resubmitted',  color:'var(--tone-teal)',       ink:'var(--tone-teal-ink)'},
+  skipped:     {label:'Skipped',      color:'var(--ink-subtle)',      ink:'var(--ink-muted)'},
+  deadlettered:{label:'Dead-lettered',color:'var(--tone-violet)',     ink:'var(--tone-violet-ink)'},
 };
 const counters = Object.fromEntries(Object.keys(ST).map(k=>[k,0]));
 
@@ -295,7 +361,7 @@ function txt(parent,x,y,str,cls,anchorPos){const t=el('text',{x,y,class:cls},par
 const defs=el('defs',{},svg);
 const marker=el('marker',{id:'arrow',viewBox:'0 0 10 10',refX:'9',refY:'5',
   markerWidth:'6.5',markerHeight:'6.5',orient:'auto-start-reverse'},defs);
-el('path',{d:'M0,0 L10,5 L0,10 z',fill:'#46618f'},marker);
+el('path',{d:'M0,0 L10,5 L0,10 z',class:'edge-arrow'},marker);
 
 const gBus=el('g',{},svg), gEdges=el('g',{},svg), gChips=el('g',{},svg),
       gNodes=el('g',{},svg), gPark=el('g',{},svg), gDots=el('g',{},svg);
@@ -361,11 +427,11 @@ legend.innerHTML =
   Object.values(EV).map(e=>`<span class="it"><span class="dot" style="background:${e.color}"></span>${e.name}</span>`).join('')+
   '<span class="grp" style="margin-left:18px">Outcomes</span>'+
   ['completed','failed','deferred','resubmitted','skipped','deadlettered']
-    .map(k=>`<span class="it"><span class="dot" style="background:${ST[k].color}"></span>${ST[k].label}</span>`).join('');
+    .map(k=>`<span class="it"><span class="dot outcome-dot" style="background:${ST[k].color}"></span>${ST[k].label}</span>`).join('');
 
 const statsHost=document.getElementById('stats');
 statsHost.innerHTML=Object.entries(ST).map(([k,s])=>
-  `<div class="srow"><span style="color:${s.color}">${s.label}</span>`+
+  `<div class="srow"><span style="color:${s.ink}">${s.label}</span>`+
   `<span class="cnt" id="cnt_${k}">0</span>`+
   `<div class="bar"><i id="bar_${k}" style="background:${s.color}"></i></div></div>`).join('');
 
@@ -376,11 +442,11 @@ function after(ms,fn){timers.push({at:vt+ms,fn});}
 function sleep(ms){return new Promise(r=>after(ms,r));}
 function ease(t){return t*t*(3-2*t);}
 
-function go(key,{color='#60a5fa',dur,r=6}={}){
+function go(key,{color='var(--ev-order)',dur,r=6,outcome=false}={}){
   const e=EDGES[key];
   if(!e){console.warn('missing edge',key);return Promise.resolve();}
   dur=dur??Math.max(420,e.len*2.2);
-  const c=el('circle',{r,fill:color,class:'msgdot',style:`color:${color}`},gDots);
+  const c=el('circle',{r,fill:color,class:outcome?'msgdot outcome-dot':'msgdot',style:`color:${color}`},gDots);
   e.active++;e.el.classList.add('on');
   return new Promise(res=>{
     dots.push({e,c,start:vt,dur,res});
@@ -436,7 +502,7 @@ function log(text,status=null,bulletColor=null){
   if(bulletColor){const b=document.createElement('span');b.className='bullet';
     b.style.background=bulletColor;row.appendChild(b);}
   if(status){const c=document.createElement('span');c.className='chip';
-    c.style.color=ST[status].color;c.textContent=ST[status].label;row.appendChild(c);}
+    c.style.color=ST[status].ink;c.textContent=ST[status].label;row.appendChild(c);}
   const m=document.createElement('span');m.className='msg';m.textContent=text;row.appendChild(m);
   logHost.prepend(row);
   while(logHost.children.length>80)logHost.lastChild.remove();
@@ -468,7 +534,7 @@ function refreshBlocked(){
     `<div class="bbtns"><button data-s="${s.id}" data-a="resubmit">Resubmit</button>`+
     `<button data-s="${s.id}" data-a="skip">Skip</button></div></div>`).join('');}
   chipNotes.t_billing.textContent=blocked.size?`🔒 ${blocked.size} blocked`:'sessions on';
-  chipNotes.t_billing.setAttribute('fill',blocked.size?'#f87171':'#5b7299');
+  chipNotes.t_billing.classList.toggle('is-blocked',blocked.size>0);
   refreshStats();
 }
 document.getElementById('blocked').addEventListener('click',e=>{
@@ -480,12 +546,12 @@ document.getElementById('blocked').addEventListener('click',e=>{
 async function outcomeLegs(from,status){
   counters[status]++;refreshStats();
   const c=ST[status].color;
-  await go(`${from}>t_resolver`,{color:c,r:5});
-  await go('t_resolver>resolverWorker',{color:c,r:5});
+  await go(`${from}>t_resolver`,{color:c,r:5,outcome:true});
+  await go('t_resolver>resolverWorker',{color:c,r:5,outcome:true});
   pulseNode('resolverWorker');
-  await go('resolverWorker>cosmos',{color:c,r:5});
+  await go('resolverWorker>cosmos',{color:c,r:5,outcome:true});
   pulseNode('cosmos');
-  go('cosmos>webapp',{color:'#64748b',r:3}); // SignalR push, fire & forget
+  go('cosmos>webapp',{color:'var(--sim-platform)',r:3}); // SignalR push, fire & forget
 }
 
 async function analyticsLeg(fromChip,ev,sid,toForecast=true){
@@ -620,24 +686,24 @@ async function remediate(session,action,source){
   const stKey=action==='resubmit'?'resubmitted':'skipped';
   const col=ST[stKey].color;
   if(source==='agent'){
-    go('cosmos>webapp',{color:'#64748b',r:3});
-    await go('webapp>opsAgent',{color:'#94a3b8',r:4});
+    go('cosmos>webapp',{color:'var(--sim-platform)',r:3});
+    await go('webapp>opsAgent',{color:'var(--tone-violet)',r:4});
     await process('opsAgent',900);
     log(`✦ Ops Triage Agent: ${session.id} blocked by failed OrderPlaced → decided to ${action.toUpperCase()}`,stKey);
-    await go('opsAgent>webapp',{color:col});
-    await go('webapp>t_manager',{color:col});
+    await go('opsAgent>webapp',{color:col,outcome:true});
+    await go('webapp>t_manager',{color:col,outcome:true});
   }else{
     log(`Operator via WebApp: ${action.toUpperCase()} session ${session.id}`,stKey);
-    await go('webapp>t_manager',{color:col});
+    await go('webapp>t_manager',{color:col,outcome:true});
   }
-  await go('t_manager>t_billing',{color:col});
+  await go('t_manager>t_billing',{color:col,outcome:true});
   counters[stKey]++;
   session.blocked=false;session.remediating=false;blocked.delete(session.id);
   const parkedEls=session.parked.splice(0);
   layoutPark();refreshBlocked();
   if(action==='resubmit'){
     (async()=>{
-      await go('t_billing>billing',{color:col});
+      await go('t_billing>billing',{color:col,outcome:true});
       await process('billing',520);
       log(`Billing handled OrderPlaced · ${session.id} after resubmit`,'completed');
       await outcomeLegs('billing','completed');
@@ -651,7 +717,7 @@ async function remediate(session,action,source){
   for(const d of parkedEls){
     d.remove();
     (async()=>{
-      await go('t_billing>billing',{color:ST.deferred.color});
+      await go('t_billing>billing',{color:ST.deferred.color,outcome:true});
       await process('billing',420);
       await outcomeLegs('billing','completed');
     })();

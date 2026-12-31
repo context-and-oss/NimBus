@@ -70,14 +70,7 @@
   }
 }
 
-/* Subpage brand icon and persistent Try-locally action inside shared nav */
-.subpage .brand img {
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
-  flex-shrink: 0;
-}
-
+/* Persistent Try-locally action inside shared subpage nav */
 .nav-cta {
   display: inline-flex;
   align-items: center;
@@ -492,11 +485,6 @@
   .subpage .brand {
     font-size: 0.96rem;
     gap: 5px;
-  }
-
-  .subpage .brand img {
-    width: 20px;
-    height: 20px;
   }
 
   .subpage .nav-tools {

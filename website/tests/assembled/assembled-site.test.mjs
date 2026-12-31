@@ -273,9 +273,7 @@ test("all local links and anchors across every assembled site page resolve to re
     });
     assert.equal(response.status(), 200, `${urlPath} must load`);
     assert.deepEqual(failedAssets, [], `${urlPath} had broken local assets`);
-    if (urlPath === `${BASE_PREFIX}/` || urlPath === `${BASE_PREFIX}/incident-story.html` || urlPath === `${BASE_PREFIX}/404.html`) {
-      assert.deepEqual(externalRequests, [], `${urlPath} must make zero external requests`);
-    }
+    assert.deepEqual(externalRequests, [], `${urlPath} must make zero external requests`);
 
     const links = await page.evaluate(() =>
       [...document.querySelectorAll("a[href]")].map(a => ({
@@ -304,9 +302,7 @@ test("all local links and anchors across every assembled site page resolve to re
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(100);
     assert.deepEqual(failedAssets, [], `${urlPath} had broken local assets after scroll/resize`);
-    if (urlPath === `${BASE_PREFIX}/` || urlPath === `${BASE_PREFIX}/incident-story.html` || urlPath === `${BASE_PREFIX}/404.html`) {
-      assert.deepEqual(externalRequests, [], `${urlPath} made external requests after scroll/resize`);
-    }
+    assert.deepEqual(externalRequests, [], `${urlPath} made external requests after scroll/resize`);
   }
 
   // Also crawl every generated Docusaurus docs HTML page under _site/docs/ for broken local links
