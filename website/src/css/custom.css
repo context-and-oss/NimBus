@@ -1,36 +1,122 @@
-/* Portal theme on the Infima defaults. The blue is the portal's own; the landing pages in ../site use #125ce6. */
+/* NimBus documentation portal theme — Control Room warm cream / warm obsidian palette
+   and system font stacks matching ../site/css/tokens.css (zero external font requests).
+   Fenced code token colours remain owned by Prism in docusaurus.config.js. */
 
 :root {
-  --ifm-color-primary: #006dc1;
-  --ifm-color-primary-dark: #0062ae;
-  --ifm-color-primary-darker: #005da4;
-  --ifm-color-primary-darkest: #004c87;
-  --ifm-color-primary-light: #0078d4;
-  --ifm-color-primary-lighter: #007dde;
-  --ifm-color-primary-lightest: #0b8ef7;
-  --ifm-font-family-base: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --ifm-heading-color: #182538;
+  --ifm-font-family-base: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --ifm-font-family-monospace: "Cascadia Mono", "Consolas", ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Coral action/link ramp (matches Control Room --accent-text #a14013 and --accent #b84b18) */
+  --ifm-color-primary: #a14013;
+  --ifm-color-primary-dark: #913a11;
+  --ifm-color-primary-darker: #893610;
+  --ifm-color-primary-darkest: #712d0d;
+  --ifm-color-primary-light: #b14615;
+  --ifm-color-primary-lighter: #b84b18;
+  --ifm-color-primary-lightest: #d45f25;
+
+  /* Surfaces, typography, and borders (light theme) */
+  --ifm-background-color: #f4f2ea;
+  --ifm-background-surface-color: #faf8f2;
+  --ifm-navbar-background-color: #faf8f2;
+  --ifm-card-background-color: #faf8f2;
+  --ifm-font-color-base: #1a1814;
+  --ifm-color-content: #1a1814;
+  --ifm-color-content-secondary: #4a463d;
+  --ifm-heading-color: #1a1814;
+  --ifm-code-background: #ece7da;
   --ifm-code-font-size: 92%;
-  --ifm-footer-background-color: #141e2d;
-  --docusaurus-highlighted-code-line-bg: rgba(0, 109, 193, 0.12);
+  --ifm-table-border-color: #ddd6c4;
+  --ifm-table-stripe-background: #faf8f2;
+  --ifm-toc-border-color: #ddd6c4;
+  --ifm-hr-background-color: #ddd6c4;
+  --ifm-blockquote-border-color: #c2b9a2;
+  --ifm-blockquote-color: #4a463d;
+
+  /* Status / admonition tokens (light theme) */
+  --ifm-color-info-contrast-background: #d8e3f2;
+  --ifm-color-info-contrast-foreground: #1f4675;
+  --ifm-color-info-dark: #3a6fb0;
+  --ifm-color-success-contrast-background: #dcefe4;
+  --ifm-color-success-contrast-foreground: #185838;
+  --ifm-color-success-dark: #2e8f5e;
+  --ifm-color-warning-contrast-background: #f6e7c7;
+  --ifm-color-warning-contrast-foreground: #734b09;
+  --ifm-color-warning-dark: #c98a1b;
+  --ifm-color-danger-contrast-background: #f4d9d3;
+  --ifm-color-danger-contrast-foreground: #84271a;
+  --ifm-color-danger-dark: #c2412e;
+
+  /* Local search modal readability (light theme) */
+  --search-local-modal-background: #f4f2ea;
+  --search-local-hit-background: #faf8f2;
+  --search-local-hit-color: #1a1814;
+  --search-local-muted-color: #5c574c;
+  --search-local-highlight-color: #a14013;
+  --search-local-hit-active-color: #ffffff;
+
+  --ifm-footer-background-color: #161410;
+  --docusaurus-highlighted-code-line-bg: rgba(184, 75, 24, 0.12);
 }
 
-[data-theme='dark'] {
-  --ifm-color-primary: #46b4ff;
-  --ifm-color-primary-dark: #26a7ff;
-  --ifm-color-primary-darker: #16a0ff;
-  --ifm-color-primary-darkest: #0086e4;
-  --ifm-color-primary-light: #66c1ff;
-  --ifm-color-primary-lighter: #76c8ff;
-  --ifm-color-primary-lightest: #a6dbff;
-  --ifm-heading-color: #f3f6fa;
-  --ifm-background-color: #141e2d;
-  --ifm-background-surface-color: #182538;
-  --docusaurus-highlighted-code-line-bg: rgba(70, 180, 255, 0.18);
+html[data-theme='dark'] {
+  /* Coral action/link ramp (matches Control Room --accent-text #f39567 and --accent #e8743c) */
+  --ifm-color-primary: #f39567;
+  --ifm-color-primary-dark: #ef834e;
+  --ifm-color-primary-darker: #e8743c;
+  --ifm-color-primary-darkest: #d45f25;
+  --ifm-color-primary-light: #f6a67f;
+  --ifm-color-primary-lighter: #f8b08d;
+  --ifm-color-primary-lightest: #fbc9b0;
+
+  /* Surfaces, typography, and borders (dark theme) */
+  --ifm-background-color: #0f0e0b;
+  --ifm-background-surface-color: #161410;
+  --ifm-navbar-background-color: #161410;
+  --ifm-card-background-color: #161410;
+  --ifm-font-color-base: #f4f2ea;
+  --ifm-color-content: #f4f2ea;
+  --ifm-color-content-secondary: #b8b2a3;
+  --ifm-heading-color: #f4f2ea;
+  --ifm-code-background: #1e1b16;
+  --ifm-table-border-color: #29251e;
+  --ifm-table-stripe-background: #161410;
+  --ifm-toc-border-color: #29251e;
+  --ifm-hr-background-color: #29251e;
+  --ifm-blockquote-border-color: #413b31;
+  --ifm-blockquote-color: #b8b2a3;
+
+  /* Status / admonition tokens (dark theme) */
+  --ifm-color-info-contrast-background: #142336;
+  --ifm-color-info-contrast-foreground: #b2d4fa;
+  --ifm-color-info-dark: #5e9ee6;
+  --ifm-color-success-contrast-background: #112a1d;
+  --ifm-color-success-contrast-foreground: #a4e8c2;
+  --ifm-color-success-dark: #3fb376;
+  --ifm-color-warning-contrast-background: #31230b;
+  --ifm-color-warning-contrast-foreground: #f8d890;
+  --ifm-color-warning-dark: #e5a832;
+  --ifm-color-danger-contrast-background: #381712;
+  --ifm-color-danger-contrast-foreground: #fcbcb1;
+  --ifm-color-danger-dark: #e55a47;
+
+  /* Local search modal readability (dark theme: dark ink on coral active hit) */
+  --search-local-modal-background: #0f0e0b;
+  --search-local-hit-background: #161410;
+  --search-local-hit-color: #f4f2ea;
+  --search-local-muted-color: #9a9485;
+  --search-local-highlight-color: #f39567;
+  --search-local-hit-active-color: #12100c;
+
+  --docusaurus-highlighted-code-line-bg: rgba(232, 116, 60, 0.18);
 }
 
 .footer--dark {
-  --ifm-footer-background-color: #141e2d;
+  --ifm-footer-background-color: #161410;
+  --ifm-footer-color: #b8b2a3;
+  --ifm-footer-title-color: #f4f2ea;
+  --ifm-footer-link-color: #f4f2ea;
+  --ifm-footer-link-hover-color: #f39567;
 }
 
 /* Wide reference tables scroll inside the page instead of stretching it. */
