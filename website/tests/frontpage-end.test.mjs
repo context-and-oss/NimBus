@@ -500,7 +500,7 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
   assert.match(data.sections[0].text, /preview/i, "private networking preview marker must remain");
   assert.match(data.sections[0].text, /unverified/i, "private networking unverified-live note must remain");
 
-  // Agents section: no tool names, exact approved body + Ops Agent private notice, no promise/date.
+  // Agents section: no tool names, exact approved body + Ops Agent private notice, no promise/date, link to incident-story.html.
   const agentsText = data.sections[2].text;
   assert.equal(/\bnimbus_[a-z_]+/i.test(agentsText), false, "Agents section must not list MCP tool names on the front page");
   assert.match(agentsText, /The operator MCP server is open source and part of NimBus\./);
@@ -509,6 +509,7 @@ test("end sections, eight areas with bespoke visuals and details, agents, suppor
   assert.match(agentsText, /WebApp roles and auditing apply, with extra limits on actions and payload access\./);
   assert.match(agentsText, /NimBus Ops Agent is private and is not included with NimBus\./);
   assert.equal(/coming soon|roadmap|quarter|202\d/i.test(agentsText), false, "Agents section must make no promise or date");
+  assert.equal(await page.locator('#agents a[href="incident-story.html"]').innerText(), "One failure, five steps →");
 
   // Who stands behind it: exact Context& support line and link.
   const behindText = data.sections[3].text;
@@ -776,11 +777,12 @@ test("Run it commands match README/docs (with drift mutations rejected), copy wo
       await firstDetails.locator("summary").click();
       assert.equal(await firstDetails.evaluate(el => el.open), true, "<details> must open without JavaScript");
 
-      // Without JavaScript at 320px: #agents stays readable with private Ops Agent notice and exact visible MCP link.
+      // Without JavaScript at 320px: #agents stays readable with private Ops Agent notice, incident story link, and exact visible MCP link.
       await page.setViewportSize({ width: 320, height: 900 });
       const agentsSec = page.locator("#agents");
       assert.match(await agentsSec.innerText(), /NimBus Ops Agent is private and is not included with NimBus\./);
       assert.ok(await agentsSec.locator('a[href="docs/mcp-server#connect-a-client"]').isVisible(), "exact MCP connect link must be visible without JS at 320px");
+      assert.ok(await agentsSec.locator('a[href="incident-story.html"]').isVisible(), "incident-story.html link must be visible without JS at 320px");
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no-JS 320px must not overflow");
     })(),
   ]);
@@ -1168,4 +1170,91 @@ test("opening details pushes nothing sideways, closed phone cards stay <= 260px,
     checkContrastAndSvgs("light"),
     checkPhoneClsAndBudget(),
   ]);
+});
+
+test("incident-story.html renders approved five-step text, light/dark WCAG AA contrast, no-JS layout, and 320-1440px fit", async t => {
+  const docsDir = path.join(repoRoot, "docs");
+  const headingCache = new Map();
+  const openStory = async (opts = {}) => {
+    const page = await browser.newPage(opts);
+    t.after(() => page.close());
+    const ext = [], bad = [];
+    await page.route("**/*", route => {
+      const u = new URL(route.request().url());
+      if (u.origin !== origin && u.protocol !== "data:") { ext.push(u.href); return route.abort(); }
+      return route.continue();
+    });
+    page.on("response", r => { if (r.status() >= 400) bad.push(`${r.status()} ${new URL(r.url()).pathname}`); });
+    const res = await page.goto(`${origin}${BASE_PREFIX}/incident-story.html`, { waitUntil: "networkidle" });
+    assert.equal(res.status(), 200);
+    assert.deepEqual(ext, []);
+    assert.deepEqual(bad, []);
+    return page;
+  };
+
+  for (const [colorScheme, expectedBg] of [["dark", "rgb(15, 14, 11)"], ["light", "rgb(244, 242, 234)"]]) {
+    const page = await openStory({ viewport: { width: 1280, height: 900 }, colorScheme });
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), expectedBg);
+    const info = await page.evaluate(() => {
+      const headings = [...document.querySelectorAll("main h1, main h2, main h3, main h4")].map(h => h.tagName);
+      const steps = [...document.querySelectorAll("ol.inc-steps > li")].map(li => ({
+        title: li.querySelector("h2")?.textContent?.trim() ?? "",
+        actor: li.querySelector(".inc-who")?.textContent?.trim() ?? "",
+        body: li.querySelector("p")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
+      }));
+      const parse = str => {
+        const m = str?.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)/i);
+        return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null;
+      };
+      const comp = (fg, bg) => { const a = fg.a + bg.a * (1 - fg.a); return a ? { r: (fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a, g: (fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a, b: (fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a, a } : { r: 0, g: 0, b: 0, a: 0 }; };
+      const effBg = el => { const c = []; for (let p = el; p; p = p.parentElement) { const bg = parse(getComputedStyle(p).backgroundColor); if (bg && bg.a > 0) c.push(bg); } return c.reduceRight((a, x) => comp(x, a), { r: 255, g: 255, b: 255, a: 1 }); };
+      const lum = ({ r, g, b }) => [r, g, b].map(v => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const contrastBad = [];
+      const w = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (!n.nodeValue?.trim()) continue;
+        const el = n.parentElement, s = getComputedStyle(el), r = el.getBoundingClientRect();
+        if (s.display === "none" || !r.width || !r.height) continue;
+        const bg = effBg(el), fg0 = parse(s.color), fg = fg0.a < 1 ? comp(fg0, bg) : fg0;
+        const cr = (Math.max(lum(fg), lum(bg)) + 0.05) / (Math.min(lum(fg), lum(bg)) + 0.05);
+        const minCr = parseFloat(s.fontSize) >= 24 || (parseFloat(s.fontSize) >= 18.66 && (parseInt(s.fontWeight, 10) || 400) >= 700) ? 3.0 : 4.5;
+        if (cr < minCr) contrastBad.push({ text: el.textContent.trim().slice(0, 28), cr: Number(cr.toFixed(2)), minCr });
+      }
+      return {
+        h1: document.querySelector("main h1")?.textContent?.trim() ?? "",
+        lead: document.querySelector("main .band-lead")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
+        note: document.querySelector("main .inc-note")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
+        links: [...document.querySelectorAll("main .inc-links a")].map(a => a.getAttribute("href") ?? ""),
+        headings, steps, contrastBad,
+        text: document.querySelector("main")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
+      };
+    });
+    assert.deepEqual(info.contrastBad, [], `incident-story.html ${colorScheme} WCAG AA failures`);
+    assert.equal(info.h1, "One failure, five steps");
+    assert.equal(info.lead, "With the MCP endpoint switched on, an agent can help with a failure. Use your own, or the separate, private Ops Agent.");
+    assert.equal(info.note, "The operator MCP endpoint is off until switched on. NimBus Ops Agent is private and is not included with NimBus.");
+    assert.deepEqual(info.headings, ["H1", "H2", "H2", "H2", "H2", "H2"]);
+    assert.deepEqual(info.steps, [
+      { title: "Seen", actor: "NimBus", body: "A handler fails. NimBus stores the failure. While it waits for a decision, only that session is held back. An alert can notify the agent." },
+      { title: "Evidence", actor: "Agent", body: "The agent reads the error, the retries and recent failures in the session. Payloads stay closed unless an Owner allows them." },
+      { title: "Judged", actor: "Agent", body: "The agent answers a fixed set of questions about the failure. The answers are advice and change no message. NimBus itself calls no model." },
+      { title: "Permitted action", actor: "Agent or person", body: "An Owner decides what the agent may do, such as resubmit within a limit. A corrected value waits for a person to approve it." },
+      { title: "Checked", actor: "NimBus", body: "NimBus records what became of the resubmission. When the outcome is unknown, it is not sent again on its own; a person looks at it." },
+    ]);
+    assert.deepEqual(info.links, ["docs/failure-agent", "docs/mcp-server#approval-requests", "./#agents"]);
+    for (const href of info.links.filter(l => l.startsWith("docs/"))) await verifyDocLink(href, docsDir, headingCache);
+    for (const rx of [...BANNED_END_WORDS, /\bnimbus_[a-z_]+/i, /\bscrubbed\b/i, /\bredacted\b/i, /\breplay in order\b/i, /\bcan never\b/i, /\bOutcomeUnknown\b/, /\badapter MCP\b/i, /coming soon|roadmap|quarter|202\d/i]) {
+      assert.equal(rx.test(info.text), false, `incident-story.html must not contain ${rx}`);
+    }
+    for (const width of [320, 390, 768, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await nextFrame(page);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `incident-story.html ${colorScheme} overflow at ${width}px`);
+    }
+  }
+
+  const noJs = await openStory({ viewport: { width: 390, height: 844 }, colorScheme: "light", javaScriptEnabled: false });
+  assert.equal(await noJs.locator("button:visible").count(), 0, "incident-story.html no-JS must show zero visible buttons");
+  assert.equal(await noJs.locator("ol.inc-steps > li:visible").count(), 5, "all 5 steps visible without JS");
+  assert.ok(await noJs.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "incident-story.html no-JS overflow at 390px");
 });
