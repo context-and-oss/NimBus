@@ -24,6 +24,11 @@ internal sealed partial class SqlServerRetentionService : BackgroundService
     /// <summary>Rows one statement deletes at most, per period.</summary>
     internal const int BatchSize = 5000;
 
+    /// <summary>
+    /// Structured log event id emitted once at startup when every retention period is unlimited.
+    /// </summary>
+    internal const int AllRetentionPeriodsUnlimitedEventId = 4100;
+
     private readonly SqlServerMessageStoreOptions _options;
     private readonly SqlServerSchemaReadiness _readiness;
     private readonly IMessageTrackingStore _store;
@@ -66,6 +71,11 @@ internal sealed partial class SqlServerRetentionService : BackgroundService
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             return;
+        }
+
+        if (_policy.Current.IsAllUnlimited)
+        {
+            LogAllRetentionPeriodsUnlimited(_logger);
         }
 
         using var timer = new PeriodicTimer(_options.RetentionInterval, _time);
@@ -162,6 +172,13 @@ internal sealed partial class SqlServerRetentionService : BackgroundService
     [LoggerMessage(Level = LogLevel.Information,
         Message = "SQL Server retention run completed in {DurationMs} ms: deleted {OpenEvents} open events, {ResolvedEvents} resolved events, {MessageHistory} history messages and {AuditTrail} audit entries.")]
     private static partial void LogRunCompleted(ILogger logger, long durationMs, int openEvents, int resolvedEvents, int messageHistory, int auditTrail);
+
+    [LoggerMessage(
+        EventId = AllRetentionPeriodsUnlimitedEventId,
+        EventName = "SqlServerRetentionAllPeriodsUnlimited",
+        Level = LogLevel.Warning,
+        Message = "SQL Server retention: every retention period is unlimited, so rows are never deleted automatically. Pin NimBus:Retention:OpenEventsDays, ResolvedEventsDays, MessageHistoryDays or AuditTrailDays on the WebApp to enable cleanup.")]
+    private static partial void LogAllRetentionPeriodsUnlimited(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Debug,
         Message = "SQL Server retention: every retention period is unlimited, so nothing expires.")]

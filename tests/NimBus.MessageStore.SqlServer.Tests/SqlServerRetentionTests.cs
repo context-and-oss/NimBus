@@ -1,5 +1,6 @@
 #pragma warning disable CA1707, CA2007
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -8,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -225,6 +227,104 @@ public sealed class SqlServerRetentionTests
 
         CollectionAssert.AreEqual(new[] { NimBusBackgroundJobs.SqlServerRetention }, store.ObservedBackgroundJobs);
         Assert.IsNull(NimBusBackgroundJobTelemetry.CurrentJob);
+    }
+
+    [TestMethod]
+    public async Task Startup_warns_once_after_schema_is_ready_when_every_period_is_unlimited()
+    {
+        var store = new ScriptedStore();
+        var readiness = new SqlServerSchemaReadiness();
+        var logger = new CapturingLogger();
+        var time = new SignallingTimeProvider();
+        var interval = TimeSpan.FromMinutes(10);
+        var options = Options.Create(new SqlServerMessageStoreOptions { ConnectionString = ConnectionString, RetentionInterval = interval });
+        using var service = new SqlServerRetentionService(options, readiness, store, Policy(), logger, time);
+        using var stopping = new CancellationTokenSource();
+
+        var execute = (Task)typeof(SqlServerRetentionService)
+            .GetMethod("ExecuteAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(service, [stopping.Token])!;
+
+        // Before the schema is ready, the startup warning must not have fired yet.
+        Assert.IsFalse(logger.Entries.Any(e => e.Level == LogLevel.Warning), "The warning must wait until the schema is ready.");
+
+        readiness.MarkReady();
+        await time.TimerArmed.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // The startup warning fires once after schema readiness, before any timer tick advances.
+        await WaitUntilAsync(() => logger.Entries.Count(e => e.Level == LogLevel.Debug) >= 1);
+        Assert.AreEqual(1, logger.Entries.Count(e => e.Level == LogLevel.Warning),
+            "Must emit the startup warning once as soon as the schema is ready, before advancing time.");
+
+        // Advance one tick at a time and wait for each run so PeriodicTimer cannot combine ticks.
+        time.Advance(interval);
+        await WaitUntilAsync(() => logger.Entries.Count(e => e.Level == LogLevel.Debug) >= 2);
+        time.Advance(interval);
+        await WaitUntilAsync(() => logger.Entries.Count(e => e.Level == LogLevel.Debug) >= 3);
+
+        await stopping.CancelAsync();
+        await execute.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning).ToList();
+        Assert.HasCount(1, warnings, "Must emit exactly one startup warning when all retention periods are unlimited.");
+        Assert.AreEqual(SqlServerRetentionService.AllRetentionPeriodsUnlimitedEventId, warnings[0].EventId.Id);
+        Assert.AreEqual("SqlServerRetentionAllPeriodsUnlimited", warnings[0].EventId.Name);
+        StringAssert.Contains(warnings[0].Message, "NimBus:Retention:", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    [DataRow("OpenEventsDays", "30")]
+    [DataRow("ResolvedEventsDays", "30")]
+    [DataRow("MessageHistoryDays", "90")]
+    [DataRow("AuditTrailDays", "365")]
+    public async Task Startup_does_not_warn_when_any_period_is_set(string key, string value)
+    {
+        var store = new ScriptedStore();
+        var readiness = new SqlServerSchemaReadiness();
+        readiness.MarkReady();
+        var logger = new CapturingLogger();
+        var time = new SignallingTimeProvider();
+        var options = Options.Create(new SqlServerMessageStoreOptions { ConnectionString = ConnectionString, RetentionInterval = TimeSpan.FromMinutes(10) });
+        using var service = new SqlServerRetentionService(options, readiness, store, Policy((key, value)), logger, time);
+        using var stopping = new CancellationTokenSource();
+
+        var execute = (Task)typeof(SqlServerRetentionService)
+            .GetMethod("ExecuteAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(service, [stopping.Token])!;
+
+        await time.TimerArmed.WaitAsync(TimeSpan.FromSeconds(10));
+        await WaitUntilAsync(() => store.Calls.Count >= 1);
+        await stopping.CancelAsync();
+        await execute.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.IsFalse(logger.Entries.Any(e => e.Level == LogLevel.Warning), $"Expected no warning when {key} is bounded.");
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+                Assert.Fail("Timed out waiting for condition.");
+            await Task.Delay(10);
+        }
+    }
+
+    private sealed record LogEntry(LogLevel Level, EventId EventId, string Message);
+
+    private sealed class CapturingLogger : ILogger<SqlServerRetentionService>
+    {
+        private readonly ConcurrentQueue<LogEntry> _entries = new();
+
+        public IReadOnlyList<LogEntry> Entries => _entries.ToList();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => _entries.Enqueue(new LogEntry(logLevel, eventId, formatter(state, exception)));
     }
 
     private static ServiceProvider Resolve(Dictionary<string, string?> settings, int retentionCalls = 0)
