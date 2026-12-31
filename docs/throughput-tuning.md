@@ -273,10 +273,31 @@ constructing several multiplies connections without adding throughput.
   a store query per tick.
   With a claiming outbox (SQL Server) and the Service Bus sender, each session's
   consecutive rows for one destination go out as one `ServiceBusMessageBatch`
-  with one checkpoint, so throughput grows with the rows per session in a
-  batch; rows spread over many sessions gain less. The harness in
+  with one checkpoint. Other destinations in between, scheduled rows, and the
+  broker's batch size limit split into further batches, as do rows spread over
+  many sessions. The harness in
   [`OutboxDispatchThroughputBenchmark.cs`](../tests/NimBus.Core.Tests/OutboxDispatchThroughputBenchmark.cs)
-  compares per-row and batched dispatch.
+  counts calls for one destination and an unlimited-capacity batch across 100
+  and 1,000 rows over 1, 10 and 100 sessions (both interleaved and contiguous
+  layouts for 1,000 rows / 100 sessions) and compares per-row and batched
+  dispatch:
+
+  ```bash
+  # Fast call-count checks (default, no simulated waits in the matrix)
+  dotnet test tests/NimBus.Core.Tests -c Release --filter "FullyQualifiedName~OutboxDispatchThroughputBenchmark" --logger "console;verbosity=detailed"
+
+  # Timed matrix run by hand (assumed 5 ms per broker send, 2 ms per store call)
+  NIMBUS_OUTBOX_BENCH_TIMED=1 dotnet test tests/NimBus.Core.Tests -c Release --filter "FullyQualifiedName~Batched_dispatch_across_many_sessions" --logger "console;verbosity=detailed"
+  ```
+
+  Under that single-destination, unlimited-batch setup at `batchSize = 100`
+  with **assumed** per-call delays of 5 ms per broker send and 2 ms per
+  database call (not measured from live Service Bus or SQL Server), 100 rows
+  across 100 sessions take 1 claim, 100 sends and 100 confirmations (702 ms
+  computed), while 1,000 rows across 100 sessions take 10 claims, 1,000 sends
+  and 1,000 confirmations when sessions are interleaved (7,020 ms computed)
+  versus 10 claims, 100 sends and 100 confirmations when each session's rows
+  are contiguous (720 ms computed).
 
 ---
 
