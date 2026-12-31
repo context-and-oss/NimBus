@@ -219,6 +219,39 @@ for (const path of allSixSubpages) {
   });
 }
 
+for (const path of Object.keys(legacyNavPages)) {
+  test(`${path} fits 320, 360 and 390px with wide fonts in light and dark`, async t => {
+    for (const colorScheme of ["dark", "light"]) {
+      const page = await open(t, path, { colorScheme, viewport: { width: 390, height: 844 } });
+      await page.addStyleTag({
+        content: `
+          body, button, summary, a, input { font-family: "DejaVu Sans", "Liberation Sans", Georgia, serif !important; letter-spacing: 0.025em !important; }
+          code, pre, .mono { font-family: "DejaVu Sans Mono", "Liberation Mono", "Courier New", monospace !important; }
+        `,
+      });
+      for (const width of [320, 360, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        const check = await page.evaluate(() => {
+          const nav = document.querySelector("nav.site-nav");
+          const touchTargets = [...nav.querySelectorAll("a, button, summary")]
+            .filter(el => getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0)
+            .map(el => ({ text: el.textContent.trim(), h: Math.round(el.getBoundingClientRect().height) }));
+          return {
+            sw: document.documentElement.scrollWidth,
+            iw: window.innerWidth,
+            touchTargets,
+          };
+        });
+        assert.ok(check.sw <= check.iw, `${path} (${colorScheme}, wide font) overflow at ${width}px (${check.sw} > ${check.iw})`);
+        assert.ok(await page.getByRole("navigation").getByRole("link", { name: "Try locally" }).isVisible(), `${path} (${colorScheme}, wide font) Try locally visible at ${width}px`);
+        for (const tt of check.touchTargets) {
+          assert.ok(tt.h >= 24, `${path} (${colorScheme}, wide font) @${width}px nav target '${tt.text}' height ${tt.h}px < 24px`);
+        }
+      }
+    }
+  });
+}
+
 function themedNavLook(page) {
   return page.getByRole("navigation", { name: "Main navigation" }).evaluate(nav => {
     const look = (selector, properties) => {

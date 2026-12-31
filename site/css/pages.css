@@ -471,6 +471,7 @@
 
 @media (max-width: 440px) {
   .subpage .nav-inner {
+    flex-wrap: wrap;
     padding-inline: 12px;
     gap: 6px;
   }
@@ -481,10 +482,13 @@
   }
 
   .subpage .nav-tools {
+    flex-wrap: wrap;
     gap: 4px;
+    margin-left: auto;
   }
 
   .subpage .nav-gh {
+    min-height: 28px;
     font-size: 0.76rem;
     padding: 3px;
   }
