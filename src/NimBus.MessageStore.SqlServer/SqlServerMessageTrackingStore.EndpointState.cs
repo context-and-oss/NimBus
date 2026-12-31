@@ -43,12 +43,16 @@ GROUP BY Status";
     /// </summary>
     public async Task<int> GetBlockedSessionCount(string endpointId)
     {
+        // Status is tested alone first: an index holds it, so completed events are left out without
+        // reading their rows. PendingSubStatus is in no index that starts with EndpointId and Status;
+        // OR-ing the two conditions together reads the full row of every event the endpoint has.
         var sql = $@"
 SELECT COUNT(DISTINCT SessionId)
 FROM {T("UnresolvedEvents")}
 WHERE EndpointId = @EndpointId AND Deleted = 0
   AND SessionId IS NOT NULL AND SessionId <> ''
-  AND (Status IN ('Failed','DeadLettered') OR (Status = 'Pending' AND PendingSubStatus = 'Handoff'))";
+  AND Status IN ('Failed','DeadLettered','Pending')
+  AND (Status <> 'Pending' OR PendingSubStatus = 'Handoff')";
         await using var conn = await OpenAsync();
         // QuerySingleAsync, not ExecuteScalarAsync: only the former has the SqlConnection overload
         // that translates transient SQL errors (SqlConnectionTransientExtensions).
