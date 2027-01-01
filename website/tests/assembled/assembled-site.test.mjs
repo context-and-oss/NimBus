@@ -66,7 +66,7 @@ const LEGACY_ANCHOR_SECTIONS = {
   developers: "developers",
   "use-cases": "use-cases",
   "demo-video": "behind",
-  agents: "developers",
+  agents: "agents",
   "service-bus": "developers",
   code: "developers",
 };

@@ -322,10 +322,11 @@ test("the AI agent section says what an agent can do, who decides and what is of
   const section = page.locator("#agents");
   const text = (await section.innerText()).replace(/\s+/g, " ");
   for (const fact of [
-    "which kinds of update are registered",
+    "which kinds of update are listed",
     "If you allow it, it can send the update again by itself",
     "A person corrects and approves",
     "Working alone, it cannot skip a stuck update or change what it says",
+    "NimBus checks that it is complete, not that the agent is right",
     "Off until you switch it on",
     "You bring the agent. NimBus itself calls no AI model",
     "Not included: NimBus Ops Agent",
@@ -338,8 +339,8 @@ test("the AI agent section says what an agent can do, who decides and what is of
       await page.evaluate(size => { document.documentElement.style.fontSize = size; }, rootSize);
       const cut = await section.evaluate(el => [...el.querySelectorAll("*")].filter(e => {
         if (e.closest("svg")) return false;
-        const r = e.getBoundingClientRect(), box = (e.closest(".job-card") ?? el).getBoundingClientRect();
-        return r.right > box.right + 0.5 || r.left < box.left - 0.5;
+        const r = e.getBoundingClientRect(), box = (e.parentElement.closest(".job-card, .agent-job") ?? el).getBoundingClientRect();
+        return r.right > box.right + 0.5 || r.left < box.left - 0.5 || r.right > innerWidth || e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0;
       }).map(e => e.textContent.trim().slice(0, 30)));
       assert.deepEqual(cut, [], `text outside its box at ${width}px, ${rootSize}`);
     }
