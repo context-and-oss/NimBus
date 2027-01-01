@@ -50,6 +50,7 @@
 .lead { margin: 0 0 32px; max-width: 30em; font-size: clamp(1.1rem, 1.4vw, 1.28rem); line-height: 1.52; letter-spacing: -0.012em; color: var(--ink-muted); }
 .hero-actions,
 .talk-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.behind-it { margin: 20px 0 0; max-width: 34em; font-size: 0.95rem; color: var(--ink-subtle); }
 
 /* The drawing. Its colours are its own; only what touches the page follows the theme.
    Single-class selectors: parts drawn through <use> do not see ancestors outside it. */
@@ -114,6 +115,15 @@
 .sim-hint { color: var(--ink); }
 :root:not([data-flow-ready]) .sim-hint { visibility: hidden; }
 :root:not([data-js]) .sim-hint { display: none; }
+
+/* Correcting an update */
+.correct { margin: 28px 0 0; line-height: 1.9; color: var(--ink-muted); }
+.correct strong { color: var(--ink); }
+.correct-pair { white-space: nowrap; }
+.correct .was,
+.correct .now { padding: 4px 10px; border: 1px solid; border-radius: 6px; font-size: 0.95rem; font-weight: 600; }
+.correct .was { background: var(--st-failed-bg); border-color: var(--st-failed-border); color: var(--st-failed-ink); text-decoration: line-through; }
+.correct .now { background: var(--st-completed-bg); border-color: var(--st-completed-border); color: var(--st-completed-ink); }
 
 /* One real screen */
 .look { display: grid; grid-template-columns: 30% minmax(0, 1fr); gap: 5%; align-items: center; }
@@ -404,13 +414,15 @@
   .ev-short { display: inline; }
 }
 
-/* Capped by the rail: a larger browser text size must not push the last update out of view. */
+/* Standing updates are capped by the rail: a larger browser text size must not push the last one out of
+   view. Moving ones are not, because flow.js remembers their widths. */
 @container rail (max-width: 500px) {
-  .pkt { padding: 0 6px; gap: 3px; font-size: min(0.72rem, 3.7cqi); }
+  .pkt { padding: 0 6px; gap: 3px; }
+  .rail-static .pkt { font-size: min(0.72rem, 3.7cqi); }
 }
 
 @container rail (max-width: 300px) {
-  .pkt { font-size: min(0.72rem, 4.55cqi); }
+  .rail-static .pkt { font-size: min(0.7rem, 4.55cqi); }
   .pkt[data-compact="true"] .pkt-mark { display: none; } /* amber and the count beside the name say that they wait */
 }
 
@@ -479,6 +491,9 @@
   .rail-static { min-height: 32px; padding: 3px 10px 3px 2px; }
   .rail-static[data-align="blocked"] { padding-right: calc(13% + 8px); }
 
+  .dev-strip p { gap: 0 22px; }
+  .dev-strip .text-link { padding: 10px 0; }
+
   .wall-legend { padding: 6px var(--gutter); }
   .legend { width: 100%; justify-content: space-between; gap: 6px 10px; font-size: 0.73rem; }
 }
@@ -501,7 +516,7 @@
 
 @media (max-width: 340px) {
   .rail-static { gap: 3px; }
-  .pkt { padding: 0 4px; font-size: min(0.7rem, 4.55cqi); }
+  .pkt { padding: 0 4px; font-size: 0.7rem; }
 }
 
 @media (max-width: 455px) {

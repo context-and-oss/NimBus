@@ -1149,9 +1149,17 @@ test("phone example fits one screen at 390x844 and 360x740 with stable Example b
 });
 
 test("a larger browser text size does not cut off an update on a phone", async t => {
+  // Set from the start, as a browser setting is.
+  const largerText = async page => {
+    await page.route("**/css/tokens.css", async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: `${await response.text()}\nhtml { font-size: 20px }` });
+    });
+    await page.reload();
+  };
   for (const width of [320, 360, 390]) {
     const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width, height: 800 } });
-    await page.addStyleTag({ content: "html { font-size: 20px }" });
+    await largerText(page);
     await page.locator(".flow-wall").evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }));
     await page.waitForFunction(() => document.querySelectorAll("#rail-1042 .pkt").length === 4, undefined, { timeout: 6000 });
     const cut = await page.evaluate(() => {
@@ -1160,6 +1168,19 @@ test("a larger browser text size does not cut off an update on a phone", async t
     });
     assert.deepEqual(cut, [], `${width}px`);
   }
+
+  // Turning the phone: the remembered widths of moving updates still fit.
+  const { page } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: 375, height: 800 } });
+  await largerText(page);
+  for (const width of [376, 465]) {
+    await page.setViewportSize({ width, height: 800 });
+    await nextFrame(page);
+  }
+  const clipped = await page.evaluate(() => [...document.querySelectorAll(".rail .pkt")].filter(p => {
+    const r = p.getBoundingClientRect(), rail = p.closest(".rail").getBoundingClientRect();
+    return r.left < rail.left - 0.5 || r.right > rail.right + 0.5;
+  }).map(p => p.textContent));
+  assert.deepEqual(clipped, []);
 });
 
 test("404.html works two levels deep under /NimBus/ with absolute styles, script, and links", async t => {
