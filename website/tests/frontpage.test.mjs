@@ -814,7 +814,7 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   // So look at the drawn parcels themselves, in both themes.
   for (const colorScheme of ["light", "dark"]) {
     const { page: art } = await openPage(t, `${BASE_PREFIX}/`, { colorScheme, reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
-    for (const [selector, side] of [[".package", [219, 67, 17]], [".stuck", [125, 22, 16]]]) {
+    for (const [selector, side] of [[".package", [255, 101, 33]], [".package", [219, 67, 17]], [".package", [255, 155, 85]], [".stuck", [179, 38, 30]], [".stuck", [125, 22, 16]], [".stuck", [226, 87, 76]]]) {
       const shot = (await art.locator(selector).first().screenshot()).toString("base64");
       const pixels = await art.evaluate(async ({ shot, side }) => {
         const img = new Image();
@@ -827,7 +827,7 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
         for (let i = 0; i < data.length; i += 4) if (side.every((v, k) => Math.abs(data[i + k] - v) <= 6)) n++;
         return n;
       }, { shot, side });
-      assert.ok(pixels >= 40, `${selector} keeps its colour in ${colorScheme} (${pixels} pixels)`);
+      assert.ok(pixels >= 40, `${selector} keeps rgb(${side}) in ${colorScheme} (${pixels} pixels)`);
     }
   }
   assert.equal(await page.locator(".package").first().evaluate(el => getComputedStyle(el).animationName), "art-slide");
@@ -1145,6 +1145,20 @@ test("phone example fits one screen at 390x844 and 360x740 with stable Example b
     assert.match(layout.pills[0].spoken, /Stuck/);
     assert.match(layout.pills[1].spoken, /Waiting/);
     assert.ok(layout.navHeight + layout.wallHeight <= layout.vh, `${vp.width}x${vp.height}: the example (${layout.wallHeight}px) must fit under the menu in ${layout.vh}px`);
+  }
+});
+
+test("a larger browser text size does not cut off an update on a phone", async t => {
+  for (const width of [320, 360, 390]) {
+    const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width, height: 800 } });
+    await page.addStyleTag({ content: "html { font-size: 20px }" });
+    await page.locator(".flow-wall").evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }));
+    await page.waitForFunction(() => document.querySelectorAll("#rail-1042 .pkt").length === 4, undefined, { timeout: 6000 });
+    const cut = await page.evaluate(() => {
+      const rail = document.getElementById("rail-1042").getBoundingClientRect();
+      return [...document.querySelectorAll("#rail-1042 .pkt")].filter(p => p.getBoundingClientRect().left < rail.left - 0.5).map(p => p.textContent);
+    });
+    assert.deepEqual(cut, [], `${width}px`);
   }
 });
 

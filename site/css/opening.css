@@ -404,11 +404,13 @@
   .ev-short { display: inline; }
 }
 
+/* Capped by the rail: a larger browser text size must not push the last update out of view. */
 @container rail (max-width: 500px) {
-  .pkt { padding: 0 6px; gap: 3px; }
+  .pkt { padding: 0 6px; gap: 3px; font-size: min(0.72rem, 3.7cqi); }
 }
 
 @container rail (max-width: 300px) {
+  .pkt { font-size: min(0.72rem, 4.55cqi); }
   .pkt[data-compact="true"] .pkt-mark { display: none; } /* amber and the count beside the name say that they wait */
 }
 
@@ -499,7 +501,7 @@
 
 @media (max-width: 340px) {
   .rail-static { gap: 3px; }
-  .pkt { padding: 0 4px; font-size: 0.7rem; }
+  .pkt { padding: 0 4px; font-size: min(0.7rem, 4.55cqi); }
 }
 
 @media (max-width: 455px) {
