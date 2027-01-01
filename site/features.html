@@ -8,7 +8,6 @@
       name="description"
       content="NimBus features grouped by job: session-ordered messaging, retry and recovery, the Resolver audit trail, operations tooling, developer experience, and extensions."
     />
-    <link rel="stylesheet" href="overview.css" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="NimBus" />
@@ -20,54 +19,86 @@
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console." />
     <meta name="twitter:card" content="summary_large_image" />
+    <script src="js/theme-init.js"></script>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/base.css" />
+    <link rel="stylesheet" href="css/pages.css" />
+    <script defer src="js/theme.js"></script>
   </head>
-  <body>
-    <a class="skip" href="#main">Skip to content</a>
-    <nav aria-label="Main navigation">
-      <div class="wrap">
-        <a class="brand" href="./"><img src="favicon.svg" width="32" height="32" alt="" />NimBus</a>
-        <div class="links">
-          <a href="./#use-cases">Use cases</a>
-          <a href="platform.html">How it works</a>
-          <a href="features.html" aria-current="page">Features</a>
-          <a href="./#agents">Agents</a>
-          <a href="docs/">Docs</a>
-        </div>
-        <div class="tools">
-          <a href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
-          <a class="button" href="getting-started.html">Try locally</a>
+  <body class="subpage">
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <nav class="site-nav" aria-label="Main navigation">
+      <div class="nav-inner">
+        <a class="brand" href="./">
+          <svg width="22" height="22" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <path d="M5 22c0-3.5 2.8-6.3 6.3-6.3.7 0 1.4.1 2 .3.8-3.7 4.1-6.5 8-6.5 4.2 0 7.6 3.2 8.1 7.2 2.7.4 4.8 2.7 4.8 5.5 0 3.1-2.5 5.5-5.5 5.5H11.3C7.8 27.7 5 25 5 22z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" />
+            <circle class="brand-mark-dot" cx="29" cy="11" r="3.2" />
+          </svg>
+          <span>NimBus<span class="brand-dot" aria-hidden="true">.</span></span>
+        </a>
+
+        <ul class="nav-links">
+          <li><a href="./#use-cases">Use cases</a></li>
+          <li><a href="platform.html">How it works</a></li>
+          <li><a href="features.html" aria-current="page">Features</a></li>
+          <li><a href="./#agents">Agents</a></li>
+          <li><a href="docs/">Docs</a></li>
+        </ul>
+
+        <div class="nav-tools">
+          <a class="nav-gh" href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
+          <a class="nav-cta" href="getting-started.html">Try locally</a>
+          <button type="button" class="theme-toggle" id="themeToggle" aria-label="Switch to light theme" hidden>
+            <svg id="themeIcon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.5" />
+              <path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+            <span id="themeLabel">Light</span>
+          </button>
+          <details class="nav-menu">
+            <summary>Menu</summary>
+            <ul class="nav-menu-list">
+              <li><a href="./#use-cases">Use cases</a></li>
+              <li><a href="platform.html">How it works</a></li>
+              <li><a href="features.html" aria-current="page">Features</a></li>
+              <li><a href="./#agents">Agents</a></li>
+              <li><a href="docs/">Docs</a></li>
+            </ul>
+          </details>
         </div>
       </div>
     </nav>
+
     <main id="main">
-      <header>
-        <div class="wrap">
-          <div class="eyebrow">Feature catalog</div>
+      <header class="page-head">
+        <div class="container">
+          <p class="band-kicker">Feature catalog</p>
           <h1>The NimBus feature catalog.</h1>
           <p>
             Session-ordered delivery, failure recovery, the operator console,
             the CLI, and the extension framework, grouped by what you're trying
             to get done.
           </p>
-          <div class="jump">
-            <a href="#messaging">Messaging &amp; delivery</a
-            ><a href="#reliability">Reliability &amp; recovery</a
-            ><a href="#operations">Operations &amp; observability</a
-            ><a href="#developer">Developer experience</a
-            ><a href="#extensions">Extensions</a>
+          <div class="page-jump">
+            <a href="#messaging">Messaging &amp; delivery</a>
+            <a href="#reliability">Reliability &amp; recovery</a>
+            <a href="#operations">Operations &amp; observability</a>
+            <a href="#developer">Developer experience</a>
+            <a href="#extensions">Extensions</a>
           </div>
         </div>
       </header>
-      <section id="messaging">
-        <div class="wrap">
-          <div class="eyebrow">Messaging &amp; delivery</div>
+      <section class="band" id="messaging">
+        <div class="container">
+          <p class="band-kicker">Messaging &amp; delivery</p>
           <h2>Typed events, delivered in order</h2>
-          <p class="intro">
+          <p class="band-lead">
             Publish typed events, route them by type, and process them in strict
             per-key order.
           </p>
-          <div class="grid">
-            <article class="card">
+          <div class="page-grid">
+            <article class="page-card">
               <h3>Event-driven pub/sub</h3>
               <p>
                 Endpoints publish and consume typed events through Azure Service
@@ -79,7 +110,7 @@
                 ><span class="pkg">Akaule.NimBus.ServiceBus</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Session-based FIFO ordering</h3>
               <p>
                 Messages sharing a <code>[SessionKey]</code> are handled strictly
@@ -91,7 +122,7 @@
                 ><span class="pkg">Akaule.NimBus.ServiceBus</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Request / response</h3>
               <p>
                 Typed request/response conversations over Service Bus sessions,
@@ -101,7 +132,7 @@
                 <span class="pkg">Akaule.NimBus.SDK</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Message scheduling</h3>
               <p>
                 Schedule events for future delivery and cancel scheduled
@@ -112,7 +143,7 @@
                 ><span class="pkg">Akaule.NimBus.ServiceBus</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Declarative topology</h3>
               <p>
                 Declare endpoints in code, export the platform config, and
@@ -125,7 +156,7 @@
                 ><span class="pkg">Akaule.NimBus.CommandLine</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Pluggable storage</h3>
               <p>
                 SQL Server or Cosmos DB behind one storage contract, with a
@@ -136,7 +167,7 @@
                 ><span class="pkg">Akaule.NimBus.MessageStore.CosmosDb</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>CloudEvents interop</h3>
               <p>
                 An endpoint can opt in to publishing or consuming CloudEvents
@@ -148,7 +179,7 @@
                 ><span class="pkg">UseCloudEvents</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Commands</h3>
               <p>
                 Deriving a message from <code>Command</code> marks it as an
@@ -163,16 +194,16 @@
           </div>
         </div>
       </section>
-      <section id="reliability" class="soft">
-        <div class="wrap">
-          <div class="eyebrow">Reliability &amp; recovery</div>
+      <section class="band band-tinted" id="reliability">
+        <div class="container">
+          <p class="band-kicker">Reliability &amp; recovery</p>
           <h2>Every failure has a defined path</h2>
-          <p class="intro">
+          <p class="band-lead">
             Retries, dead-lettering, session blocking, and operator-driven
             recovery, with recorded outcomes for operators to investigate.
           </p>
-          <div class="grid">
-            <article class="card">
+          <div class="page-grid">
+            <article class="page-card">
               <h3>Retry policies with backoff</h3>
               <p>
                 Retry policies per event type, exception type, or exception
@@ -184,7 +215,7 @@
                 ><span class="pkg">IRetryAfterHint</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Permanent-failure classification</h3>
               <p>
                 Unrecoverable exceptions are classified and dead-lettered
@@ -195,7 +226,7 @@
                 <span class="pkg">Akaule.NimBus.Core</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Session blocking &amp; deferral</h3>
               <p>
                 When a message fails, later messages in the same session are
@@ -207,7 +238,7 @@
                 ><span class="pkg">Akaule.NimBus.ServiceBus</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Deferred replay</h3>
               <p>
                 Once a session is unblocked, its deferred messages are
@@ -217,7 +248,7 @@
                 <span class="pkg">Akaule.NimBus.ServiceBus</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Resubmit / skip flows</h3>
               <p>
                 Failed events can be resubmitted or skipped from the WebApp while
@@ -228,7 +259,7 @@
                 ><span class="pkg">Akaule.NimBus.WebApp</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Transactional outbox</h3>
               <p>
                 Persist outgoing messages in a SQL Server outbox inside your
@@ -240,7 +271,7 @@
                 <span class="pkg">Akaule.NimBus.Outbox.SqlServer</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Consumer inbox</h3>
               <p>
                 An opt-in inbox records each successfully handled
@@ -254,7 +285,7 @@
                 ><span class="pkg">UseInbox</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Endpoint circuit breaker</h3>
               <p>
                 An opt-in breaker stops an endpoint's receivers when handler
@@ -267,7 +298,7 @@
                 ><span class="pkg">WithCircuitBreaker</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Pending handoff for long-running work</h3>
               <p>
                 A handler can hand a message to an external job and return. The
@@ -284,17 +315,17 @@
           </div>
         </div>
       </section>
-      <section id="operations">
-        <div class="wrap">
-          <div class="eyebrow">Operations &amp; observability</div>
+      <section class="band" id="operations">
+        <div class="container">
+          <p class="band-kicker">Operations &amp; observability</p>
           <h2>Inspect failures and recover work</h2>
-          <p class="intro">
+          <p class="band-lead">
             The operational layer that raw Service Bus doesn't give you: a
             queryable audit of every message, a console to act on it, and
             automation for the rest.
           </p>
-          <div class="grid">
-            <article class="card">
+          <div class="page-grid">
+            <article class="page-card">
               <h3>Resolver state tracking</h3>
               <p>
                 The Resolver records every message's outcome, such as Pending,
@@ -305,7 +336,7 @@
                 <span class="pkg">Akaule.NimBus.MessageStore.Abstractions</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Management WebApp</h3>
               <p>
                 An authenticated console for inspecting endpoints, events, and
@@ -316,7 +347,7 @@
                 <span class="pkg">Akaule.NimBus.WebApp</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3><code>nb</code> command-line tool</h3>
               <p>
                 Provision infrastructure, apply topology, deploy apps, purge
@@ -326,7 +357,7 @@
                 <span class="pkg">Akaule.NimBus.CommandLine</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Health checks</h3>
               <p>
                 Health probes for Service Bus and the message store, served on
@@ -339,7 +370,7 @@
                 ><span class="pkg">Akaule.NimBus.MessageStore.CosmosDb</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Built-in middleware</h3>
               <p>
                 Logging, OpenTelemetry metrics, and message validation ship as
@@ -351,7 +382,7 @@
                 ><span class="pkg">Akaule.NimBus.OpenTelemetry</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Failure notifications</h3>
               <p>
                 Failures, dead-letters, and session blocks fan out to
@@ -361,7 +392,7 @@
                 <span class="pkg">Akaule.NimBus.Extensions.Notifications</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Platform heartbeat</h3>
               <p>
                 The WebApp sends a probe to every endpoint and the Resolver, and
@@ -373,7 +404,7 @@
                 ><span class="pkg">/Heartbeat</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Failed messages page</h3>
               <p>
                 One page lists every unresolved failure across the endpoints you
@@ -385,7 +416,7 @@
                 ><span class="pkg">/Failed</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Role-based access</h3>
               <p>
                 Reader, Contributor, and Owner roles apply site-wide and per
@@ -398,7 +429,7 @@
                 ><span class="pkg">[Sensitive]</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Subscription incident response</h3>
               <p>
                 When a producer floods the bus, site Owners can find the
@@ -411,7 +442,7 @@
                 ><span class="pkg">/Topology</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Private networking (preview)</h3>
               <p>
                 <code>nb infra apply --network-mode private</code> deploys
@@ -427,16 +458,16 @@
           </div>
         </div>
       </section>
-      <section id="developer" class="soft">
-        <div class="wrap">
-          <div class="eyebrow">Developer experience</div>
+      <section class="band band-tinted" id="developer">
+        <div class="container">
+          <p class="band-kicker">Developer experience</p>
           <h2>Typed handlers, explicit configuration, local testing</h2>
-          <p class="intro">
+          <p class="band-lead">
             You bring events and handlers; NimBus brings the hosting, pipeline,
             and a full local development story.
           </p>
-          <div class="grid">
-            <article class="card">
+          <div class="page-grid">
+            <article class="page-card">
               <h3>Typed publisher / subscriber API</h3>
               <p>
                 Register publishers and subscribers through DI, then configure
@@ -448,7 +479,7 @@
                 ><span class="pkg">AddNimBusSubscriber</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Event modeling attributes</h3>
               <p>
                 <code>[SessionKey]</code> sets the ordering scope; validation and
@@ -458,7 +489,7 @@
                 <span class="pkg">Akaule.NimBus.Core</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Pipeline middleware hooks</h3>
               <p>
                 Wrap message handling with your own cross-cutting behaviors,
@@ -468,7 +499,7 @@
                 <span class="pkg">IMessagePipelineBehavior</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Lifecycle observers</h3>
               <p>
                 Passive hooks for received, completed, failed, and dead-lettered
@@ -478,7 +509,7 @@
                 <span class="pkg">Akaule.NimBus.Core</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>In-memory test transport</h3>
               <p>
                 Run the full pipeline, including ordering, retries, and outcomes,
@@ -488,7 +519,7 @@
                 <span class="pkg">Akaule.NimBus.Testing</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Aspire local orchestration</h3>
               <p>
                 The CRM/ERP Aspire sample runs the provisioner, Resolver, WebApp,
@@ -500,7 +531,7 @@
                 ><span class="pkg">Akaule.NimBus.ServiceDefaults</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Local stack from packages</h3>
               <p>
                 An adapter repository's Aspire AppHost can run the Service Bus
@@ -513,7 +544,7 @@
                 ><span class="pkg">Akaule.NimBus.Resolver.Host</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>AsyncAPI and EventCatalog export</h3>
               <p>
                 <code>nb asyncapi</code> exports the platform as an AsyncAPI 3.0
@@ -528,7 +559,7 @@
                 ><span class="pkg">nb catalog export</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Simulate traffic</h3>
               <p>
                 A site Owner can turn on a Simulate page that publishes
@@ -542,7 +573,7 @@
                 ><span class="pkg">/Simulate</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>AI-agent integration</h3>
               <p>
                 A schema registry and REST agent API let AI agents discover event
@@ -560,17 +591,17 @@
           </div>
         </div>
       </section>
-      <section id="extensions">
-        <div class="wrap">
-          <div class="eyebrow">Extension framework</div>
+      <section class="band" id="extensions">
+        <div class="container">
+          <p class="band-kicker">Extension framework</p>
           <h2>Opt-in by design</h2>
-          <p class="intro">
+          <p class="band-lead">
             Extensions package up services, middleware, and observers behind one
             registration. Without any, NimBus runs with its default core
             behavior.
           </p>
-          <div class="grid">
-            <article class="card">
+          <div class="page-grid">
+            <article class="page-card">
               <h3><code>INimBusExtension</code> model</h3>
               <p>
                 Extension packages register services, pipeline behaviors, and
@@ -582,7 +613,7 @@
                 ><span class="pkg">INimBusBuilder</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Notifications extension</h3>
               <p>
                 Configurable notifications on lifecycle events (failure and
@@ -594,7 +625,7 @@
                 <span class="pkg">Akaule.NimBus.Extensions.Notifications</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Identity extension</h3>
               <p>
                 ASP.NET Core Identity username/password sign-in for the WebApp
@@ -605,7 +636,7 @@
                 <span class="pkg">Akaule.NimBus.Extensions.Identity</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Failure classification</h3>
               <p>
                 Off by default. An agent reads size-limited, redacted evidence
@@ -619,7 +650,7 @@
                 <span class="pkg">Akaule.NimBus.Extensions.IntegrationIntelligence</span>
               </div>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Entra tokens for adapter HTTP clients</h3>
               <p>
                 <code>AddAzureBearerToken</code> adds a cached Microsoft Entra
@@ -634,32 +665,28 @@
           </div>
         </div>
       </section>
-      <section class="soft">
-        <div class="wrap">
+      <section class="band band-tinted">
+        <div class="container">
           <h2>See it in action</h2>
-          <p class="intro">
+          <p class="band-lead">
             Run the CRM/ERP sample on your machine, or read how a message moves
             through the platform.
           </p>
-          <div class="actions">
-            <a class="button" href="getting-started.html">Try locally</a
-            ><a class="button secondary" href="platform.html">How it works</a>
+          <div class="btn-group">
+            <a class="btn btn-primary" href="getting-started.html">Try locally</a>
+            <a class="btn btn-secondary" href="platform.html">How it works</a>
           </div>
         </div>
       </section>
     </main>
-    <footer>
-      <div class="wrap">
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
         <span>NimBus · Open-source .NET integration on Azure Service Bus</span>
-        <div>
-          <a href="docs/"
-            >Documentation</a
-          ><a
-            href="docs/deployment"
-            >Deploy to Azure</a
-          ><a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE"
-            >MIT License</a
-          >
+        <div class="footer-links">
+          <a href="docs/">Documentation</a>
+          <a href="docs/deployment">Deploy to Azure</a>
+          <a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE">MIT License</a>
         </div>
       </div>
     </footer>

@@ -8,7 +8,6 @@
       name="description"
       content="How a message travels through NimBus: routed by type, delivered in session order, and recorded at every step, plus the failure model, the pieces of an app, and deployment."
     />
-    <link rel="stylesheet" href="overview.css" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="NimBus" />
@@ -20,29 +19,61 @@
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console." />
     <meta name="twitter:card" content="summary_large_image" />
+    <script src="js/theme-init.js"></script>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/base.css" />
+    <link rel="stylesheet" href="css/pages.css" />
+    <script defer src="js/theme.js"></script>
   </head>
-  <body>
-    <a class="skip" href="#main">Skip to content</a>
-    <nav aria-label="Main navigation">
-      <div class="wrap">
-        <a class="brand" href="./"><img src="favicon.svg" width="32" height="32" alt="" />NimBus</a>
-        <div class="links">
-          <a href="./#use-cases">Use cases</a>
-          <a href="platform.html" aria-current="page">How it works</a>
-          <a href="features.html">Features</a>
-          <a href="./#agents">Agents</a>
-          <a href="docs/">Docs</a>
-        </div>
-        <div class="tools">
-          <a href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
-          <a class="button" href="getting-started.html">Try locally</a>
+  <body class="subpage">
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <nav class="site-nav" aria-label="Main navigation">
+      <div class="nav-inner">
+        <a class="brand" href="./">
+          <svg width="22" height="22" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <path d="M5 22c0-3.5 2.8-6.3 6.3-6.3.7 0 1.4.1 2 .3.8-3.7 4.1-6.5 8-6.5 4.2 0 7.6 3.2 8.1 7.2 2.7.4 4.8 2.7 4.8 5.5 0 3.1-2.5 5.5-5.5 5.5H11.3C7.8 27.7 5 25 5 22z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" />
+            <circle class="brand-mark-dot" cx="29" cy="11" r="3.2" />
+          </svg>
+          <span>NimBus<span class="brand-dot" aria-hidden="true">.</span></span>
+        </a>
+
+        <ul class="nav-links">
+          <li><a href="./#use-cases">Use cases</a></li>
+          <li><a href="platform.html" aria-current="page">How it works</a></li>
+          <li><a href="features.html">Features</a></li>
+          <li><a href="./#agents">Agents</a></li>
+          <li><a href="docs/">Docs</a></li>
+        </ul>
+
+        <div class="nav-tools">
+          <a class="nav-gh" href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
+          <a class="nav-cta" href="getting-started.html">Try locally</a>
+          <button type="button" class="theme-toggle" id="themeToggle" aria-label="Switch to light theme" hidden>
+            <svg id="themeIcon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.5" />
+              <path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+            <span id="themeLabel">Light</span>
+          </button>
+          <details class="nav-menu">
+            <summary>Menu</summary>
+            <ul class="nav-menu-list">
+              <li><a href="./#use-cases">Use cases</a></li>
+              <li><a href="platform.html" aria-current="page">How it works</a></li>
+              <li><a href="features.html">Features</a></li>
+              <li><a href="./#agents">Agents</a></li>
+              <li><a href="docs/">Docs</a></li>
+            </ul>
+          </details>
         </div>
       </div>
     </nav>
+
     <main id="main">
-      <header>
-        <div class="wrap">
-          <div class="eyebrow">How it works</div>
+      <header class="page-head">
+        <div class="container">
+          <p class="band-kicker">How it works</p>
           <h1>Ordered integrations with a history you can act on.</h1>
           <p>
             NimBus is a .NET integration platform on Azure Service Bus, with
@@ -53,17 +84,17 @@
           </p>
         </div>
       </header>
-      <section>
-        <div class="wrap">
-          <div class="eyebrow">How a message travels</div>
+      <section class="band">
+        <div class="container">
+          <p class="band-kicker">How a message travels</p>
           <h2>Published once, routed by type, delivered in order</h2>
-          <p class="intro">
+          <p class="band-lead">
             A publisher sends one event to its endpoint's topic. Routing rules
             forward a copy to every endpoint that consumes that type, the
             receiver hands it to your handler in session order, and each outcome
             is reported to the Resolver.
           </p>
-          <ol class="steps five">
+          <ol class="page-steps">
             <li>
               <h3>Publish</h3>
               <p>The producer sends one event to its own endpoint topic.</p>
@@ -94,25 +125,22 @@
               </p>
             </li>
           </ol>
-          <p class="note">
+          <p class="page-note">
             <strong>The Resolver</strong> receives every outcome and keeps one
             queryable record of each message's status, from Pending to Completed
             or Failed.
           </p>
-          <p class="more">
-            <a
-              href="docs/message-flows"
-              >Message flows in detail →</a
-            >
+          <p class="page-more">
+            <a href="docs/message-flows">Message flows in detail →</a>
           </p>
         </div>
       </section>
-      <section class="soft">
-        <div class="wrap">
-          <div class="eyebrow">What sets it apart</div>
+      <section class="band band-tinted">
+        <div class="container">
+          <p class="band-kicker">What sets it apart</p>
           <h2>Four things raw Service Bus doesn't hand you</h2>
-          <div class="grid two">
-            <article class="card">
+          <div class="page-grid two">
+            <article class="page-card">
               <h3>Session-ordered processing</h3>
               <p>
                 Messages sharing a key are handled strictly in order. A poison
@@ -120,7 +148,7 @@
                 moving.
               </p>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>The Resolver</h3>
               <p>
                 One centralized record of every message's outcome, start to
@@ -128,14 +156,14 @@
                 operator console.
               </p>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Operator WebApp</h3>
               <p>
                 A live console to watch flows and resubmit or skip stuck
                 messages, so you recover from failures without a redeploy.
               </p>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Declarative topology</h3>
               <p>
                 You declare endpoints in code. NimBus provisions the topics,
@@ -145,17 +173,17 @@
           </div>
         </div>
       </section>
-      <section>
-        <div class="wrap">
-          <div class="eyebrow">When a handler fails</div>
+      <section class="band">
+        <div class="container">
+          <p class="band-kicker">When a handler fails</p>
           <h2>Every failure has a defined path</h2>
-          <p class="intro">
+          <p class="band-lead">
             What the handler throws decides where the message goes. You
             configure retry policies and failure classifiers; NimBus routes the
             rest.
           </p>
           <ul class="paths">
-            <li>
+            <li data-outcome="redelivered">
               <div>
                 <h3>Transient error</h3>
                 <p>
@@ -164,9 +192,9 @@
                   Bus redelivers it.
                 </p>
               </div>
-              <span class="status">Redelivered</span>
+              <span class="status-badge" data-outcome="redelivered"><span aria-hidden="true">↻</span>Redelivered</span>
             </li>
-            <li>
+            <li data-outcome="dead-lettered">
               <div>
                 <h3>Permanent error</h3>
                 <p>
@@ -175,9 +203,9 @@
                   using retries.
                 </p>
               </div>
-              <span class="status">Dead-lettered</span>
+              <span class="status-badge" data-outcome="dead-lettered"><span aria-hidden="true">!</span>Dead-lettered</span>
             </li>
-            <li>
+            <li data-outcome="failed">
               <div>
                 <h3>Unexpected error</h3>
                 <p>
@@ -186,9 +214,9 @@
                   session waits for an operator to resubmit or skip.
                 </p>
               </div>
-              <span class="status">Failed</span>
+              <span class="status-badge" data-outcome="failed"><span aria-hidden="true">×</span>Failed</span>
             </li>
-            <li>
+            <li data-outcome="skipped">
               <div>
                 <h3>Expected, harmless failure</h3>
                 <p>
@@ -196,9 +224,9 @@
                   without a retry or a dead-letter, and the session carries on.
                 </p>
               </div>
-              <span class="status">Skipped</span>
+              <span class="status-badge" data-outcome="skipped"><span aria-hidden="true">–</span>Skipped</span>
             </li>
-            <li>
+            <li data-outcome="handoff">
               <div>
                 <h3>Long-running work</h3>
                 <p>
@@ -206,34 +234,31 @@
                   session waits, in order, until the work completes or fails.
                 </p>
               </div>
-              <span class="status">Pending handoff</span>
+              <span class="status-badge" data-outcome="handoff"><span aria-hidden="true">◷</span>Pending handoff</span>
             </li>
           </ul>
-          <p class="intro">
+          <p class="band-copy">
             Messages that arrive behind a blocked message are recorded as
             Deferred and replay in order once the session is unblocked. The
             Resolver's main statuses are Pending, Completed, Failed, Deferred,
             Dead-lettered, and Skipped.
           </p>
-          <p class="more">
-            <a
-              href="docs/error-handling"
-              >Error handling in detail →</a
-            >
+          <p class="page-more">
+            <a href="docs/error-handling">Error handling in detail →</a>
           </p>
         </div>
       </section>
-      <section class="soft">
-        <div class="wrap">
-          <div class="eyebrow">The pieces</div>
+      <section class="band band-tinted">
+        <div class="container">
+          <p class="band-kicker">The pieces</p>
           <h2>The anatomy of a NimBus app</h2>
-          <p class="intro">
+          <p class="band-lead">
             Configure the SDK, storage, pipeline, and receiver hosting through
             dependency injection. You bring the events and handlers; NimBus
             brings ordering, routing, storage, and recovery.
           </p>
-          <div class="grid four">
-            <article class="card">
+          <div class="page-grid four">
+            <article class="page-card">
               <h3>Events</h3>
               <p>
                 Plain classes. <code>[SessionKey]</code> sets the ordering scope,
@@ -241,35 +266,35 @@
                 without PII access.
               </p>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Endpoints &amp; platform</h3>
               <p>
                 Declare what each endpoint produces and consumes. The platform
                 definition is the single source of topology truth.
               </p>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Pluggable storage</h3>
               <p>
                 SQL Server or Cosmos DB behind one contract, with a conformance
                 suite keeping them honest.
               </p>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Pipeline middleware</h3>
               <p>
                 Logging, metrics, and validation are built in. An opt-in circuit
                 breaker pauses an endpoint when its failure rate spikes.
               </p>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Transactional outbox</h3>
               <p>
                 Record outgoing messages in your SQL business transaction and
                 dispatch them after commit. Handlers should remain idempotent.
               </p>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Hosting &amp; SDK</h3>
               <p>
                 Run handlers in a .NET Worker or an Azure Function, registered
@@ -277,7 +302,7 @@
                 <code>AddNimBusSubscriber</code>.
               </p>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Agent-ready</h3>
               <p>
                 A schema registry and REST agent API let AI agents join the bus;
@@ -285,7 +310,7 @@
                 failures.
               </p>
             </article>
-            <article class="card">
+            <article class="page-card">
               <h3>Notifications</h3>
               <p>
                 Failures, dead-letters, and session blocks fan out to webhook,
@@ -295,12 +320,12 @@
           </div>
         </div>
       </section>
-      <section>
-        <div class="wrap">
-          <div class="eyebrow">Standing it up</div>
+      <section class="band">
+        <div class="container">
+          <p class="band-kicker">Standing it up</p>
           <h2>One command, or your own pipeline</h2>
           <div
-            class="flow"
+            class="flow-strip"
             aria-label="Deployment runs infrastructure, then topology, then apps"
           >
             <span>Azure infrastructure</span><b aria-hidden="true">→</b
@@ -321,57 +346,39 @@
               Premium; the management WebApp runs on App Service.
             </li>
           </ul>
-          <p class="more">
-            <a
-              href="docs/deployment"
-              >Deployment guide →</a
-            >
+          <p class="page-more">
+            <a href="docs/deployment">Deployment guide →</a>
             ·
-            <a
-              href="docs/cli"
-              >CLI reference →</a
-            >
+            <a href="docs/cli">CLI reference →</a>
             ·
-            <a
-              href="docs/architecture"
-              >Architecture →</a
-            >
+            <a href="docs/architecture">Architecture →</a>
             ·
-            <a
-              href="docs/adr"
-              >Decision records →</a
-            >
+            <a href="docs/adr">Decision records →</a>
           </p>
         </div>
       </section>
-      <section class="soft">
-        <div class="wrap">
+      <section class="band band-tinted">
+        <div class="container">
           <h2>Ready to try it?</h2>
-          <p class="intro">
+          <p class="band-lead">
             The CRM/ERP sample runs the whole platform on your machine, with no
             Azure account needed.
           </p>
-          <div class="actions">
-            <a class="button" href="getting-started.html">Try locally</a
-            ><a class="button secondary" href="features.html"
-              >Explore the features</a
-            >
+          <div class="btn-group">
+            <a class="btn btn-primary" href="getting-started.html">Try locally</a>
+            <a class="btn btn-secondary" href="features.html">Explore the features</a>
           </div>
         </div>
       </section>
     </main>
-    <footer>
-      <div class="wrap">
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
         <span>NimBus · Open-source .NET integration on Azure Service Bus</span>
-        <div>
-          <a href="docs/"
-            >Documentation</a
-          ><a
-            href="docs/deployment"
-            >Deploy to Azure</a
-          ><a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE"
-            >MIT License</a
-          >
+        <div class="footer-links">
+          <a href="docs/">Documentation</a>
+          <a href="docs/deployment">Deploy to Azure</a>
+          <a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE">MIT License</a>
         </div>
       </div>
     </footer>

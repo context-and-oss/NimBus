@@ -273,9 +273,7 @@ test("all local links and anchors across every assembled site page resolve to re
     });
     assert.equal(response.status(), 200, `${urlPath} must load`);
     assert.deepEqual(failedAssets, [], `${urlPath} had broken local assets`);
-    if (urlPath === `${BASE_PREFIX}/` || urlPath === `${BASE_PREFIX}/incident-story.html` || urlPath === `${BASE_PREFIX}/404.html`) {
-      assert.deepEqual(externalRequests, [], `${urlPath} must make zero external requests`);
-    }
+    assert.deepEqual(externalRequests, [], `${urlPath} must make zero external requests`);
 
     const links = await page.evaluate(() =>
       [...document.querySelectorAll("a[href]")].map(a => ({
@@ -304,9 +302,7 @@ test("all local links and anchors across every assembled site page resolve to re
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(100);
     assert.deepEqual(failedAssets, [], `${urlPath} had broken local assets after scroll/resize`);
-    if (urlPath === `${BASE_PREFIX}/` || urlPath === `${BASE_PREFIX}/incident-story.html` || urlPath === `${BASE_PREFIX}/404.html`) {
-      assert.deepEqual(externalRequests, [], `${urlPath} made external requests after scroll/resize`);
-    }
+    assert.deepEqual(externalRequests, [], `${urlPath} made external requests after scroll/resize`);
   }
 
   // Also crawl every generated Docusaurus docs HTML page under _site/docs/ for broken local links
@@ -485,5 +481,177 @@ test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440p
     }
     assert.deepEqual(ext, [], `assembled front page (js=${javaScriptEnabled}) made external requests after scroll/resize`);
     assert.deepEqual(bad, [], `assembled front page (js=${javaScriptEnabled}) had broken assets after scroll/resize`);
+  }
+});
+
+test("docs portal uses Control Room surfaces, fonts, readable inline code/admonitions/footer hover/keyboard search, and zero external requests", async t => {
+  const docsUrls = [`${BASE_PREFIX}/docs/`, `${BASE_PREFIX}/docs/architecture`, `${BASE_PREFIX}/docs/deferred-messages`];
+
+  for (const [colorScheme, expectedBg, expectedHover] of [
+    ["light", "rgb(244, 242, 234)", "rgb(243, 149, 103)"],
+    ["dark", "rgb(15, 14, 11)", "rgb(243, 149, 103)"],
+  ]) {
+    for (const urlPath of docsUrls) {
+      const { page, response, externalRequests, failedAssets } = await openAssembled(t, urlPath, {
+        colorScheme,
+        viewport: { width: 1280, height: 900 },
+      });
+      assert.equal(response.status(), 200, `${urlPath} (${colorScheme}) must load`);
+      assert.deepEqual(externalRequests, [], `${urlPath} (${colorScheme}) must make zero external requests`);
+      assert.deepEqual(failedAssets, [], `${urlPath} (${colorScheme}) had broken assets`);
+
+      const audit = await page.evaluate(() => {
+        const parse = str => {
+          if (!str || str === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
+          const m = str.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)/i);
+          return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null;
+        };
+        const comp = (fg, bg) => {
+          const a = fg.a + bg.a * (1 - fg.a);
+          return a === 0 ? { r: 0, g: 0, b: 0, a: 0 } : {
+            r: (fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a,
+            g: (fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a,
+            b: (fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a,
+            a,
+          };
+        };
+        const effBg = el => {
+          const chain = [];
+          for (let cur = el; cur; cur = cur.parentElement) {
+            const bg = parse(getComputedStyle(cur).backgroundColor);
+            if (bg && bg.a > 0) chain.push(bg);
+          }
+          return chain.reduceRight((acc, c) => comp(c, acc), { r: 255, g: 255, b: 255, a: 1 });
+        };
+        const lum = ({ r, g, b }) =>
+          [r, g, b].map(v => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+            .reduce((acc, v, i) => acc + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+
+        const bodyBg = getComputedStyle(document.documentElement).backgroundColor;
+        const bodyFont = getComputedStyle(document.body).fontFamily;
+        const rootStyle = getComputedStyle(document.documentElement);
+        const footer = document.querySelector("footer.footer--dark");
+        const footerHoverVar = footer ? getComputedStyle(footer).getPropertyValue("--ifm-footer-link-hover-color").trim() : "";
+
+        // Check prose, headings, links, inline code, blockquotes, and footer links (Prism fenced code is excluded).
+        const bad = [];
+        for (const el of document.querySelectorAll("article h1, article h2, article p, article li > a, article :not(pre) > code, article blockquote p, footer.footer--dark a")) {
+          if (el.closest("pre, .prism-code")) continue;
+          const s = getComputedStyle(el);
+          if (s.display === "none" || s.visibility === "hidden") continue;
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+          const fg0 = parse(s.color);
+          const bg = effBg(el);
+          if (!fg0) continue;
+          const fg = fg0.a < 1 ? comp(fg0, bg) : fg0;
+          const fs = parseFloat(s.fontSize);
+          const fw = parseInt(s.fontWeight, 10) || 400;
+          const minCr = fs >= 24 || (fs >= 18.66 && fw >= 700) ? 3.0 : 4.5;
+          const cr = ratio(fg, bg);
+          if (cr < minCr) {
+            bad.push({ tag: el.tagName.toLowerCase(), text: el.textContent.trim().slice(0, 32), cr: Number(cr.toFixed(2)), minCr });
+          }
+        }
+
+        // Check footer hover colour contrast against dark footer background.
+        const footerBg = footer ? effBg(footer) : null;
+        const tmp = document.createElement("span");
+        tmp.style.color = footerHoverVar;
+        document.body.appendChild(tmp);
+        const resolvedHover = getComputedStyle(tmp).color;
+        tmp.remove();
+        const hoverCr = footerBg && parse(resolvedHover) ? ratio(parse(resolvedHover), footerBg) : 0;
+
+        // Verify all 4 Infima admonition alert variants against compiled portal CSS (no current .md emits ::: directives).
+        const admonitionBad = [];
+        const article = document.querySelector("article");
+        if (article) {
+          for (const variant of ["info", "success", "warning", "danger"]) {
+            const box = document.createElement("div");
+            box.className = `alert alert--${variant}`;
+            box.textContent = `Admonition ${variant}`;
+            article.appendChild(box);
+            const bs = getComputedStyle(box);
+            const fg = parse(bs.color);
+            const bg = effBg(box);
+            const cr = fg ? ratio(fg.a < 1 ? comp(fg, bg) : fg, bg) : 0;
+            if (cr < 4.5) admonitionBad.push({ variant, cr: Number(cr.toFixed(2)) });
+            box.remove();
+          }
+        }
+
+        return {
+          bodyBg,
+          bodyFont,
+          secondary: rootStyle.getPropertyValue("--ifm-color-content-secondary").trim(),
+          tableBorder: rootStyle.getPropertyValue("--ifm-table-border-color").trim(),
+          tocBorder: rootStyle.getPropertyValue("--ifm-toc-border-color").trim(),
+          resolvedHover,
+          hoverCr: Number(hoverCr.toFixed(2)),
+          admonitionBad,
+          bad,
+        };
+      });
+
+      assert.equal(audit.bodyBg, expectedBg, `${urlPath} (${colorScheme}) body background`);
+      assert.match(audit.bodyFont, /Segoe UI/i, `${urlPath} (${colorScheme}) system font stack`);
+      assert.ok(audit.secondary.length > 0 && audit.tableBorder.length > 0 && audit.tocBorder.length > 0, "Infima secondary/border vars set");
+      assert.equal(audit.resolvedHover, expectedHover, `${urlPath} (${colorScheme}) dark footer hover colour`);
+      assert.ok(audit.hoverCr >= 4.5, `${urlPath} (${colorScheme}) footer hover contrast >= 4.5, got ${audit.hoverCr}`);
+      assert.deepEqual(audit.admonitionBad, [], `${urlPath} (${colorScheme}) Infima admonition contrast failures: ${JSON.stringify(audit.admonitionBad)}`);
+      assert.deepEqual(audit.bad, [], `${urlPath} (${colorScheme}) WCAG AA failures: ${JSON.stringify(audit.bad)}`);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.ok(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        `${urlPath} (${colorScheme}) overflow at 390px`
+      );
+    }
+
+    // Keyboard search check: open search input, type a query, move to a hit with ArrowDown, check active hit contrast.
+    const { page } = await openAssembled(t, `${BASE_PREFIX}/docs/`, {
+      colorScheme,
+      viewport: { width: 1280, height: 900 },
+    });
+    const searchInput = page.locator('input[aria-label="Search"], .navbar__search-input').first();
+    await searchInput.click();
+    await searchInput.fill("session");
+    await page.waitForSelector('[class*="suggestion"]', { timeout: 5000 });
+    await page.keyboard.press("ArrowDown");
+
+    const searchContrast = await page.evaluate(() => {
+      const parse = str => {
+        const m = str?.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)/i);
+        return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null;
+      };
+      const lum = ({ r, g, b }) =>
+        [r, g, b].map(v => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+          .reduce((acc, v, i) => acc + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+
+      const cursor = document.querySelector('[class*="cursor"]');
+      if (!cursor) return { found: false };
+      const cs = getComputedStyle(cursor);
+      const bg = parse(cs.backgroundColor);
+      const fg = parse(cs.color);
+      const activeCr = bg && fg ? Number(ratio(fg, bg).toFixed(2)) : 0;
+
+      const pathEl = document.querySelector('[class*="suggestion"]:not([class*="cursor"]) [class*="hitPath"]');
+      let mutedCr = null;
+      if (pathEl) {
+        const ps = getComputedStyle(pathEl);
+        const pbg = parse(getComputedStyle(pathEl.closest('[class*="suggestion"]')).backgroundColor);
+        const pfg = parse(ps.color);
+        if (pbg && pfg) mutedCr = Number(ratio(pfg, pbg).toFixed(2));
+      }
+      return { found: true, activeCr, mutedCr };
+    });
+    assert.equal(searchContrast.found, true, `docs (${colorScheme}) keyboard search found active hit`);
+    assert.ok(searchContrast.activeCr >= 4.5, `docs (${colorScheme}) active search hit contrast >= 4.5, got ${searchContrast.activeCr}`);
+    if (searchContrast.mutedCr !== null) {
+      assert.ok(searchContrast.mutedCr >= 4.5, `docs (${colorScheme}) muted search text contrast >= 4.5, got ${searchContrast.mutedCr}`);
+    }
   }
 });

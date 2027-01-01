@@ -180,11 +180,11 @@ test("no HTML page under site carries the unpublished stage marker and staging o
     "site/home.css",
     "site/home.js",
     "site/network.svg",
+    "site/overview.css",
     "site/screenshots/event details.png",
   ]) {
     assert.equal(await exists(path.join(repoRoot, retired)), false, `${retired} must be removed`);
   }
-  assert.equal(await exists(path.join(siteDir, "overview.css")), true, "site/overview.css must stay for legacy pages");
 });
 
 test("pages.yml deploys site, tests assembled _site, and rejects unpublished stage content before upload", async t => {

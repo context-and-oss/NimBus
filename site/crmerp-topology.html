@@ -8,7 +8,6 @@
       name="description"
       content="Every Service Bus topic, forward subscription, session-ordered receiver and target in the NimBus CRM/ERP sample, with each box's filters, event types and receiver settings."
     />
-    <link rel="stylesheet" href="overview.css" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="NimBus" />
@@ -20,21 +19,29 @@
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console." />
     <meta name="twitter:card" content="summary_large_image" />
+    <script src="js/theme-init.js"></script>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/base.css" />
+    <link rel="stylesheet" href="css/pages.css" />
+    <script defer src="js/theme.js"></script>
     <style>
-      .topo{--card:#fff;--ink2:#172033;--mut:#5b6478;--line:#dde2ea;
-        --src:#eef4ff;--srcS:#c9dafb;--srcH:#1d4ed8;--top:#fff5e8;--topS:#f2cf9f;--topH:#b45309;
-        --rcv:#f4effe;--rcvS:#d8c7fb;--rcvH:#6d28d9;--tgt:#e9f7f1;--tgtS:#bde5d5;--tgtH:#047857;
-        --aud:#f3f5f8;--audS:#b9c2d0;--audH:#334155;--red:#b91c1c;--box:#fff;--blue:#2f5aa8;--orange:#c2650f;
-        width:min(1500px,96%);margin:0 auto;padding:28px 0 56px}
+      .topo-pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+      .topo-pill{border-radius:999px;padding:5px 13px;font-size:.88rem;font-weight:600;border:1px solid}
+      .topo-pill.p1{color:var(--tone-violet-ink);background:var(--tone-violet-bg);border-color:var(--tone-violet-border)}
+      .topo-pill.p2{color:var(--st-deferred-ink);background:var(--st-deferred-bg);border-color:var(--st-deferred-border)}
+      .topo-pill.p3{color:var(--tone-teal-ink);background:var(--tone-teal-bg);border-color:var(--tone-teal-border)}
+      .topo{
+        --card:var(--surface);--ink2:var(--ink);--mut:var(--ink-muted);--line:var(--border);
+        --src:var(--st-moving-wash);--srcS:var(--st-moving-border);--srcH:var(--st-moving-ink);
+        --top:var(--st-deferred-wash);--topS:var(--st-deferred-border);--topH:var(--st-deferred-ink);
+        --rcv:var(--tone-violet-wash);--rcvS:var(--tone-violet-border);--rcvH:var(--tone-violet-ink);
+        --tgt:var(--st-completed-wash);--tgtS:var(--st-completed-border);--tgtH:var(--st-completed-ink);
+        --aud:var(--surface-2);--audS:var(--border-strong);--audH:var(--ink-muted);
+        --red:var(--st-failed-ink);--box:var(--bg);--blue:var(--st-moving);--orange:var(--st-deferred-ink);
+        width:min(1500px,calc(100% - var(--gutter)*2));margin:0 auto;padding:28px 0 56px}
       .topo *{box-sizing:border-box;min-width:0}
-      .pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
-      .pill{border-radius:999px;padding:5px 13px;font-size:.9rem;font-weight:600;border:1px solid}
-      .p1{color:#6d28d9;background:#f4effe;border-color:#d8c7fb}
-      .p2{color:#b45309;background:#fff5e8;border-color:#f2cf9f}
-      .p3{color:#b91c1c;background:#fff1f1;border-color:#f5c2c2}
-      .tcard{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;color:var(--ink2)}
-      .topo .bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 24px;padding:12px 20px;color:var(--mut);font-size:.95rem;border-bottom:1px solid var(--line)}
-      .topo .scroll{overflow-x:auto}
+      .tcard{background:var(--card);border:1px solid var(--border-strong);border-radius:var(--radius-lg);overflow:hidden;color:var(--ink2)}
+      .topo .bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 24px;padding:12px 20px;color:var(--mut);font-size:.94rem;border-bottom:1px solid var(--line)}
       .topo figure{margin:0;padding:12px 12px 4px}
       .topo svg{display:block;width:100%;min-width:1320px;height:auto}
       .topo figcaption{color:var(--mut);font-size:.9rem;padding:6px 14px 14px;max-width:110ch;margin:0;text-align:left}
@@ -42,19 +49,20 @@
       .lane{stroke-width:1.2}
       .l-src{fill:var(--src);stroke:var(--srcS)}.l-top{fill:var(--top);stroke:var(--topS)}.l-rcv{fill:var(--rcv);stroke:var(--rcvS)}.l-tgt{fill:var(--tgt);stroke:var(--tgtS)}
       .l-aud{fill:var(--aud);stroke:var(--audS);stroke-dasharray:7 5}
-      .lh{font:700 14px system-ui,-apple-system,"Segoe UI",sans-serif;text-anchor:middle}
+      .lh{font:700 14px var(--font-sans);text-anchor:middle}
       .h-src{fill:var(--srcH)}.h-top{fill:var(--topH)}.h-rcv{fill:var(--rcvH)}.h-tgt{fill:var(--tgtH)}.h-aud{fill:var(--audH)}
       .node{cursor:pointer;outline:none}
       .node rect.b{fill:var(--box);stroke-width:1.6}
       .node.src rect.b{stroke:var(--srcH)}.node.top rect.b{stroke:var(--topH)}.node.fwd rect.b{stroke:var(--topS);stroke-width:1.4}
       .node.rcv rect.b{stroke:var(--rcvH)}.node.tgt rect.b{stroke:var(--tgtH)}.node.aud rect.b{stroke:var(--audH)}
-      .node:hover rect.b,.node:focus-visible rect.b{stroke-width:2.6}
-      .node.on rect.b{stroke-width:3.2;filter:drop-shadow(0 2px 6px rgb(0 0 0/.18))}
-      .node text{white-space:pre;fill:var(--ink2);font:12.5px system-ui,-apple-system,"Segoe UI",sans-serif}
+      .node:hover rect.b{stroke-width:2.6}
+      .node:focus-visible rect.b{stroke:var(--focus-ring);stroke-width:3;transition:none}
+      .node.on rect.b{stroke-width:3.2;filter:drop-shadow(0 2px 6px rgb(0 0 0 / .24))}
+      .node text{white-space:pre;fill:var(--ink2);font:12.5px var(--font-sans)}
       .node .tag{font-size:12px;font-weight:600}
       .src .tag{fill:var(--srcH)}.top .tag,.fwd .tag{fill:var(--topH)}.rcv .tag{fill:var(--rcvH)}.tgt .tag{fill:var(--tgtH)}.aud .tag{fill:var(--audH)}
       .node .ttl{font-size:16px;font-weight:700}
-      .node .m{font-family:Consolas,ui-monospace,monospace;font-size:12px}
+      .node .m{font-family:var(--font-mono);font-size:12px}
       .node .mu{fill:var(--mut)}
       .node .em{font-weight:600}
       .node .warn{fill:var(--red);font-weight:600}
@@ -63,42 +71,70 @@
       .ar.pu{stroke:var(--rcvH);stroke-dasharray:6 4}
       .ar.te{stroke:var(--tgtH);stroke-dasharray:6 4}
       .ar.gr{stroke:var(--audH);stroke-dasharray:6 4}
-      .al{font:600 12px system-ui,-apple-system,"Segoe UI",sans-serif}
+      .al{font:600 12px var(--font-sans)}
       .al.gr{fill:var(--audH)}
       #det{padding:20px 24px 24px;border-top:1px solid var(--line)}
-      #det h2{margin:2px 0 6px;font-size:1.5rem;line-height:1.15;letter-spacing:0}
+      #det h2{margin:2px 0 6px;font-size:1.5rem;line-height:1.15;letter-spacing:0;color:var(--ink)}
       #det .k{font-size:.9rem;font-weight:600}
-      #det p{margin:0 0 14px;max-width:80ch}
+      #det p{margin:0 0 14px;max-width:80ch;color:var(--ink-muted)}
       #det dl{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr);gap:8px 18px;margin:0}
       #det dt{color:var(--mut);font-size:.9rem;padding-top:2px}
-      #det dd{margin:0}
+      #det dd{margin:0;color:var(--ink)}
       @media(max-width:640px){#det dl{grid-template-columns:minmax(0,1fr)}#det dt{padding-top:6px}}
       .hint{color:var(--mut);font-size:.9rem;margin-top:16px}
       @media(prefers-reduced-motion:no-preference){.node rect.b{transition:stroke-width .12s}}
+      @media print{.topo svg{min-width:0}}
     </style>
   </head>
-  <body>
-    <a class="skip" href="#main">Skip to content</a>
-    <nav aria-label="Main navigation">
-      <div class="wrap">
-        <a class="brand" href="./"><img src="favicon.svg" width="32" height="32" alt="" />NimBus</a>
-        <div class="links">
-          <a href="./#use-cases">Use cases</a>
-          <a href="platform.html">How it works</a>
-          <a href="features.html">Features</a>
-          <a href="./#agents">Agents</a>
-          <a href="docs/">Docs</a>
-        </div>
-        <div class="tools">
-          <a href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
-          <a class="button" href="getting-started.html">Try locally</a>
+  <body class="subpage">
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <nav class="site-nav" aria-label="Main navigation">
+      <div class="nav-inner">
+        <a class="brand" href="./">
+          <svg width="22" height="22" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <path d="M5 22c0-3.5 2.8-6.3 6.3-6.3.7 0 1.4.1 2 .3.8-3.7 4.1-6.5 8-6.5 4.2 0 7.6 3.2 8.1 7.2 2.7.4 4.8 2.7 4.8 5.5 0 3.1-2.5 5.5-5.5 5.5H11.3C7.8 27.7 5 25 5 22z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" />
+            <circle class="brand-mark-dot" cx="29" cy="11" r="3.2" />
+          </svg>
+          <span>NimBus<span class="brand-dot" aria-hidden="true">.</span></span>
+        </a>
+
+        <ul class="nav-links">
+          <li><a href="./#use-cases">Use cases</a></li>
+          <li><a href="platform.html">How it works</a></li>
+          <li><a href="features.html">Features</a></li>
+          <li><a href="./#agents">Agents</a></li>
+          <li><a href="docs/">Docs</a></li>
+        </ul>
+
+        <div class="nav-tools">
+          <a class="nav-gh" href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
+          <a class="nav-cta" href="getting-started.html">Try locally</a>
+          <button type="button" class="theme-toggle" id="themeToggle" aria-label="Switch to light theme" hidden>
+            <svg id="themeIcon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.5" />
+              <path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+            <span id="themeLabel">Light</span>
+          </button>
+          <details class="nav-menu">
+            <summary>Menu</summary>
+            <ul class="nav-menu-list">
+              <li><a href="./#use-cases">Use cases</a></li>
+              <li><a href="platform.html">How it works</a></li>
+              <li><a href="features.html">Features</a></li>
+              <li><a href="./#agents">Agents</a></li>
+              <li><a href="docs/">Docs</a></li>
+            </ul>
+          </details>
         </div>
       </div>
     </nav>
+
     <main id="main">
-      <header class="compact">
-        <div class="wrap">
-          <div class="eyebrow">CRM/ERP sample</div>
+      <header class="page-head page-head-compact">
+        <div class="container">
+          <p class="band-kicker">CRM/ERP sample</p>
           <h1>Every topic, forward and session receiver in the sample.</h1>
           <p>
             crm-api and erp-api publish to their endpoint topics, forward
@@ -106,17 +142,17 @@
             adapters call the target APIs, and every topic also feeds the
             Resolver's audit trail and deferred recovery.
           </p>
-          <div class="pills">
-            <span class="pill p1">Sessions on every endpoint subscription</span>
-            <span class="pill p2">LockDuration 30 s · MaxDeliveryCount 10 · lock renewal up to 5 min</span>
-            <span class="pill p3">Forward only original publishes: EventRequest AND From IS NULL</span>
+          <div class="topo-pills">
+            <span class="topo-pill p1">Sessions on every endpoint subscription</span>
+            <span class="topo-pill p2">LockDuration 30 s · MaxDeliveryCount 10 · lock renewal up to 5 min</span>
+            <span class="topo-pill p3">Forward only original publishes: EventRequest AND From IS NULL</span>
           </div>
         </div>
       </header>
       <div class="topo">
         <div class="tcard">
           <div class="bar"><span>Click any box in the diagram to inspect its subscriptions, filters, event types and receiver settings below.</span><span>Hosting: Aspire locally (NimBus Service Bus emulator + SQL Server) · Azure Container Apps in Azure. <a href="getting-started.html#sample">Run the sample</a></span></div>
-          <div class="scroll">
+          <div class="scroll-x">
             <figure>
               <svg id="dia" viewBox="0 0 1500 1280" role="img" aria-label="Topology of the CRM/ERP sample: CRM, ERP and PartnerPortal publish to endpoint topics; forward subscriptions copy each event to its consumers' topics; session-ordered adapters call the target APIs; every topic also forwards a copy to the Resolver, which records it in the message store that nimbus-ops reads."></svg>
               <figcaption>A forward subscription matches only original publishes of its event types and auto-forwards a copy to the consumer's own topic, where the consumer's session subscription (<code>user.To = '&lt;endpoint&gt;'</code>) hands it to the adapter. Sessions are keyed by each event's <code>[SessionKey]</code>: <code>AccountId</code>, <code>ContactId</code>, <code>OrderId</code> or <code>LeadId</code>, so events for one account, contact or order are processed in order and a failure blocks only that session.</figcaption>
@@ -126,18 +162,14 @@
         </div>
       </div>
     </main>
-    <footer>
-      <div class="wrap">
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
         <span>NimBus · Open-source .NET integration on Azure Service Bus</span>
-        <div>
-          <a href="docs/"
-            >Documentation</a
-          ><a
-            href="docs/deployment"
-            >Deploy to Azure</a
-          ><a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE"
-            >MIT License</a
-          >
+        <div class="footer-links">
+          <a href="docs/">Documentation</a>
+          <a href="docs/deployment">Deploy to Azure</a>
+          <a href="https://github.com/context-and-oss/NimBus/blob/master/LICENSE">MIT License</a>
         </div>
       </div>
     </footer>
