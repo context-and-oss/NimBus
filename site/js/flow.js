@@ -339,7 +339,7 @@
     el.setAttribute("data-tone", item.status);
     if (!isLive && item.seq && item.seq !== "01") el.setAttribute("data-compact", "true");
     const srStatus = span("sr-only", STATUS_WORDS[item.status] || "", false);
-    const glyphEl = span("", GLYPHS[item.status] || "●", true);
+    const glyphEl = span("pkt-mark", GLYPHS[item.status] || "●", true);
     el.append(srStatus, glyphEl);
     el.append(span("ev-full", item.full, false), span("ev-short", item.short, true));
     return { el, srStatus, glyphEl, tone: item.status, width: 0, cacheKey: "" };

@@ -789,6 +789,7 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   const { page: noJs } = await openPage(t, `${BASE_PREFIX}/`, { javaScriptEnabled: false, viewport: { width: 1440, height: 900 } });
   assert.equal(await noJs.locator("#lane-1042").getAttribute("data-state"), "failed");
   assert.equal(await noJs.locator("#btnFail").isVisible(), false);
+  assert.equal(await noJs.locator(".sim-hint").isVisible(), false, "no instruction to press a button that is not there");
   assert.match(await noJs.locator("noscript").textContent(), /JavaScript is off/i);
 
   // Before flow.js attaches handlers, .sim-buttons reserves height while staying visibility:hidden.
@@ -810,8 +811,25 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   const h1Text = await page.locator("h1").innerText();
   assert.match(h1Text.replace(/\s+/g, " "), /^See what gets stuck between your systems\. Fix it\.$/);
   // Parts of the drawing come through <use>, where selectors with an outside ancestor do not apply.
-  const parcelFill = await page.locator("#art-parcel > path").nth(1).evaluate(el => getComputedStyle(el).fill);
-  assert.equal(parcelFill, "rgb(255, 101, 33)");
+  // So look at the drawn parcels themselves, in both themes.
+  for (const colorScheme of ["light", "dark"]) {
+    const { page: art } = await openPage(t, `${BASE_PREFIX}/`, { colorScheme, reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
+    for (const [selector, side] of [[".package", [219, 67, 17]], [".stuck", [125, 22, 16]]]) {
+      const shot = (await art.locator(selector).first().screenshot()).toString("base64");
+      const pixels = await art.evaluate(async ({ shot, side }) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${shot}`;
+        await img.decode();
+        const ctx = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height }).getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const { data } = ctx.getImageData(0, 0, img.width, img.height);
+        let n = 0;
+        for (let i = 0; i < data.length; i += 4) if (side.every((v, k) => Math.abs(data[i + k] - v) <= 6)) n++;
+        return n;
+      }, { shot, side });
+      assert.ok(pixels >= 40, `${selector} keeps its colour in ${colorScheme} (${pixels} pixels)`);
+    }
+  }
   assert.equal(await page.locator(".package").first().evaluate(el => getComputedStyle(el).animationName), "art-slide");
   assert.match(await page.locator(".sim-tag").innerText(), /Example/i);
   assert.equal(await page.locator("#lane-1042 .acct-name").innerText(), "Northwind");
@@ -1037,6 +1055,7 @@ test("phone example fits one screen at 390x844 and 360x740 with stable Example b
   for (const vp of [
     { width: 390, height: 844 },
     { width: 360, height: 740 },
+    { width: 320, height: 740 },
   ]) {
     const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: vp, colorScheme: "light" });
     await page.locator("#btnReset").click();
@@ -1107,7 +1126,7 @@ test("phone example fits one screen at 390x844 and 360x740 with stable Example b
 
     assert.ok(layout.navHeight <= 56, `${vp.width}x${vp.height}: single-row nav height ${layout.navHeight}px`);
     assert.deepEqual(layout.below11, [], `${vp.width}x${vp.height}: no phone text below 11px: ${JSON.stringify(layout.below11)}`);
-    assert.ok(layout.statusLines <= 2, `${vp.width}x${vp.height}: status should be <= 2 lines, got ${layout.statusLines}`);
+    assert.ok(layout.statusLines <= (vp.width < 360 ? 3 : 2), `${vp.width}x${vp.height}: status takes too many lines, got ${layout.statusLines}`);
     assert.equal(layout.simTop, beforeFailTop.simTop, `${vp.width}x${vp.height}: Example badge must not jump rows`);
     assert.equal(layout.btnsTop, beforeFailTop.btnsTop, `${vp.width}x${vp.height}: controls must not jump vertically`);
     assert.ok(layout.mainBtnHeights.every(h => h >= 44), `${vp.width}x${vp.height}: main buttons >= 44px: ${layout.mainBtnHeights}`);

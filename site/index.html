@@ -88,8 +88,8 @@
           <div class="hero-copy">
             <h1 id="hero-title">See what gets stuck between your systems. <span class="swoosh">Fix it<span class="brand-dot" aria-hidden="true">.</span><svg viewBox="0 0 238 22" preserveAspectRatio="none" aria-hidden="true"><path d="M1 17C50 3 163 -4 230 7C238 8 239 12 231 12C151 8 91 10 5 21C0 22 -2 19 1 17Z" /></svg></span></h1>
             <p class="lead">
-              Your business systems depend on each other. NimBus carries orders, addresses and invoices
-              from one to the next. When one does not get through, your team sees which one and why, and
+              Your business systems depend on each other. NimBus takes over the traffic between
+              them: orders, addresses, invoices. When one does not get through, your team sees which one and why, and
               can correct it, send it again or skip it.
             </p>
             <div class="hero-actions">
@@ -491,9 +491,9 @@
                 <div class="rail" id="rail-1042" aria-label="Updates for Northwind">
                   <div class="gate" aria-hidden="true"></div>
                   <div class="rail-static" data-align="blocked">
-                    <span class="pkt" data-tone="failed"><span class="sr-only">Stuck </span><span aria-hidden="true">×</span><span class="ev-full">New address</span><span class="ev-short" aria-hidden="true">Address</span></span>
-                    <span class="pkt" data-tone="deferred" data-compact="true"><span class="sr-only">Waiting </span><span aria-hidden="true">‖</span><span class="ev-full">New order</span><span class="ev-short" aria-hidden="true">Order</span></span>
-                    <span class="pkt" data-tone="deferred" data-compact="true"><span class="sr-only">Waiting </span><span aria-hidden="true">‖</span><span class="ev-full">New phone</span><span class="ev-short" aria-hidden="true">Phone</span></span>
+                    <span class="pkt" data-tone="failed"><span class="sr-only">Stuck </span><span class="pkt-mark" aria-hidden="true">×</span><span class="ev-full">New address</span><span class="ev-short" aria-hidden="true">Address</span></span>
+                    <span class="pkt" data-tone="deferred" data-compact="true"><span class="sr-only">Waiting </span><span class="pkt-mark" aria-hidden="true">‖</span><span class="ev-full">New order</span><span class="ev-short" aria-hidden="true">Order</span></span>
+                    <span class="pkt" data-tone="deferred" data-compact="true"><span class="sr-only">Waiting </span><span class="pkt-mark" aria-hidden="true">‖</span><span class="ev-full">New phone</span><span class="ev-short" aria-hidden="true">Phone</span></span>
                   </div>
                 </div>
                 <div class="lane-end"><span class="end-count" id="count-1042">On hold</span><span class="end-label" id="countLabel-1042"></span></div>
@@ -509,8 +509,8 @@
                 <div class="rail" id="rail-1043" aria-label="Updates for Fabrikam">
                   <div class="gate" aria-hidden="true"></div>
                   <div class="rail-static">
-                    <span class="pkt" data-tone="completed"><span class="sr-only">Delivered </span><span aria-hidden="true">✓</span><span class="ev-full">New customer</span><span class="ev-short" aria-hidden="true">Customer</span></span>
-                    <span class="pkt" data-tone="moving"><span class="sr-only">On its way </span><span aria-hidden="true">●</span><span class="ev-full">New name</span><span class="ev-short" aria-hidden="true">Name</span></span>
+                    <span class="pkt" data-tone="completed"><span class="sr-only">Delivered </span><span class="pkt-mark" aria-hidden="true">✓</span><span class="ev-full">New customer</span><span class="ev-short" aria-hidden="true">Customer</span></span>
+                    <span class="pkt" data-tone="moving"><span class="sr-only">On its way </span><span class="pkt-mark" aria-hidden="true">●</span><span class="ev-full">New name</span><span class="ev-short" aria-hidden="true">Name</span></span>
                   </div>
                 </div>
                 <div class="lane-end"><span class="end-count" id="count-1043">1</span><span class="end-label">delivered</span></div>
@@ -526,8 +526,8 @@
                 <div class="rail" id="rail-1044" aria-label="Updates for Proseware">
                   <div class="gate" aria-hidden="true"></div>
                   <div class="rail-static">
-                    <span class="pkt" data-tone="completed"><span class="sr-only">Delivered </span><span aria-hidden="true">✓</span><span class="ev-full">New address</span><span class="ev-short" aria-hidden="true">Address</span></span>
-                    <span class="pkt" data-tone="moving"><span class="sr-only">On its way </span><span aria-hidden="true">●</span><span class="ev-full">New phone</span><span class="ev-short" aria-hidden="true">Phone</span></span>
+                    <span class="pkt" data-tone="completed"><span class="sr-only">Delivered </span><span class="pkt-mark" aria-hidden="true">✓</span><span class="ev-full">New address</span><span class="ev-short" aria-hidden="true">Address</span></span>
+                    <span class="pkt" data-tone="moving"><span class="sr-only">On its way </span><span class="pkt-mark" aria-hidden="true">●</span><span class="ev-full">New phone</span><span class="ev-short" aria-hidden="true">Phone</span></span>
                   </div>
                 </div>
                 <div class="lane-end"><span class="end-count" id="count-1044">1</span><span class="end-label">delivered</span></div>
@@ -584,7 +584,7 @@
         <div class="container look">
           <div>
             <h2 id="webapp-title">This is what it looks like.</h2>
-            <p class="band-lead">One screen for the wall tells everyone whether all is well. It opens in a web browser. This is a real NimBus screen, with made-up data.</p>
+            <p class="band-lead">The example above is simplified. This is a real NimBus screen with made-up data, for the people who run your systems. It opens in a web browser.</p>
           </div>
             <figure class="shot-card" data-shot="monitor">
               <a class="shot-trigger" href="images/webapp/monitor-desktop-dark.webp" aria-label="Enlarge screenshot: Live Monitor wallboard (dark desktop fallback without JavaScript)">
@@ -641,7 +641,7 @@
       <section class="band band-tinted talk" id="behind" aria-labelledby="talk-title">
         <div class="container">
           <h2 id="talk-title">Which of your connections worries you most?</h2>
-          <p class="band-lead">Context&amp; backs NimBus and offers help with it. Tell them which systems you have and what goes wrong between them, and ask what it would take.</p>
+          <p class="band-lead">Context&amp; is the company that backs NimBus and offers help with it. Tell them which systems you have and what goes wrong between them, and ask what it would take.</p>
           <div class="talk-actions">
             <a class="btn btn-primary" href="https://contextand.com/about-us/get-in-touch">Talk to Context&amp;</a>
             <a class="btn btn-secondary" id="demo-video" href="https://www.youtube.com/watch?v=jZ99gbYZLqU">Watch the video · 8 min</a>
@@ -651,6 +651,7 @@
       </section>
 
       <section class="dev-strip" id="developers" aria-labelledby="dev-title">
+        <span id="service-bus" class="anchor-target"></span><span id="code" class="anchor-target"></span>
         <div class="container">
           <h2 id="dev-title">Are you a developer?</h2>
           <p>
@@ -661,6 +662,7 @@
             <a class="text-link" id="how-it-works" href="platform.html">How it works</a>
             <a class="text-link" id="features" href="features.html">Features</a>
             <a class="text-link" href="demo/">Simulation</a>
+            <a class="text-link" href="incident-story.html">One failure, five steps</a>
             <a class="text-link" id="agents" href="docs/mcp-server">Connect your own AI agent</a>
           </p>
         </div>

@@ -94,8 +94,8 @@
 .art-red { fill: #b3261e; }
 .art-red-dark { fill: #7d1610; }
 .art-red-light { fill: #e2574c; }
-.stuck-note path { fill: var(--st-failed-bg); stroke: var(--st-failed); stroke-width: 2; }
-.stuck-note text { fill: var(--st-failed-ink); stroke: none; font: 700 22px var(--font-sans); text-anchor: middle; letter-spacing: -0.3px; }
+.stuck-note path { fill: var(--st-failed-bg, #f4d9d3); stroke: var(--st-failed, #c2412e); stroke-width: 2; }
+.stuck-note text { fill: var(--st-failed-ink, #84271a); stroke: none; font: 700 22px var(--font-sans); text-anchor: middle; letter-spacing: -0.3px; }
 .package { animation: art-slide 3s ease-in-out both; }
 .package.other { animation-delay: 0.7s; }
 @keyframes art-slide { from { transform: translate(-10px, -5px); } to { transform: translate(12px, 6px); } }
@@ -110,7 +110,10 @@
 .familiar p { margin: 4px 0 20px; line-height: 1.55; color: var(--ink-muted); }
 .familiar .with { margin: 0; padding-top: 18px; border-top: 2px solid var(--accent); color: var(--ink); }
 
+/* Shown once the buttons work. */
 .sim-hint { color: var(--ink); }
+:root:not([data-flow-ready]) .sim-hint { visibility: hidden; }
+:root:not([data-js]) .sim-hint { display: none; }
 
 /* One real screen */
 .look { display: grid; grid-template-columns: 30% minmax(0, 1fr); gap: 5%; align-items: center; }
@@ -402,7 +405,11 @@
 }
 
 @container rail (max-width: 500px) {
-  .pkt { padding: 0 6px; }
+  .pkt { padding: 0 6px; gap: 3px; }
+}
+
+@container rail (max-width: 300px) {
+  .pkt[data-compact="true"] .pkt-mark { display: none; } /* amber and the count beside the name say that they wait */
 }
 
 .lane-end { text-align: right; white-space: nowrap; }
@@ -491,7 +498,8 @@
 }
 
 @media (max-width: 340px) {
-  .pkt { padding: 0 5px; font-size: 0.7rem; }
+  .rail-static { gap: 3px; }
+  .pkt { padding: 0 4px; font-size: 0.7rem; }
 }
 
 @media (max-width: 455px) {
@@ -505,4 +513,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .package { animation: none; }
+  #btnPause { display: none; } /* nothing moves */
 }

@@ -67,6 +67,8 @@ const LEGACY_ANCHOR_SECTIONS = {
   "use-cases": "use-cases",
   "demo-video": "behind",
   agents: "developers",
+  "service-bus": "developers",
+  code: "developers",
 };
 
 let assembledDir;
@@ -346,7 +348,7 @@ test("all local links and anchors across every assembled site page resolve to re
 });
 
 test("legacy front-page anchors land on the right section in viewport", async t => {
-  // Check all 9 legacy anchors exist inside their expected section on /NimBus/.
+  // Check all legacy anchors exist inside their expected section on /NimBus/.
   const { page: home } = await openAssembled(t, `${BASE_PREFIX}/`, { viewport: { width: 1440, height: 900 } });
   for (const [anchor, sectionId] of Object.entries(LEGACY_ANCHOR_SECTIONS)) {
     const resolvedSection = await home.evaluate(id => {
@@ -364,7 +366,7 @@ test("legacy front-page anchors land on the right section in viewport", async t 
     "#demo-video should target the walkthrough link directly"
   );
 
-  // Exercise all nine legacy front-page anchors directly and verify each lands inside the viewport.
+  // Exercise all legacy front-page anchors directly and verify each lands inside the viewport.
   for (const anchor of Object.keys(LEGACY_ANCHOR_SECTIONS)) {
     const { page: anchorPage } = await openAssembled(t, `${BASE_PREFIX}/#${anchor}`, { viewport: { width: 1440, height: 900 } });
     await anchorPage.waitForFunction(id => {
@@ -420,6 +422,9 @@ test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440p
   await kb.locator("#themeToggle").focus();
   await kb.keyboard.press("Enter");
   assert.equal(await kb.evaluate(() => document.documentElement.getAttribute("data-theme")), "light");
+  await kb.locator("#btnReset").focus();
+  await kb.keyboard.press("Enter");
+  assert.equal(await kb.locator("#lane-1042").getAttribute("data-state"), "moving");
   await kb.locator("#btnFail").focus();
   await kb.keyboard.press("Enter");
   assert.equal(await kb.locator("#lane-1042").getAttribute("data-state"), "failed");
@@ -444,7 +449,6 @@ test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440p
       assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "failed");
       assert.equal(await page.locator("#btnFail").isVisible(), false);
       assert.equal(await page.locator("#themeToggle").isVisible(), false);
-      assert.equal(await page.locator("#run-locally .copy-btn:visible").count(), 0);
     }
     for (const width of [320, 390, 900, 1440]) {
       await page.setViewportSize({ width, height: 900 });

@@ -237,8 +237,8 @@
               <h3>Deferred replay</h3>
               <p>
                 Once a session is unblocked, its deferred messages are
-                re-published in FIFO order. The subscriber registers the
-                deferred-message replay host for this.
+                re-published in FIFO order. A worker adds the
+                deferred-message replay host for this; a Functions app adds a trigger.
               </p>
               <div class="pkgs">
                 <span class="pkg">Akaule.NimBus.ServiceBus</span>

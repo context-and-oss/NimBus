@@ -53,6 +53,8 @@ const LEGACY_ANCHORS = [
   "run-locally",
   "how-it-works",
   "features",
+  "service-bus",
+  "code",
 ];
 
 const EXPECTED_FOOTER_LINKS = [
@@ -307,6 +309,7 @@ test("the front page introduces NimBus in plain words, ends on one next step, an
     "platform.html",
     "features.html",
     "demo/",
+    "incident-story.html",
     "docs/mcp-server",
   ]);
   assert.deepEqual(data.footer, EXPECTED_FOOTER_LINKS);
