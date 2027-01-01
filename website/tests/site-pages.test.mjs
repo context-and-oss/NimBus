@@ -18,6 +18,7 @@ const allPages = [...allSixSubpages, "incident-story.html", "index.html"];
 const MENU = [
   ["The product", "./#webapp"],
   ["What it solves", "./#use-cases"],
+  ["AI agents", "./#agents"],
   ["For developers", "./#developers"],
 ];
 const currentEntries = path => (path === "index.html" ? [] : ["For developers"]);

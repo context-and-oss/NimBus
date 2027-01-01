@@ -53,6 +53,7 @@
         <ul class="nav-links">
           <li><a href="#webapp">The product</a></li>
           <li><a href="#use-cases">What it solves</a></li>
+          <li><a href="#agents">AI agents</a></li>
           <li><a href="#developers">For developers</a></li>
         </ul>
 
@@ -75,6 +76,7 @@
             <ul class="nav-menu-list">
               <li><a href="#webapp">The product</a></li>
               <li><a href="#use-cases">What it solves</a></li>
+              <li><a href="#agents">AI agents</a></li>
               <li><a href="#developers">For developers</a></li>
             </ul>
           </details>
@@ -619,7 +621,54 @@
         </div>
       </section>
 
-      <section class="band" id="good-to-know" aria-labelledby="good-title">
+      <section class="band" id="agents" aria-labelledby="agents-title">
+        <div class="container">
+          <h2 id="agents-title">Put your AI agent to work. You set the limits.</h2>
+          <p class="band-lead">Your agent can take routine work off your team, such as sorting new customers or sending a stuck update again. NimBus gives it a way in, and you decide how far it goes.</p>
+          <div class="agent-jobs">
+            <article class="agent-job">
+              <h3>It looks up what it can work with.</h3>
+              <p>Say you want new customers sorted by industry. In the NimBus catalogue, your agent sees which kinds of update are registered and what each one holds. It does not have to guess.</p>
+              <div class="job-card">
+                <p class="job-tag">In the catalogue</p>
+                <p class="job-name">Customer sorted by industry</p>
+                <ul class="job-holds" aria-label="What it holds"><li>Customer number</li><li>Industry <small>(required)</small></li><li>Reason</li></ul>
+                <p class="job-sends"><svg class="who-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 7h12v9H4zM10 7V3M7.5 11v1.5M12.5 11v1.5"/></svg><span><strong>Agent</strong> sends its answers</span></p>
+                <ul class="job-tries">
+                  <li data-ok="true"><span>Customer 1042, <strong>Retail</strong></span><em>Accepted</em></li>
+                  <li data-ok="false"><span>Customer 1043, <strong>no industry</strong></span><em>Refused</em></li>
+                </ul>
+              </div>
+              <p>It receives the updates you route to it and can send its own. NimBus refuses one that does not match the catalogue.</p>
+            </article>
+            <article class="agent-job">
+              <h3>It helps when an update gets stuck.</h3>
+              <p>The agent reads the reason and recommends what to do. If you allow it, it can send the update again by itself. What it is unsure about, it can leave to a person.</p>
+              <div class="job-card">
+                <p class="job-name">Finance did not answer</p>
+                <ol class="job-steps">
+                  <li><svg class="who-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 7h12v9H4zM10 7V3M7.5 11v1.5M12.5 11v1.5"/></svg><span><strong>Agent</strong> sends it again</span></li>
+                  <li data-end="true"><svg class="who-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10.5 4 4L16 6"/></svg><span><strong>NimBus</strong> records what happened</span></li>
+                </ol>
+                <p class="job-name">The address is wrong</p>
+                <ol class="job-steps">
+                  <li><svg class="who-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 7h12v9H4zM10 7V3M7.5 11v1.5M12.5 11v1.5"/></svg><span><strong>Agent</strong> points out the address</span></li>
+                  <li data-person="true"><svg class="who-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="6.5" r="3.5"/><path d="M3.5 17c0-8 13-8 13 0"/></svg><span><strong>A person</strong> corrects and approves</span></li>
+                  <li data-end="true"><svg class="who-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10.5 4 4L16 6"/></svg><span><strong>NimBus</strong> sends it and records it</span></li>
+                </ol>
+              </div>
+              <p>You set how many updates a day it may send again. Working alone, it cannot skip a stuck update or change what it says. <a class="text-link" href="incident-story.html">Follow one failure, step by step →</a></p>
+            </article>
+          </div>
+          <ul class="agent-facts">
+            <li><strong>Off until you switch it on.</strong> You turn on access to stuck updates yourself. For the catalogue, you give the agent its own key.</li>
+            <li><strong>You bring the agent.</strong> NimBus itself calls no AI model. Your developers connect the agent you choose.</li>
+            <li><strong>Not included: NimBus Ops Agent.</strong> That is a separate, private product for handling stuck updates.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="band band-tinted" id="good-to-know" aria-labelledby="good-title">
         <div class="container">
           <h2 id="good-title">What you get, and what it takes.</h2>
           <div class="deal">
@@ -636,14 +685,14 @@
               <ul>
                 <li><strong>A project, one connection at a time.</strong> NimBus takes over carrying the updates between two systems. Developers, your own or a partner’s, build a small connector for each system.</li>
                 <li><strong>A place to run it.</strong> NimBus runs on Microsoft Azure, and you pay Microsoft for what it uses.</li>
-                <li><strong>Someone to look after it.</strong> NimBus shows what is stuck. A person decides what to do about it.</li>
+                <li><strong>Someone to look after it.</strong> NimBus shows what is stuck. A person decides what to do about it, unless you let an agent send some updates again.</li>
               </ul>
             </div>
           </div>
         </div>
       </section>
 
-      <section class="band band-tinted talk" id="behind" aria-labelledby="talk-title">
+      <section class="band talk" id="behind" aria-labelledby="talk-title">
         <div class="container">
           <h2 id="talk-title">Which of your connections worries you most?</h2>
           <p class="band-lead">Context&amp; is the company that backs NimBus and offers help with it. Tell them which systems you have and what goes wrong between them, and ask what it would take.</p>
@@ -668,7 +717,7 @@
             <a class="text-link" id="features" href="features.html">Features</a>
             <a class="text-link" href="demo/">CRM and ERP simulation</a>
             <a class="text-link" href="incident-story.html">One failure, five steps</a>
-            <a class="text-link" id="agents" href="docs/mcp-server">Connect your own AI agent</a>
+            <a class="text-link" href="docs/mcp-server">Connect your own AI agent</a>
           </p>
         </div>
       </section>

@@ -32,6 +32,7 @@ const EXPECTED_SECTIONS = [
   ["recovery", "See it happen: one update gets stuck."],
   ["use-cases", "Does this sound familiar?"],
   ["webapp", "This is what it looks like."],
+  ["agents", "Put your AI agent to work. You set the limits."],
   ["good-to-know", "What you get, and what it takes."],
   ["behind", "Which of your connections worries you most?"],
   ["developers", "Are you a developer?"],
@@ -314,6 +315,35 @@ test("the front page introduces NimBus in plain words, ends on one next step, an
   ]);
   assert.deepEqual(data.footer, EXPECTED_FOOTER_LINKS);
   for (const id of LEGACY_ANCHORS) assert.ok(data.ids.includes(id), `old anchor #${id} missing from site/index.html`);
+});
+
+test("the AI agent section says what an agent can do, who decides and what is off or not included, and fits without JavaScript and with large text", async t => {
+  const { page } = await openPage(t, { viewport: { width: 1440, height: 900 }, javaScriptEnabled: false });
+  const section = page.locator("#agents");
+  const text = (await section.innerText()).replace(/\s+/g, " ");
+  for (const fact of [
+    "which kinds of update are registered",
+    "If you allow it, it can send the update again by itself",
+    "A person corrects and approves",
+    "Working alone, it cannot skip a stuck update or change what it says",
+    "Off until you switch it on",
+    "You bring the agent. NimBus itself calls no AI model",
+    "Not included: NimBus Ops Agent",
+  ]) assert.ok(text.includes(fact), `missing: ${fact}`);
+  assert.deepEqual(await section.locator("a").evaluateAll(as => as.map(a => a.getAttribute("href"))), ["incident-story.html"]);
+
+  for (const rootSize of ["16px", "24px"]) {
+    for (const width of [320, 390, 820, 821, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate(size => { document.documentElement.style.fontSize = size; }, rootSize);
+      const cut = await section.evaluate(el => [...el.querySelectorAll("*")].filter(e => {
+        if (e.closest("svg")) return false;
+        const r = e.getBoundingClientRect(), box = (e.closest(".job-card") ?? el).getBoundingClientRect();
+        return r.right > box.right + 0.5 || r.left < box.left - 0.5;
+      }).map(e => e.textContent.trim().slice(0, 30)));
+      assert.deepEqual(cut, [], `text outside its box at ${width}px, ${rootSize}`);
+    }
+  }
 });
 
 test("incident-story.html renders approved five-step text, light/dark WCAG AA contrast, no-JS layout, and 320-1440px fit", async t => {
