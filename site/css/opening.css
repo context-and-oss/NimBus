@@ -119,9 +119,8 @@
 /* Correcting an update */
 .correct { margin: 28px 0 0; line-height: 1.9; color: var(--ink-muted); }
 .correct strong { color: var(--ink); }
-.correct-pair { white-space: nowrap; }
 .correct .was,
-.correct .now { padding: 4px 10px; border: 1px solid; border-radius: 6px; font-size: 0.95rem; font-weight: 600; }
+.correct .now { display: inline-block; padding: 0 10px; line-height: 1.7; white-space: nowrap; border: 1px solid; border-radius: 6px; font-size: 0.95rem; font-weight: 600; }
 .correct .was { background: var(--st-failed-bg); border-color: var(--st-failed-border); color: var(--st-failed-ink); text-decoration: line-through; }
 .correct .now { background: var(--st-completed-bg); border-color: var(--st-completed-border); color: var(--st-completed-ink); }
 

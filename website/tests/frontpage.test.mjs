@@ -1169,6 +1169,12 @@ test("a larger browser text size does not cut off an update on a phone", async t
     assert.deepEqual(cut, [], `${width}px`);
   }
 
+  // Nothing in the section is wider than the phone, also with the text half as large again.
+  const { page: large } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 320, height: 800 } });
+  await large.addStyleTag({ content: "html { font-size: 24px }" });
+  const right = await large.locator(".correct").evaluate(el => Math.max(...[...el.querySelectorAll("*")].map(e => e.getBoundingClientRect().right)));
+  assert.ok(right <= 320, `the corrected address ends at ${right}px`);
+
   // Turning the phone: the remembered widths of moving updates still fit.
   const { page } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: 375, height: 800 } });
   await largerText(page);
