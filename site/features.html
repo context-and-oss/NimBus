@@ -237,7 +237,8 @@
               <h3>Deferred replay</h3>
               <p>
                 Once a session is unblocked, its deferred messages are
-                re-published in FIFO order, so the backlog drains itself.
+                re-published in FIFO order. The subscriber registers the
+                deferred-message replay host for this.
               </p>
               <div class="pkgs">
                 <span class="pkg">Akaule.NimBus.ServiceBus</span>
@@ -573,7 +574,7 @@
               <p>
                 A schema registry and REST agent API let AI agents discover event
                 types and participate on the bus as first-class endpoints. An
-                operator MCP endpoint lets agents monitor endpoints, investigate
+                operator MCP endpoint, off by default, lets agents monitor endpoints, investigate
                 failures, and recover single failed messages under the WebApp's
                 permissions and audit.
               </p>

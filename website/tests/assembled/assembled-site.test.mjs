@@ -63,10 +63,10 @@ const LEGACY_ANCHOR_SECTIONS = {
   "blocked-account": "recovery",
   "other-account": "recovery",
   operations: "webapp",
-  developers: "code",
-  "use-cases": "features",
-  "demo-video": "run-locally",
-  agents: "agents",
+  developers: "developers",
+  "use-cases": "use-cases",
+  "demo-video": "webapp",
+  agents: "developers",
 };
 
 let assembledDir;
@@ -426,10 +426,10 @@ test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440p
   await kb.locator("#btnResubmit").focus();
   await kb.keyboard.press("Enter");
   assert.equal(await kb.locator("#lane-1042").getAttribute("data-state"), "recovered");
-  const firstSummary = kb.locator("#features details summary").first();
-  await firstSummary.focus();
+  await kb.locator("#webapp .shot-trigger").first().focus();
   await kb.keyboard.press("Enter");
-  assert.equal(await kb.locator("#features details").first().evaluate(d => d.open), true);
+  assert.equal(await kb.locator("dialog.shot-dialog").evaluate(d => d.open), true);
+  await kb.keyboard.press("Escape");
 
   // Viewports 320, 390, 900, 1440px with JS on and off.
   for (const javaScriptEnabled of [true, false]) {

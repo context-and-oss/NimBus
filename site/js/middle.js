@@ -113,7 +113,7 @@
     if (target && target.getBoundingClientRect().width > 0 && getComputedStyle(target).display !== "none") {
       target.focus();
     } else {
-      document.querySelector("#webapp .shot-hero .shot-trigger")?.focus();
+      document.querySelector(".shot-trigger")?.focus();
     }
   });
 })();

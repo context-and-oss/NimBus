@@ -15,33 +15,25 @@
   const INTERNAL_MAX_DT_MS = 100;
 
   const ACCOUNTS = [
-    { id: 1041, name: "Contoso", desktopOnly: true },
-    { id: 1042, name: "Northwind", desktopOnly: false },
-    { id: 1043, name: "Fabrikam", desktopOnly: false },
-    { id: 1044, name: "Proseware", desktopOnly: false },
-    { id: 1045, name: "Tailspin", desktopOnly: true },
-    { id: 1046, name: "Litware", desktopOnly: true },
-    { id: 1047, name: "Woodgrove", desktopOnly: true },
+    { id: 1042, name: "Northwind" },
+    { id: 1043, name: "Fabrikam" },
+    { id: 1044, name: "Proseware" },
   ];
 
   // Unified starts (2 pending messages per lane) preserve every in-flight message
   // across viewport resizes and ensure another visible lane completes within ~1-2 s.
   const LANE_CONFIG = {
-    1041: { speed: 0.142, starts: [0.14, 0.60], events: [["Update billing", "Billing"], ["Sync invoice", "Invoice"], ["Update contact", "Contact"], ["Sync credit", "Credit"]] },
-    1042: { speed: 0.140, starts: [0.14, 0.54], events: [["Create customer", "Create"], ["Update name", "Name"], ["Update tax ID", "Tax ID"], ["Update address", "Address"], ["Sync credit", "Credit"]] },
-    1043: { speed: 0.150, starts: [0.12, 0.58], events: [["Create customer", "Create"], ["Update name", "Name"], ["Update address", "Address"], ["Sync credit", "Credit"]] },
-    1044: { speed: 0.145, starts: [0.26, 0.70], events: [["Update address", "Address"], ["Update tax ID", "Tax ID"], ["Sync invoice", "Invoice"], ["Update contact", "Contact"]] },
-    1045: { speed: 0.136, starts: [0.08, 0.52], events: [["Update billing", "Billing"], ["Sync credit", "Credit"], ["Sync invoice", "Invoice"], ["Update address", "Address"]] },
-    1046: { speed: 0.132, starts: [0.20, 0.66], events: [["Update address", "Address"], ["Update contact", "Contact"], ["Sync invoice", "Invoice"], ["Sync credit", "Credit"]] },
-    1047: { speed: 0.138, starts: [0.16, 0.62], events: [["Sync credit", "Credit"], ["Sync invoice", "Invoice"], ["Update billing", "Billing"], ["Update contact", "Contact"]] },
+    1042: { speed: 0.140, starts: [0.14, 0.54], events: [["New customer", "Customer"], ["New name", "Name"], ["New phone", "Phone"], ["New address", "Address"], ["New credit limit", "Credit"]] },
+    1043: { speed: 0.150, starts: [0.12, 0.58], events: [["New customer", "Customer"], ["New name", "Name"], ["New address", "Address"], ["New credit limit", "Credit"]] },
+    1044: { speed: 0.145, starts: [0.26, 0.70], events: [["New address", "Address"], ["New phone", "Phone"], ["New invoice", "Invoice"], ["New contact", "Contact"]] },
   };
 
   const ANNOUNCEMENTS = {
-    initial: "Each account's session keeps its messages in order.",
-    reset: "Simulation reset: each account's session is ready in order.",
-    failed: "Account 1042 failed (ERP timeout); later updates wait, others can move.",
-    replaying: "The ERP is back; 01 is resubmitted and waiting updates replay in order.",
-    recovered: "The ERP answered again; 01 succeeded and waiting updates finished in order.",
+    initial: "Updates are on their way, in order for each customer.",
+    reset: "Starting over: updates are ready, in order for each customer.",
+    failed: "Finance did not answer about Northwind. Its later updates wait; the other customers carry on.",
+    replaying: "Finance answers again. Northwind's updates go through one at a time, in order.",
+    recovered: "Northwind is up to date again, with every update delivered in order.",
   };
 
   function makeMessage(id, laneId, emittedIndex, progress, status = "moving", seq = null) {
@@ -76,7 +68,6 @@
       userPaused: Boolean(options.userPaused),
       autoPaused: Boolean(options.autoPaused),
       reducedMotion: Boolean(options.reducedMotion),
-      hideDesktopOnly: Boolean(options.hideDesktopOnly),
       lanes,
       arrivalElapsedMs: 0,
       replayElapsedMs: 0,
@@ -170,7 +161,6 @@
       userPaused: state.userPaused,
       autoPaused: state.autoPaused,
       reducedMotion: state.reducedMotion,
-      hideDesktopOnly: state.hideDesktopOnly,
       startMsgId: state.nextMsgId,
     });
     return { ...fresh, announcement: ANNOUNCEMENTS.reset, announcementSeq: state.announcementSeq + 1 };
@@ -191,11 +181,6 @@
     return next === state.reducedMotion ? state : { ...state, reducedMotion: next, justCompleted: [] };
   }
 
-  function setHideDesktopOnly(state, hidden) {
-    const next = Boolean(hidden);
-    return next === state.hideDesktopOnly ? state : { ...state, hideDesktopOnly: next, justCompleted: [] };
-  }
-
   function stepOnce(state, dtMs, justCompleted) {
     const lanes = cloneLanes(state.lanes);
     let { phase, arrivalElapsedMs, replayElapsedMs, recoveryHoldMs, nextSeq, announcement, announcementSeq, nextMsgId } = state;
@@ -203,7 +188,6 @@
 
     for (const a of ACCOUNTS) {
       if (a.id === FEATURED_ACCOUNT_ID && phase !== "running") continue;
-      if (state.hideDesktopOnly && a.desktopOnly) continue;
       const lane = lanes[a.id];
       const speed = LANE_CONFIG[a.id].speed;
       const kept = [];
@@ -297,7 +281,7 @@
   const api = {
     ACCOUNTS, FEATURED_ACCOUNT_ID, GATE_FRAC, COMPLETED_HOLD_MS, COMPLETED_FADE_MS,
     MAX_DEFERRED, POST_FAIL_ARRIVAL_MS, REPLAY_STEP_MS, RECOVERY_RESUME_MS,
-    createInitialState, controls, fail, resubmit, reset, tick, setUserPaused, setAutoPaused, setReducedMotion, setHideDesktopOnly,
+    createInitialState, controls, fail, resubmit, reset, tick, setUserPaused, setAutoPaused, setReducedMotion,
   };
   if (typeof module === "object" && module.exports) module.exports = api;
 
@@ -321,7 +305,7 @@
   const phoneQuery = window.matchMedia("(max-width: 820px)");
 
   const GLYPHS = { moving: "●", deferred: "‖", failed: "×", completed: "✓" };
-  const STATUS_WORDS = { moving: "Moving ", deferred: "Deferred ", failed: "Failed ", completed: "Completed " };
+  const STATUS_WORDS = { moving: "On its way ", deferred: "Waiting ", failed: "Stuck ", completed: "Delivered " };
 
   const railWidths = Object.fromEntries(ACCOUNTS.map((a) => [a.id, 0]));
   const pillWidthCache = new Map();
@@ -333,12 +317,10 @@
   const lastStaticKey = Object.fromEntries(ACCOUNTS.map((a) => [a.id, ""]));
   const lastCountText = Object.fromEntries(ACCOUNTS.map((a) => [a.id, ""]));
 
-  let state = createInitialState({
-    reducedMotion: reduceMotionQuery.matches,
-    autoPaused: document.hidden,
-    hideDesktopOnly: phoneQuery.matches,
-  });
-  let inView = true, rafId = null, lastTs = 0, lastRenderedAnnouncementSeq = 0, lastRenderedStatusText = "", lastUiKey = "", currentVpBucket = "";
+  // Start where the static HTML does: 01 has failed and 02 and 03 wait, ready for Resubmit.
+  let state = tick(fail(createInitialState()), POST_FAIL_ARRIVAL_MS);
+  state = setAutoPaused(setReducedMotion(state, reduceMotionQuery.matches), document.hidden);
+  let inView = true, rafId = null, lastTs = 0, lastRenderedAnnouncementSeq = state.announcementSeq, lastRenderedStatusText = "", lastUiKey = "", currentVpBucket = "";
 
   const railBucket = (w) => (w <= 500 ? "c" : w <= 865 ? "s" : "f");
   const viewportBucket = () => (window.innerWidth <= 340 ? "xs" : window.innerWidth <= 820 ? "sm" : "lg");
@@ -475,32 +457,32 @@
 
       if (state.phase === "running") {
         lane1042.setAttribute("data-state", "moving");
-        setBadge1042("moving", GLYPHS.moving, state.userPaused || state.reducedMotion ? "Paused" : "Moving");
+        setBadge1042("moving", GLYPHS.moving, state.userPaused || state.reducedMotion ? "Paused" : "On its way");
         sessionPill.setAttribute("data-alert", "ok");
-        sessionText.textContent = "No session blocked";
+        sessionText.textContent = "No customer on hold";
         statusStrip.setAttribute("data-tone", "neutral");
         statusLabel.textContent = state.reducedMotion ? "Static" : state.userPaused ? "Paused" : "Live";
       } else if (state.phase === "failed") {
         lane1042.setAttribute("data-state", "failed");
-        setBadge1042("failed", GLYPHS.failed, `Failed · ${deferredCount} deferred`);
+        setBadge1042("failed", GLYPHS.failed, `Stuck · ${deferredCount} waiting`);
         sessionPill.setAttribute("data-alert", "blocked");
-        sessionText.textContent = "1 session blocked";
+        sessionText.textContent = "1 customer on hold";
         statusStrip.setAttribute("data-tone", "failed");
-        statusLabel.textContent = "Failed";
+        statusLabel.textContent = "Stuck";
       } else if (state.phase === "replaying") {
         lane1042.setAttribute("data-state", "replaying");
-        setBadge1042("moving", GLYPHS.moving, `Replaying ${Math.min(totalQ, doneQ + 1)}/${totalQ}`);
+        setBadge1042("moving", GLYPHS.moving, `Catching up ${Math.min(totalQ, doneQ + 1)}/${totalQ}`);
         sessionPill.setAttribute("data-alert", "ok");
-        sessionText.textContent = "Replaying 1042";
+        sessionText.textContent = "Catching up";
         statusStrip.setAttribute("data-tone", "moving");
-        statusLabel.textContent = "Replaying";
+        statusLabel.textContent = "Catching up";
       } else {
         lane1042.setAttribute("data-state", "recovered");
-        setBadge1042("recovered", GLYPHS.completed, "Recovered");
+        setBadge1042("recovered", GLYPHS.completed, "Up to date");
         sessionPill.setAttribute("data-alert", "ok");
-        sessionText.textContent = "No session blocked";
+        sessionText.textContent = "No customer on hold";
         statusStrip.setAttribute("data-tone", "recovered");
-        statusLabel.textContent = "Recovered";
+        statusLabel.textContent = "Up to date";
       }
     }
 
@@ -526,7 +508,7 @@
 
   function prepareLiveLane(id, uncachedEntries) {
     const railW = railWidths[id], lane = state.lanes[id];
-    setCount(id, String(lane.completedCount), id === FEATURED_ACCOUNT_ID ? "completed" : undefined);
+    setCount(id, String(lane.completedCount), id === FEATURED_ACCOUNT_ID ? "delivered" : undefined);
     if (!railW) return;
 
     const bucket = railBucket(railW), container = ensureLiveContainer(id), nodeMap = liveNodes[id], activeIds = new Set();
@@ -597,7 +579,7 @@
       const id = a.id;
       if (id === FEATURED_ACCOUNT_ID && state.phase !== "running") {
         renderStaticRail(id, state.lanes[id].messages, state.phase === "recovered" ? "" : "blocked");
-        setCount(id, state.phase === "failed" ? "Blocked" : String(state.lanes[id].completedCount), state.phase === "failed" ? "" : "completed");
+        setCount(id, state.phase === "failed" ? "On hold" : String(state.lanes[id].completedCount), state.phase === "failed" ? "" : "delivered");
         continue;
       }
       liveIds.push(id);
@@ -626,7 +608,6 @@
 
   function measureRails() {
     currentVpBucket = viewportBucket();
-    state = setHideDesktopOnly(state, phoneQuery.matches);
     for (const a of ACCOUNTS) {
       const rail = rails[a.id], laneEl = laneEls[a.id];
       if (rail) {
@@ -657,7 +638,6 @@
   if (typeof ResizeObserver === "function") {
     const ro = new ResizeObserver((entries) => {
       currentVpBucket = viewportBucket();
-      state = setHideDesktopOnly(state, phoneQuery.matches);
       for (const e of entries) { const id = Number(e.target.getAttribute("data-rail-id")); if (id) railWidths[id] = e.contentRect.width; }
       renderLanes();
     });
