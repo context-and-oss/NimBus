@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>NimBus: see what gets stuck between your business systems, and fix it</title>
+    <title>NimBus: see what gets stuck between your systems, and fix it</title>
     <meta
       name="description"
       content="NimBus carries updates between your business systems. When one does not get through, your team sees which one and why, and can send it again."
@@ -12,16 +12,16 @@
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="NimBus" />
-    <meta property="og:title" content="NimBus — Open-source .NET integration on Azure Service Bus" />
+    <meta property="og:title" content="NimBus: see what gets stuck between your systems. Fix it." />
     <meta
       property="og:description"
-      content="One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console."
+      content="NimBus carries orders, addresses and invoices between your business systems. When one does not get through, your team sees which one and why, and can send it again."
     />
     <meta property="og:url" content="https://context-and-oss.github.io/NimBus/" />
     <meta property="og:image" content="https://context-and-oss.github.io/NimBus/social-card.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console." />
+    <meta property="og:image:alt" content="NimBus: See what gets stuck between your systems. Fix it. Four business systems around NimBus; one parcel on its way to finance is stuck." />
     <meta name="twitter:card" content="summary_large_image" />
     <script src="js/theme-init.js"></script>
     <link rel="stylesheet" href="css/tokens.css" />
@@ -82,66 +82,330 @@
       </div>
     </nav>
 
-    <main id="main">
+    <main id="main" class="front">
       <section class="opening" aria-labelledby="hero-title">
         <div class="container hero-head">
           <div class="hero-copy">
-            <h1 id="hero-title">
-              Your business systems depend on each other.
-              <span class="line-quiet">See what gets stuck between them, and fix it.</span>
-            </h1>
+            <h1 id="hero-title">See what gets stuck between your systems. <span class="swoosh">Fix it<span class="brand-dot" aria-hidden="true">.</span><svg viewBox="0 0 238 22" preserveAspectRatio="none" aria-hidden="true"><path d="M1 17C50 3 163 -4 230 7C238 8 239 12 231 12C151 8 91 10 5 21C0 22 -2 19 1 17Z" /></svg></span></h1>
             <p class="lead">
-              NimBus carries orders, addresses and invoices from one system to the next. When one does
-              not get through, the people who run your systems see which one and why. They can correct
-              it, send it again, or skip it.
+              Your business systems depend on each other. NimBus carries orders, addresses and invoices
+              from one to the next. When one does not get through, your team sees which one and why, and
+              can correct it, send it again or skip it.
             </p>
             <div class="hero-actions">
               <a class="btn btn-primary" href="#recovery">See it happen</a>
-              <a class="btn btn-secondary" href="https://contextand.com/about-us/get-in-touch">Talk to us</a>
+              <a class="btn btn-secondary" href="https://www.youtube.com/watch?v=jZ99gbYZLqU">Watch the video · 8 min</a>
             </div>
           </div>
-          <svg class="hero-visual" viewBox="0 0 640 430" role="img" aria-labelledby="hv-t hv-d">
-              <title id="hv-t">NimBus between four business systems</title>
-              <desc id="hv-d">Sales and the web shop send updates through NimBus to finance and the warehouse. An order reaches the warehouse. An address change stops on its way to finance, and NimBus marks it as stuck with a Try again button.</desc>
-              <g class="hv-line"><path d="M144 76C210 76 210 180 262 190"/><path d="M144 324C210 324 210 222 262 212"/><path d="M378 190C430 180 430 76 496 76" class="hv-bad"/><path d="M378 212C430 222 430 324 496 324" class="hv-good"/></g>
-              <g transform="translate(8 30)"><rect width="136" height="92" rx="10" class="hv-tile"/><g transform="translate(54 14)" class="hv-icon"><circle cx="14" cy="8" r="7"/><path d="M0 32c0-9 6-14 14-14s14 5 14 14"/></g><text x="68" y="74" class="hv-name">Sales</text></g><g transform="translate(8 278)"><rect width="136" height="92" rx="10" class="hv-tile"/><g transform="translate(54 14)" class="hv-icon"><path d="M2 10h24l-3 20H5zM8 10a6 6 0 0 1 12 0"/></g><text x="68" y="74" class="hv-name">Web shop</text></g><g transform="translate(496 30)"><rect width="136" height="92" rx="10" class="hv-tile"/><g transform="translate(54 14)" class="hv-icon"><path d="M4 1h20v30l-4-3-3 3-3-3-3 3-3-3-4 3zM9 10h10M9 17h10"/></g><text x="68" y="74" class="hv-name">Finance</text></g><g transform="translate(496 278)"><rect width="136" height="92" rx="10" class="hv-tile"/><g transform="translate(54 14)" class="hv-icon"><path d="M1 12 14 2l13 10v20H1zM8 32V19h12v13"/></g><text x="68" y="74" class="hv-name">Warehouse</text></g>
-              <g transform="translate(244 128)"><path d="M28 112c-16 0-28-12-28-28s12-28 28-28c3 0 6 0 9 1C40 40 55 28 73 28c19 0 34 14 36 33 24-2 43 8 43 26 0 15-12 25-25 25z" class="hv-cloud"/><circle cx="128" cy="36" r="10" class="hv-dot"/><text x="76" y="92" class="hv-brand">NimBus</text></g>
-              <g class="hv-card hv-card-good"><rect x="398" y="252" width="104" height="38" rx="8"/><text x="450" y="277">✓ Order</text></g>
-              <g class="hv-card hv-card-bad"><rect x="378" y="110" width="128" height="38" rx="8"/><text x="442" y="135">! Address</text></g>
-              <g class="hv-note"><rect x="186" y="352" width="268" height="62" rx="10"/><text x="202" y="390">1 update stuck</text><rect x="346" y="366" width="96" height="34" rx="7" class="hv-btn"/><text x="394" y="389" class="hv-btn-t">Try again</text></g>
-            </svg>
+<svg class="hero-art" viewBox="0 0 760 560" role="img" aria-labelledby="art-title art-desc" fill="none" stroke="#26231f" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+<title id="art-title">NimBus between four business systems</title>
+<desc id="art-desc">A web shop, sales, finance and a warehouse stand around NimBus, joined by conveyor belts. Orange parcels move between them. One red parcel, an address on its way to finance, is stuck.</desc>
+<defs>
+  <pattern id="art-grid" width="72" height="36" patternUnits="userSpaceOnUse" x="20" y="1">
+    <path d="M0 0L72 36M0 36L72 0" stroke="var(--art-grid)" stroke-width=".8"/>
+  </pattern>
+  <radialGradient id="art-wash">
+    <stop stop-color="white" offset="0" stop-opacity=".85"/>
+    <stop stop-color="white" offset=".65" stop-opacity=".75"/>
+    <stop stop-color="white" offset="1" stop-opacity="0"/>
+  </radialGradient>
+  <mask id="art-fade"><ellipse cx="380" cy="280" rx="415" ry="296" fill="url(#art-wash)" stroke="none"/></mask>
+  <pattern id="art-hatch" width="5" height="5" patternUnits="userSpaceOnUse">
+    <path d="M-1 6L6 -1" stroke-width="1.15" stroke="#272522"/>
+  </pattern>
+  <pattern id="art-dots" width="5" height="5" patternUnits="userSpaceOnUse">
+    <circle cx="2" cy="2" r=".92" fill="#242424" stroke="none"/>
+  </pattern>
+  <filter id="art-soft" x="-35%" y="-70%" width="180%" height="250%">
+    <feGaussianBlur stdDeviation="9"/>
+  </filter>
+  <path id="art-plus" d="M-5 0H5M0 -5V5" stroke="var(--art-trace)" stroke-width="1.5"/>
+  <g id="art-spark" stroke="var(--art-ink)" stroke-width="2.8">
+    <path d="M-4 -9L-8 -21M4 -7L12 -21M10 0L24 -4"/>
+  </g>
+    <path id="art-tile" d="M-99 -6L-12 -49.5Q0 -55.5 12 -49.5L99 -6Q111 0 99 6L12 49.5Q0 55.5 -12 49.5L-99 6Q-111 0 -99 -6Z"/>
+  <path id="art-rim" d="M-105 0V13Q-105 16 -99 19L-12 62.5Q0 68.5 12 62.5L99 19Q105 16 105 13V0Z"/>
+  <g id="art-foot">
+    <use href="#art-tile" x="7" y="23" fill="var(--art-ground)" stroke="none" filter="url(#art-soft)" opacity=".28"/>
+    <use href="#art-tile" x="4" y="21" fill="var(--art-ground)" stroke="none" opacity=".13"/>
+    <use href="#art-tile" x="5" y="19" fill="url(#art-hatch)" stroke="none" opacity=".6"/>
+  </g>
+  <g id="art-deck">
+    <use href="#art-rim" fill="#e1e0d9"/>
+    <path d="M0 65.5q6 0 12 -3L99 19Q105 16 105 13V0H0Z" class="art-side" stroke="none"/>
+    <use href="#art-rim"/>
+    <use href="#art-tile" class="art-ivory"/>
+    <path d="M-99 2L-12 45.5Q0 51.5 12 45.5L99 2" class="art-glint"/>
+    <path d="M-87 5L-77 10M75 11L87 5" class="art-thin" stroke="#a19f96"/>
+    <g transform="matrix(1 -.5 0 1 57 30)" stroke-width="2">
+      <path d="M0 0v5m4 -5v5m4 -5v5m4 -5v5m4 -5v5m4 -5v5"/>
+    </g>
+    <g transform="matrix(1 .5 0 1 -76 21)">
+      <rect x="0" y="0" width="12" height="4" rx="2" class="art-led"/>
+      <circle cx="18" cy="2" r="1.55" class="art-ink" stroke="none"/>
+    </g>
+  </g>
+  <g id="art-belt">
+    <path d="M0 0L242 121" stroke="var(--art-ground)" stroke-width="30" opacity=".12" transform="translate(6 6)"/>
+    <path d="M0 0L242 121" stroke-width="29"/>
+    <path d="M0 0L242 121" stroke="#8c8b82" stroke-width="25.5"/>
+    <path d="M0 -5L242 116" stroke-width="28"/>
+    <path d="M0 -5L242 116" stroke="#ff782f" stroke-width="24.5"/>
+    <path d="M0 -5L242 116" stroke-width="19"/>
+    <path d="M0 -5L242 116" stroke="#fefaf1" stroke-width="16"/>
+    <path d="M54 31L72 22M62 35L80 26M70 39L88 30M78 43L96 34M86 47L104 38M94 51L112 42M102 55L120 46M110 59L128 50M118 63L136 54M126 67L144 58M134 71L152 62M142 75L160 66M150 79L168 70M158 83L176 74M166 87L184 78M174 91L192 82M182 95L200 86" stroke-width="1.2" stroke="#69685f"/>
+  </g>
+  <g id="art-parcel" stroke-width="1.65">
+    <path d="M-17 0L0 8.5L23 -3L6 -11.5Z" fill="#000" opacity=".23" stroke="none"/>
+    <path d="M-16 -19L0 -27L16 -19V-2L0 6L-16 -2Z" class="art-orange"/>
+    <path d="M0 -11V6L16 -2V-19Z" class="art-dark"/>
+    <path d="M-16 -19L0 -27L16 -19L0 -11Z" class="art-light"/>
+    <path d="M-11 -16.5L5 -24.5L10 -22L-6 -14V-8L-11 -10.5Z" fill="#fff3cd" stroke-width="1"/>
+    <path d="M5 -1L12 -4.5M9 -6L12 -7.5" stroke-width="1.25"/>
+  </g>
+<g id="art-parcel-stuck" stroke-width="1.65">
+    <path d="M-17 0L0 8.5L23 -3L6 -11.5Z" fill="#000" opacity=".23" stroke="none"/>
+    <path d="M-16 -19L0 -27L16 -19V-2L0 6L-16 -2Z" class="art-red"/>
+    <path d="M0 -11V6L16 -2V-19Z" class="art-red-dark"/>
+    <path d="M-16 -19L0 -27L16 -19L0 -11Z" class="art-red-light"/>
+    <path d="M-11 -16.5L5 -24.5L10 -22L-6 -14V-8L-11 -10.5Z" fill="#fff3cd" stroke-width="1"/>
+    <path d="M5 -1L12 -4.5M9 -6L12 -7.5" stroke-width="1.25"/>
+  </g>
+  <g id="art-tree">
+    <ellipse cx="4" cy="1" rx="13" ry="5" class="art-shade"/>
+    <path d="M-8 -14L-6 0Q0 4 6 0L8 -14Z" class="art-ivory"/>
+    <path d="M2 -11L1 1L5 0L7 -11Z" class="art-side" stroke="none"/>
+    <ellipse cy="-14" rx="8" ry="3" class="art-ink"/>
+    <path d="M0 -14V-29" stroke-width="3"/>
+    <path d="M-1 -22C-20 -21 -7 -53 0 -53S19 -21 -1 -22Z" fill="#9da993"/>
+    <path d="M0 -23Q8 -31 2 -51Q19 -23 0 -23" fill="url(#art-hatch)" stroke="none"/>
+    <path d="M0 -19V-37M0 -29L-5 -34" class="art-thin"/>
+  </g>
+</defs>
+
+<rect width="760" height="560" fill="url(#art-grid)" mask="url(#art-fade)" stroke="none"/>
+<g stroke="var(--art-trace)" stroke-width="1.25" stroke-dasharray="4 6">
+  <path d="M56 228L28 242Q12 250 28 258L84 286Q108 298 84 310L29 338Q13 346 29 354L54 367"/>
+  <path d="M704 228L732 242Q748 250 732 258L706 271Q682 283 706 295L731 307Q747 315 731 323L706 336"/>
+  <path d="M223 144L333 89Q345 83 357 89L391 106Q403 112 415 106L459 84"/>
+  <path d="M228 473L270 494Q282 500 294 494L338 472"/>
+  <path d="M542 469L500 490Q488 496 476 490L365 434"/>
+</g>
+<g stroke="var(--art-trace)" stroke-width="1.4">
+  <circle cx="459" cy="84" r="4.3"/><circle cx="338" cy="472" r="4.3"/><circle cx="365" cy="434" r="4.3"/>
+  <path d="M269 202L296 189Q306 184 296 179L270 166M494 202L467 189Q457 184 467 179L493 166M240 348L262 337M250 353L272 342M510 353L488 342M520 348L498 337"/>
+  <circle cx="266" cy="164" r="4"/><circle cx="497" cy="164" r="4"/>
+</g>
+<g>
+  <use href="#art-plus" x="48" y="106"/><use href="#art-plus" x="299" y="48"/>
+  <use href="#art-plus" x="518" y="109"/><use href="#art-plus" x="715" y="81"/>
+  <use href="#art-plus" x="746" y="311"/><use href="#art-plus" x="202" y="298"/>
+  <use href="#art-plus" x="26" y="310"/><use href="#art-plus" x="215" y="516"/>
+  <use href="#art-plus" x="407" y="504"/><use href="#art-plus" x="704" y="505"/>
+</g>
+<use href="#art-foot" x="138" y="186"/><use href="#art-foot" x="622" y="186"/>
+<use href="#art-foot" x="138" y="428"/><use href="#art-foot" x="622" y="428"/>
+<use href="#art-belt" x="138" y="186"/>
+<use href="#art-belt" transform="translate(622 186) scale(-1 1)"/>
+<use href="#art-belt" transform="translate(380 307) scale(-1 1)"/>
+<use href="#art-belt" x="380" y="307"/>
+<g transform="translate(138 186)">
+  <use href="#art-deck"/>
+  <path d="M-65 -3L-2 34L88 -11L24 -42Z" class="art-shade"/>
+    <path d="M-69 -79L-12 -50.5V26L-69 -2.5Z" class="art-side"/>
+  <path d="M-69 -79L-12 -50.5V26L-69 -2.5Z" fill="url(#art-dots)" opacity=".34"/>
+  <path d="M-12 26L64 -12V-88.5L-12 -50.5Z" class="art-white"/>
+  <path d="M-69 -8L-12 20.5L64 -17.5M-69 -66L-12 -37.5L64 -75.5" class="art-thin"/>
+  <path d="M-69 -66L-12 -37.5V-34L-69 -62.5Z" stroke="none" fill="#242620" opacity=".23"/>
+  <g transform="matrix(1 .5 0 1 -58 -45)">
+    <rect width="29" height="22" rx="1" class="art-ink"/>
+    <path d="M4 5H25M4 11H25M4 17H25" stroke="#babbb1" stroke-width="2.5"/>
+    <path d="M-3 33H9M5 38H15M30 -8H39M27 -12H33" stroke-width="1.25"/>
+  </g>
+  <g transform="matrix(1 -.5 0 1 -12 26)">
+    <path d="M6 -55H28V0H6ZM34 -55H70V-12H34Z" class="art-ink"/>
+    <path d="M9 -51H25V-9H9ZM37 -51H67V-16H37Z" fill="#afc1c5" class="art-thin"/>
+    <path d="M11 -23L23 -35M39 -22L62 -45M48 -23L63 -38" stroke-width="3" stroke="#eff4eb"/>
+    <path d="M37 -15H69M52 -49V-15" />
+    <rect x="34" y="-15" width="38" height="4" class="art-white"/>
+    <path d="M22 -23V-17" stroke-width="3"/>
+    <path d="M0 -63H76V-34L0 -29Z" fill="#303530" opacity=".28" stroke="none"/>
+  </g>
+  <path d="M-73 -81V-72L-12 -41.5L68 -81.5V-90.5" class="art-ivory"/>
+  <path d="M-73 -81L7 -121L68 -90.5L-12 -50.5Z" class="art-white"/>
+  <path d="M-60 -81L7 -114.5L55 -90.5L-12 -57Z" fill="#e1dfd5" class="art-thin"/>
+  <path d="M-60 -81L7 -114.5L55 -90.5L47 -90.5L7 -110L-53 -80Z" class="art-side" stroke="none"/>
+  <path d="M-12 -50.5V-42"/>
+  <path d="M-57 -84V-90L-36 -100.5L-18 -91.5V-85.5L-39 -75Z" class="art-side"/>
+  <path d="M-57 -90L-36 -100.5L-18 -91.5L-39 -81Z" class="art-white"/>
+  <path d="M-48 -90L-36 -96M-44 -88L-32 -94M-40 -86L-28 -92" class="art-thin"/>
+  <path d="M-14 -39L3 -10L3 -29L-14 -45Z" class="art-dark"/>
+  <g transform="matrix(1 -.5 0 1 -15 -45)">
+    <g transform="translate(0 0)" class="art-orange"><path d="M0 0H9L27 25H18Z" stroke-width="1.25"/><path d="M18 25h9v6a4.5 4.5 0 0 1 -9 0Z" stroke-width="1.3"/></g>
+    <g transform="translate(9 0)" class="art-white"><path d="M0 0H9L27 25H18Z" stroke-width="1.25"/><path d="M18 25h9v6a4.5 4.5 0 0 1 -9 0Z" stroke-width="1.3"/></g>
+    <g transform="translate(18 0)" class="art-orange"><path d="M0 0H9L27 25H18Z" stroke-width="1.25"/><path d="M18 25h9v6a4.5 4.5 0 0 1 -9 0Z" stroke-width="1.3"/></g>
+    <g transform="translate(27 0)" class="art-white"><path d="M0 0H9L27 25H18Z" stroke-width="1.25"/><path d="M18 25h9v6a4.5 4.5 0 0 1 -9 0Z" stroke-width="1.3"/></g>
+    <g transform="translate(36 0)" class="art-orange"><path d="M0 0H9L27 25H18Z" stroke-width="1.25"/><path d="M18 25h9v6a4.5 4.5 0 0 1 -9 0Z" stroke-width="1.3"/></g>
+    <g transform="translate(45 0)" class="art-white"><path d="M0 0H9L27 25H18Z" stroke-width="1.25"/><path d="M18 25h9v6a4.5 4.5 0 0 1 -9 0Z" stroke-width="1.3"/></g>
+    <g transform="translate(54 0)" class="art-orange"><path d="M0 0H9L27 25H18Z" stroke-width="1.25"/><path d="M18 25h9v6a4.5 4.5 0 0 1 -9 0Z" stroke-width="1.3"/></g>
+    <g transform="translate(63 0)" class="art-white"><path d="M0 0H9L27 25H18Z" stroke-width="1.25"/><path d="M18 25h9v6a4.5 4.5 0 0 1 -9 0Z" stroke-width="1.3"/></g>
+    <g transform="translate(72 0)" class="art-orange"><path d="M0 0H9L27 25H18Z" stroke-width="1.25"/><path d="M18 25h9v6a4.5 4.5 0 0 1 -9 0Z" stroke-width="1.3"/></g>
+    <path d="M0 0H81L99 25H18Z"/>
+  </g>
+  <use href="#art-tree" x="-54" y="12" transform="translate(-8 3) scale(.8)"/>
+  <use href="#art-spark" x="80" y="-91" transform="translate(-8 1)"/>
+  <text class="art-type" y="98">Web shop</text>
+</g>
+<g transform="translate(622 186)">
+  <use href="#art-deck"/>
+  <path d="M-68 -3L10 36L83 0L5 -39Z" class="art-shade"/>
+    <g transform="translate(0 -38)">
+  <g transform="matrix(1 .5 0 1 -35 -83)">
+    <path d="M0 0L8 -8H109Q118 -8 118 1V62L110 70H0Z" class="art-side"/>
+    <rect width="110" height="70" rx="7" class="art-ivory"/>
+    <path d="M8 6h28M8 11h20" class="art-thin"/>
+  </g>
+  <g transform="matrix(1 .5 0 1 -50 -70)">
+    <path d="M0 0L8 -8H109Q118 -8 118 1V62L110 70H0Z" class="art-dark"/>
+    <rect width="110" height="70" rx="7" class="art-orange"/>
+    <path d="M9 5H38" stroke-width="2.5"/>
+  </g>
+  <g transform="matrix(1 .5 0 1 -68 -53)">
+    <path d="M3 1L11 -7Q13 -8 16 -8H106Q116 -8 116 2V62Q116 66 112 70L105 77Z" class="art-side"/>
+    <path d="M3 1L11 -7Q13 -8 16 -8H106Q110 -8 112 -6L106 1Z" class="art-ivory"/>
+    <rect width="108" height="78" rx="8" class="art-white"/>
+    <rect x="7" y="12" width="43" height="52" rx="4" fill="#edeae1" class="art-thin"/>
+    <circle cx="28.5" cy="30" r="10.5" class="art-orange"/>
+    <path d="M13 57C13 37 44 37 44 57Z" class="art-orange"/>
+    <path d="M60 22H90M60 34H99M60 41H89" stroke-width="3"/>
+    <path d="M60 55h5m5 0h4m5 0h4" stroke-width="3.3" stroke="#f55c19"/>
+    <circle cx="98" cy="65" r="15" class="art-ink"/>
+    <path d="M91 65L96 70L105 59" stroke="#fff9ee" stroke-width="3.6"/>
+  </g>
+  </g>
+  <text class="art-type" y="98">Sales</text>
+</g>
+<g transform="translate(241 232.5)"><g class="package"><use href="#art-parcel"/></g></g>
+<g transform="translate(519 232.5) scale(-1 1)"><g class="package other"><use href="#art-parcel"/></g></g>
+<g transform="translate(380 308)">
+  <g transform="scale(1.19)">
+    <use href="#art-foot"/>
+    <use href="#art-rim" fill="#40413c"/>
+    <use href="#art-tile" class="art-ink"/>
+    <use href="#art-rim" y="-6" fill="#b9b8af"/>
+    <use href="#art-tile" y="-6" class="art-white"/>
+    <path d="M-89 1L0 45.5L89 1V-27H-89Z" class="art-ink"/>
+    <path d="M-84 -4L0 38L84 -4" stroke="#fd7026" stroke-width="2.5"/>
+    <g transform="translate(0 -35)">
+      <path d="M-104 18V29L-9 76Q0 81 9 76L104 29V18Z" fill="#282b29"/>
+      <path d="M-105 0V21Q-105 24 -99 27L-12 70.5Q0 76.5 12 70.5L99 27Q105 24 105 21V0Z" fill="#ff782d"/>
+      <path d="M0 73.5Q6 73.5 12 70.5L99 27Q105 24 105 21V0H0Z" class="art-dark" stroke="none"/>
+      <use href="#art-tile" class="art-light"/>
+      <path d="M-102 18L-12 63Q0 69 12 63L102 18" stroke-width="1.25"/>
+      <g transform="matrix(1 -.5 0 1 36 39)">
+        <path d="M0 0v7" stroke-width="2.5"/><path d="M5.2 0v7" stroke-width="2.5"/><path d="M10.4 0v7" stroke-width="2.5"/><path d="M15.600000000000001 0v7" stroke-width="2.5"/><path d="M20.8 0v7" stroke-width="2.5"/><path d="M26 0v7" stroke-width="2.5"/><path d="M31.200000000000003 0v7" stroke-width="2.5"/><path d="M36.4 0v7" stroke-width="2.5"/><path d="M41.6 0v7" stroke-width="2.5"/><path d="M46.800000000000004 0v7" stroke-width="2.5"/>
+      </g>
+      <g transform="matrix(1 .5 0 1 -76 24)" stroke-width="1.25">
+        <rect width="34" height="8" rx="4" class="art-ink"/>
+        <circle cx="6" cy="4" r="2" fill="#ffffdf" stroke="none"/>
+        <circle cx="14" cy="4" r="2" fill="#ff842c" stroke="none"/>
+        <circle cx="22" cy="4" r="2" fill="#ff842c" stroke="none"/>
+      </g>
+    </g>
+    <g transform="translate(0 -52)">
+      <use href="#art-rim" fill="#fffdf3"/>
+      <path d="M0 65.5q6 0 12 -3L99 19Q105 16 105 13V0H0Z" fill="#d3d2c9" stroke="none"/>
+      <use href="#art-rim"/>
+      <use href="#art-tile" fill="#fffdf6"/>
+      <path d="M-90 -3L-9 -43.5Q0 -48 9 -43.5L90 -3Q96 0 90 3L9 43.5Q0 48 -9 43.5L-90 3Q-96 0 -90 -3Z" stroke-width=".95" stroke="#b6b3a9"/>
+      <g transform="matrix(3.05 0 0 2.45 -60 -46)">
+        <path d="M5 22c0-3.5 2.8-6.3 6.3-6.3.7 0 1.4.1 2 .3.8-3.7 4.1-6.5 8-6.5 4.2 0 7.6 3.2 8.1 7.2 2.7.4 4.8 2.7 4.8 5.5 0 3.1-2.5 5.5-5.5 5.5H11.3C7.8 27.7 5 25 5 22Z" stroke="#1a1814" stroke-width="2.65"/>
+        <ellipse cx="29" cy="11" rx="3.15" ry="3.7" class="art-orange" stroke="none"/>
+      </g>
+    </g>
+  </g>
+</g>
+<g transform="translate(246 369) scale(-1 1)" class="stuck"><use href="#art-parcel-stuck"/></g>
+<g transform="translate(514 369)"><g class="package"><use href="#art-parcel"/></g></g>
+<g transform="translate(138 428)">
+  <use href="#art-deck"/>
+  <path d="M-65 0L8 36L89 -4L18 -40Z" class="art-shade"/>
+    <g transform="translate(-5 -3)">
+    <path d="M-62 -40L-62 0L-3 29.5L66 -5V-45Z" class="art-side"/>
+    <path d="M-62 -40V0L-3 29.5V-10.5Z" fill="url(#art-dots)" opacity=".4"/>
+    <path d="M-3 -10.5V29.5L66 -5V-45Z" class="art-white"/>
+    <path d="M-62 -40L7 -74.5L66 -45L-3 -10.5Z" class="art-ivory"/>
+    <path d="M-62 -29L-3 .5L66 -34"/>
+    <path d="M-62 -8L-3 21.5L66 -13" class="art-thin"/>
+    <path d="M-53 -18L-29 -6M-53 -14L-29 -2M-53 -10L-29 2"/>
+    <path d="M-51 -40L7 -69L23 -61L-35 -32Z" class="art-ink"/>
+    <path d="M-28 -27L0 -41L6 -38L-22 -24Z" class="art-steel" stroke-width="1.25"/>
+    <ellipse cx="46" cy="-43" rx="5" ry="2.7" class="art-orange" stroke-width="1"/>
+    <ellipse cx="35" cy="-37.5" rx="4" ry="2.1" class="art-ink" stroke-width="1"/>
+    <g transform="matrix(1 -.5 0 1 -40 -38)">
+      <path d="M0 0V-52L6 -48L12 -52L18 -48L24 -52L30 -48L36 -52L42 -48L48 -52L54 -48V0Z" class="art-white"/>
+      <path d="M8 -36H30M8 -27H32M8 -21H25M8 -15H29M41 -27H46M41 -21H46M41 -15H46" stroke-width="1.4"/>
+      <path d="M8 -8H46" stroke-width="2.4" stroke="#f46420"/>
+      <path d="M40 -38L43 -35L49 -42" stroke="#f46420" stroke-width="2.7"/>
+    </g>
+    <g transform="matrix(1 -.5 0 1 4 4)">
+      <rect width="55" height="11" rx="2" class="art-ink"/>
+      <path d="M3 6H52Q62 6 69 22L20 22Q13 6 3 6Z" class="art-white" stroke-width="1.3"/>
+      <path d="M19 11H50M25 16H57" stroke-width="1"/>
+    </g>
+  </g>
+  <g transform="translate(-68 -86) scale(-.84 .84)"><use href="#art-spark"/></g>
+  <text class="art-type" y="98">Finance</text>
+</g>
+<g transform="translate(622 428)">
+  <use href="#art-deck"/>
+  <path d="M-70 -4L8 35L89 -5L18 -40Z" class="art-shade"/>
+    <path d="M-68 -9L-68 -75L-30 -85L10 -36V30Z" class="art-white"/>
+  <path d="M10 30L77 -3.5V-69.5L10 -36Z" class="art-side"/>
+  <path d="M10 30L77 -3.5V-69.5L10 -36Z" fill="url(#art-hatch)" opacity=".37"/>
+  <g transform="matrix(1 -.5 0 1 10 -36)">
+    <path d="M0 10H67M0 56H67"/>
+    <g transform="translate(8 16)"><rect width="14" height="13" class="art-ink"/><path d="M3 9V3H11" stroke="#aab4b6" stroke-width="2.5"/></g>
+    <g transform="translate(28 16)"><rect width="14" height="13" class="art-ink"/><path d="M3 9V3H11" stroke="#aab4b6" stroke-width="2.5"/></g>
+    <g transform="translate(48 16)"><rect width="14" height="13" class="art-ink"/><path d="M3 9V3H11" stroke="#aab4b6" stroke-width="2.5"/></g>
+    <path d="M8 36V55M15 36V55M22 36V55M29 36V55M36 36V55M43 36V55M50 36V55M57 36V55" stroke-width="1" stroke="#6b6c66"/>
+  </g>
+  <g transform="matrix(1 .5 0 1 -68 -9)">
+    <rect x="14" y="-49" width="50" height="49" class="art-ink"/>
+    <path d="M17 -46H61V-22H17Z" class="art-side"/>
+    <path d="M17 -42H61M17 -37H61M17 -32H61M17 -27H61" class="art-thin"/>
+    <path d="M9 -49L12 -54H66L69 -49Z" class="art-orange"/>
+    <path d="M9 -49H69V-45H9Z" class="art-dark"/>
+    <path d="M32 -65H47" stroke-width="4"/>
+    <path d="M4 -7H11M68 -7H74"/>
+  </g>
+  <path d="M-75 -76L-30 -88L16 -31L84 -65L38 -122L-7 -110Z" class="art-orange"/>
+  <path d="M-75 -76L-7 -110L38 -122L-30 -88Z" class="art-light"/>
+  <path d="M-75 -76L-30 -88L16 -31V-25L-30 -82L-75 -70Z" class="art-ivory"/>
+  <path d="M16 -31L84 -65V-59L16 -25Z" class="art-dark"/>
+  <path d="M-20 -91L25 -36M-7 -97.5L38 -42.5M6 -104L51 -49M19 -110.5L64 -55.5M32 -117L77 -62" stroke-width="1.35"/>
+  <path d="M-27 -85L39 -118" class="art-glint"/>
+  <g transform="translate(-60 3) scale(.8)"><use href="#art-parcel"/></g>
+  <g transform="translate(-34 16) scale(.8)"><use href="#art-parcel"/></g>
+  <g transform="translate(-60 -11) scale(.8)"><use href="#art-parcel"/></g>
+  <use href="#art-tree" x="65" y="12" transform="translate(19 1) scale(.64)"/>
+  <text class="art-type" y="98">Warehouse</text>
+</g>
+<g class="stuck-note">
+  <path d="M262 408h-8q-8 0-8 8v34q0 8 8 8h158q8 0 8-8v-34q0-8-8-8H280l-16-18z"/>
+  <text x="333" y="440">Address stuck</text>
+</g>
+</svg>
         </div>
       </section>
 
-      <section class="band band-tinted" id="use-cases" aria-labelledby="familiar-title">
-        <div class="container">
-          <h2 id="familiar-title">Does this sound familiar?</h2>
-          <ul class="familiar">
-            <li>
-              <h3>The customer moved, but the invoice went to the old address.</h3>
-              <p>Sales had the new address. Finance never got it.</p>
-              <p class="with"><strong>With NimBus</strong> the update that did not get through is on a list, with the reason.</p>
-            </li>
-            <li>
-              <h3>You find out when the customer calls.</h3>
-              <p>An order stops on its way to the warehouse, and nobody sees it.</p>
-              <p class="with"><strong>With NimBus</strong> the right people can get an alert in Teams or by email when something fails.</p>
-            </li>
-            <li>
-              <h3>One error, and everything behind it stops.</h3>
-              <p>One bad update holds up every customer after it.</p>
-              <p class="with"><strong>With NimBus</strong> you can group updates by customer. Then only that customer’s updates wait, and the others carry on.</p>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <section class="band" id="recovery" aria-labelledby="recovery-title">
+      <section class="band band-tinted" id="recovery" aria-labelledby="recovery-title">
         <div class="container">
           <h2 id="recovery-title">See it happen: one update gets stuck.</h2>
           <p class="band-lead">
-            Three customers, and updates on their way from sales to finance. Finance did not answer
-            about Northwind. <strong class="sim-hint">Press “Try again” and watch Northwind catch up.</strong>
+            Northwind has moved. Sales sent the new address, but finance did not answer. The next order
+            waits behind it, so that its invoice goes to the right place.
+            <strong class="sim-hint">Press “Try again” and watch Northwind catch up.</strong>
           </p>
 
           <div class="flow-wall" role="region" aria-label="Interactive example: updates on their way from sales to finance">
@@ -212,7 +476,7 @@
               <span>Result</span>
             </div>
 
-            <!-- Static failed-state HTML fallback in strict FIFO DOM order; CSS row-reverse puts 01 rightmost at the gate. -->
+            <!-- Static failed-state HTML fallback in strict FIFO DOM order; CSS row-reverse puts the first one rightmost at the gate. -->
             <div class="lanes" id="lanes">
               <div class="lane" id="lane-1042" data-account="1042" data-quiet="false" data-state="failed">
                 <div class="lane-id">
@@ -227,9 +491,9 @@
                 <div class="rail" id="rail-1042" aria-label="Updates for Northwind">
                   <div class="gate" aria-hidden="true"></div>
                   <div class="rail-static" data-align="blocked">
-                    <span class="pkt" data-tone="failed"><span class="sr-only">Stuck </span><span aria-hidden="true">×</span><span class="pkt-seq">01</span><span class="ev-full">New customer</span><span class="ev-short" aria-hidden="true">Customer</span></span>
-                    <span class="pkt" data-tone="deferred" data-compact="true"><span class="sr-only">Waiting </span><span aria-hidden="true">‖</span><span class="pkt-seq">02</span><span class="ev-full">New name</span><span class="ev-short" aria-hidden="true">Name</span></span>
-                    <span class="pkt" data-tone="deferred" data-compact="true"><span class="sr-only">Waiting </span><span aria-hidden="true">‖</span><span class="pkt-seq">03</span><span class="ev-full">New phone</span><span class="ev-short" aria-hidden="true">Phone</span></span>
+                    <span class="pkt" data-tone="failed"><span class="sr-only">Stuck </span><span aria-hidden="true">×</span><span class="ev-full">New address</span><span class="ev-short" aria-hidden="true">Address</span></span>
+                    <span class="pkt" data-tone="deferred" data-compact="true"><span class="sr-only">Waiting </span><span aria-hidden="true">‖</span><span class="ev-full">New order</span><span class="ev-short" aria-hidden="true">Order</span></span>
+                    <span class="pkt" data-tone="deferred" data-compact="true"><span class="sr-only">Waiting </span><span aria-hidden="true">‖</span><span class="ev-full">New phone</span><span class="ev-short" aria-hidden="true">Phone</span></span>
                   </div>
                 </div>
                 <div class="lane-end"><span class="end-count" id="count-1042">On hold</span><span class="end-label" id="countLabel-1042"></span></div>
@@ -289,12 +553,39 @@
         </div>
       </section>
 
+      <section class="band" id="use-cases" aria-labelledby="familiar-title">
+        <div class="container">
+          <h2 id="familiar-title">Does this sound familiar?</h2>
+          <ul class="familiar">
+            <li>
+              <svg class="sketch" viewBox="0 0 64 64" aria-hidden="true"><path d="M6 30 27 11l21 19M11 27v27h32V27"/><path d="M21 54V40h11v14"/><path class="fill" d="M34 34h25v17H34z"/><path d="m34 34 12.5 10L59 34"/></svg>
+              <h3>The customer moved, but the invoice went to the old address.</h3>
+              <p>Sales had the new address. Finance never got it.</p>
+              <p class="with"><strong>With NimBus</strong> the update that did not get through is on a list, with the reason.</p>
+            </li>
+            <li>
+              <svg class="sketch" viewBox="0 0 64 64" aria-hidden="true"><path d="M14 45c5-5 5-10 5-17a13 13 0 0 1 26 0c0 7 0 12 5 17z"/><path d="M27 51a5 5 0 0 0 10 0M32 15v-5"/><circle class="fill" cx="46" cy="17" r="9"/><path d="M46 12.5v5M46 21.200v.1"/></svg>
+              <h3>You find out when the customer calls.</h3>
+              <p>An order stops on its way to the warehouse, and nobody sees it.</p>
+              <p class="with"><strong>With NimBus</strong> the right people can get an alert in Teams or by email when something fails.</p>
+            </li>
+            <li>
+              <svg class="sketch" viewBox="0 0 64 64" aria-hidden="true"><path d="M4 35 33 49 60 35M4 44 33 58 60 44M4 26 33 40 60 26"/><path class="fill" d="M9 16 21 10 33 16v12l-12 6-12-6z"/><path d="M9 16 21 22 33 16M21 22V34M40 11 56 19 48 22M56 19V11"/></svg>
+              <h3>One error, and everything behind it stops.</h3>
+              <p>One bad update holds up every customer after it.</p>
+              <p class="with"><strong>With NimBus</strong> you can group updates by customer. Then only that customer’s updates wait, and the others carry on.</p>
+            </li>
+          </ul>
+        </div>
+      </section>
+
       <section class="band band-tinted" id="webapp" aria-labelledby="webapp-title">
         <span id="operations" class="anchor-target"></span>
-        <div class="container">
-          <h2 id="webapp-title">This is what it looks like.</h2>
-          <p class="band-lead">Real NimBus screens, with made-up customers. They are made for the people who run your systems, and open in a web browser.</p>
-          <div class="show">
+        <div class="container look">
+          <div>
+            <h2 id="webapp-title">This is what it looks like.</h2>
+            <p class="band-lead">One screen for the wall tells everyone whether all is well. It opens in a web browser. This is a real NimBus screen, with made-up data.</p>
+          </div>
             <figure class="shot-card" data-shot="monitor">
               <a class="shot-trigger" href="images/webapp/monitor-desktop-dark.webp" aria-label="Enlarge screenshot: Live Monitor wallboard (dark desktop fallback without JavaScript)">
                 <picture class="shot-picture">
@@ -317,61 +608,9 @@
                 <span class="shot-zoom" aria-hidden="true">Enlarge</span>
               </a>
               <figcaption>
-                <h3>Is everything all right?</h3>
-                <p>One screen for the wall. Here, five of eight connections are healthy, two have a failure, and somebody is already looking at the last one.</p>
+                <p>Here, five of eight connections are healthy, two have a failure, and somebody is already looking at the last one.</p>
               </figcaption>
             </figure>
-            <figure class="shot-card" data-shot="event-details-failed">
-              <a class="shot-trigger" href="images/webapp/event-details-failed-desktop-dark.webp" aria-label="Enlarge screenshot: failed message with error and recovery buttons (dark desktop fallback without JavaScript)">
-                <picture class="shot-picture">
-                  <source data-bp="mobile" data-mode="light" media="(max-width: 640px) and (prefers-color-scheme: light)" srcset="images/webapp/event-details-failed-mobile-light.webp" width="780" height="2160" />
-                  <source data-bp="mobile" data-mode="dark" media="(max-width: 640px)" srcset="images/webapp/event-details-failed-mobile-dark.webp" width="780" height="2160" />
-                  <source data-bp="desktop" data-mode="light" media="(prefers-color-scheme: light)" srcset="images/webapp/event-details-failed-desktop-light.webp" width="2720" height="1768" />
-                  <source data-bp="desktop" data-mode="dark" media="not all" srcset="images/webapp/event-details-failed-desktop-dark.webp" width="2720" height="1768" />
-                  <img
-                    src="images/webapp/event-details-failed-desktop-dark.webp"
-                    width="2720"
-                    height="1768"
-                    loading="lazy"
-                    decoding="async"
-                    fetchpriority="low"
-                    alt="Event details with sidebar navigation for a failed CrmAccountCreated event from CrmEndpoint to ErpEndpoint for Northwind Traders, showing the 30 s ERP pricing timeout, two waiting session updates, masked TaxId with $piiMasked, queue and processing times, routing and identifiers, and manual Skip, Resubmit with changes, and Resubmit actions in the header."
-                    data-desktop-alt="Event details with sidebar navigation for a failed CrmAccountCreated event from CrmEndpoint to ErpEndpoint for Northwind Traders, showing the 30 s ERP pricing timeout, two waiting session updates, masked TaxId with $piiMasked, queue and processing times, routing and identifiers, and manual Skip, Resubmit with changes, and Resubmit actions in the header."
-                    data-mobile-alt="Mobile view of the failed CrmAccountCreated event for Northwind Traders on ErpEndpoint, showing the Failed status, manual Skip, Resubmit with changes, and Resubmit buttons in the header, the 30 s ERP pricing timeout, the banner noting two waiting session events, and the masked JSON payload with TaxId ******5678 and $piiMasked."
-                  />
-                </picture>
-                <span class="shot-zoom" aria-hidden="true">Enlarge</span>
-              </a>
-              <figcaption>
-                <h3>What went wrong, and why?</h3>
-                <p>Here, the finance side did not answer in time, and two later updates wait. The buttons at the top skip it, correct it or send it again.</p>
-              </figcaption>
-            </figure>
-            <figure class="shot-card" data-shot="event-details-recovered">
-              <a class="shot-trigger" href="images/webapp/event-details-recovered-desktop-dark.webp" aria-label="Enlarge screenshot: recovered event history showing failure, resubmit and completion (dark desktop fallback without JavaScript)">
-                <picture class="shot-picture">
-                  <source data-bp="desktop" data-mode="light" media="(prefers-color-scheme: light)" srcset="images/webapp/event-details-recovered-desktop-light.webp" width="2280" height="1700" />
-                  <source data-bp="desktop" data-mode="dark" media="not all" srcset="images/webapp/event-details-recovered-desktop-dark.webp" width="2280" height="1700" />
-                  <img
-                    src="images/webapp/event-details-recovered-desktop-dark.webp"
-                    width="2280"
-                    height="1700"
-                    loading="lazy"
-                    decoding="async"
-                    fetchpriority="low"
-                    alt="Recovered CrmAccountCreated event marked Completed with the Flow tab open, tracing the original Event Request, the ERP timeout Error, Alex Wilber's Resubmit, the Resubmission, and the final Completed response."
-                    data-desktop-alt="Recovered CrmAccountCreated event marked Completed with the Flow tab open, tracing the original Event Request, the ERP timeout Error, Alex Wilber's Resubmit, the Resubmission, and the final Completed response."
-                  />
-                </picture>
-                <span class="shot-zoom" aria-hidden="true">Enlarge</span>
-              </a>
-              <figcaption>
-                <h3>Was it put right?</h3>
-                <p>The history, step by step: sent, failed (red), sent again by Alex, delivered (green).</p>
-              </figcaption>
-            </figure>
-          </div>
-          <p class="sim-more"><a id="demo-video" class="text-link" href="https://www.youtube.com/watch?v=jZ99gbYZLqU">Watch an 8-minute walkthrough on YouTube ↗</a></p>
         </div>
       </section>
 
@@ -399,12 +638,15 @@
         </div>
       </section>
 
-      <section class="band talk" id="behind" aria-labelledby="talk-title">
+      <section class="band band-tinted talk" id="behind" aria-labelledby="talk-title">
         <div class="container">
           <h2 id="talk-title">Which of your connections worries you most?</h2>
-          <p class="band-lead">Context&amp; backs NimBus and helps others use it. Tell them which systems you have and what goes wrong between them, and ask what it would take.</p>
-          <a class="btn btn-primary" href="https://contextand.com/about-us/get-in-touch">Talk to Context&amp;</a>
-          <p class="talk-more">The button opens their contact page. Not your decision alone? <a class="text-link" href="mailto:?subject=Do%20we%20have%20this%20problem%3F&amp;body=https%3A%2F%2Fcontext-and-oss.github.io%2FNimBus%2F">Send this page to a colleague</a></p>
+          <p class="band-lead">Context&amp; backs NimBus and offers help with it. Tell them which systems you have and what goes wrong between them, and ask what it would take.</p>
+          <div class="talk-actions">
+            <a class="btn btn-primary" href="https://contextand.com/about-us/get-in-touch">Talk to Context&amp;</a>
+            <a class="btn btn-secondary" id="demo-video" href="https://www.youtube.com/watch?v=jZ99gbYZLqU">Watch the video · 8 min</a>
+          </div>
+          <p class="talk-more">Not your decision alone? <a class="text-link" href="mailto:?subject=Do%20we%20have%20this%20problem%3F&amp;body=https%3A%2F%2Fcontext-and-oss.github.io%2FNimBus%2F">Send this page to a colleague</a></p>
         </div>
       </section>
 
@@ -421,7 +663,6 @@
             <a class="text-link" href="demo/">Simulation</a>
             <a class="text-link" id="agents" href="docs/mcp-server">Connect your own AI agent</a>
           </p>
-          <p class="dev-note">NimBus Ops Agent is private and is not included with NimBus.</p>
         </div>
       </section>
 

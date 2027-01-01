@@ -20,7 +20,7 @@ const pagesWorkflowPath = path.join(repoRoot, ".github", "workflows", "pages.yml
 const BASE_PREFIX = "/NimBus";
 const STAGE_MARKER = '<meta name="nimbus-stage" content="unpublished" />';
 const EXPECTED_OG_IMAGE_ALT =
-  "NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console.";
+  "NimBus: See what gets stuck between your systems. Fix it. Four business systems around NimBus; one parcel on its way to finance is stuck.";
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -808,8 +808,11 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   // Interactive flow with JS enabled.
   const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 1440, height: 900 } });
   const h1Text = await page.locator("h1").innerText();
-  assert.match(h1Text, /Your business systems depend on each other\./);
-  assert.match(h1Text, /See what gets stuck between them, and fix it\./);
+  assert.match(h1Text.replace(/\s+/g, " "), /^See what gets stuck between your systems\. Fix it\.$/);
+  // Parts of the drawing come through <use>, where selectors with an outside ancestor do not apply.
+  const parcelFill = await page.locator("#art-parcel > path").nth(1).evaluate(el => getComputedStyle(el).fill);
+  assert.equal(parcelFill, "rgb(255, 101, 33)");
+  assert.equal(await page.locator(".package").first().evaluate(el => getComputedStyle(el).animationName), "art-slide");
   assert.match(await page.locator(".sim-tag").innerText(), /Example/i);
   assert.equal(await page.locator("#lane-1042 .acct-name").innerText(), "Northwind");
   assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "failed");
@@ -890,7 +893,7 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   assert.equal(await page.locator("#liveAnnouncer").textContent(), "");
 });
 
-test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1375->1376 / 340->341 cache boundaries", async t => {
+test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1195->1196 / 340->341 cache boundaries", async t => {
   const checkRailContainment = async (page, label) => {
     const issues = await page.evaluate(() => {
       const bad = [];
@@ -918,10 +921,10 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1375->
     assert.deepEqual(issues, [], `${label} had clipped or overlapping packets: ${JSON.stringify(issues)}`);
   };
 
-  // Sweep 821..1440 in 20px steps plus standard breakpoints and explicit 906->907 (500px rail) and 1375->1376 (865px rail) crossings.
+  // Sweep 821..1440 in 20px steps plus standard breakpoints and explicit 1012->1013 (500px rail) and 1195->1196 (640px rail) crossings.
   const sweepWidths = [];
   for (let width = 821; width <= 1440; width += 20) sweepWidths.push(width);
-  sweepWidths.push(906, 907, 960, 1024, 1200, 1280, 1375, 1376, 1440);
+  sweepWidths.push(1012, 1013, 960, 1024, 1200, 1280, 1195, 1196, 1440);
 
   const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 1280, height: 900 } });
   await page.locator(".flow-wall").scrollIntoViewIfNeeded(); // it only runs while in view
@@ -966,7 +969,7 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1375->
     await checkRailContainment(page, `running resize @${w}px`);
   }
 
-  // Exact width-cache regression: 1375 -> 1376px (the rail crosses 865px) and 340 -> 341px.
+  // Exact width-cache regression: 1195 -> 1196px (the rail crosses 640px) and 340 -> 341px.
   // Compare existing frozen packets after resizing against a freshly measured page at the destination width.
   const snapLivePositions = p =>
     p.evaluate(() => {
@@ -986,19 +989,19 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1375->
     });
 
   for (const [fromW, toW, checkRailBoundary] of [
-    [1375, 1376, true],
+    [1195, 1196, true],
     [340, 341, false],
   ]) {
     const { page: resized } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: fromW, height: 900 } });
     const before = await snapLivePositions(resized);
     if (checkRailBoundary) {
-      assert.ok(before["rail-1042"].railW < 865, `expected rail < 865 at ${fromW}px, got ${before["rail-1042"].railW}`);
+      assert.ok(before["rail-1042"].railW < 640, `expected rail < 640 at ${fromW}px, got ${before["rail-1042"].railW}`);
     }
     await resized.setViewportSize({ width: toW, height: 900 });
     await nextFrame(resized);
     const after = await snapLivePositions(resized);
     if (checkRailBoundary) {
-      assert.ok(after["rail-1042"].railW > 865, `expected rail > 865 at ${toW}px, got ${after["rail-1042"].railW}`);
+      assert.ok(after["rail-1042"].railW > 640, `expected rail > 640 at ${toW}px, got ${after["rail-1042"].railW}`);
     }
 
     const { page: fresh } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: toW, height: 900 } });
@@ -1071,7 +1074,8 @@ test("phone example fits one screen at 390x844 and 360x740 with stable Example b
           right: Math.round(r.right),
           inRail: r.left >= railRect.left - 0.5 && r.right <= railRect.right + 0.5,
           spoken: el.textContent.replace(/\s+/g, " ").trim(),
-          seq: el.querySelector(".pkt-seq")?.textContent?.trim(),
+          word: el.querySelector(".ev-short").textContent,
+          wordVisible: el.querySelector(".ev-short").getBoundingClientRect().width > 0,
         };
       });
       const acctNameEl = document.querySelector("#lane-1042 .acct-name");
@@ -1115,9 +1119,10 @@ test("phone example fits one screen at 390x844 and 360x740 with stable Example b
       Math.max(...layout.pills.map(p => p.top)) - Math.min(...layout.pills.map(p => p.top)) <= 2,
       `${vp.width}x${vp.height}: blocked pills must stay on one row: ${JSON.stringify(layout.pills)}`
     );
-    // Strict FIFO DOM reading order: 01 first, then 02, 03, 04 (visual row-reverse puts 01 rightmost at gate).
-    assert.deepEqual(layout.pills.map(p => p.seq), ["01", "02", "03", "04"]);
-    assert.ok(layout.pills[0].right > layout.pills[3].right, "01 must sit rightmost at the gate visually");
+    // Strict FIFO DOM reading order, in business words (visual row-reverse puts the first one rightmost at the gate).
+    assert.deepEqual(layout.pills.map(p => p.word), ["Address", "Order", "Phone", "Name"]);
+    assert.ok(layout.pills.every(p => p.wordVisible), `${vp.width}x${vp.height}: every update shows its word`);
+    assert.ok(layout.pills[0].right > layout.pills[3].right, "the first update must sit rightmost at the gate visually");
     assert.match(layout.pills[0].spoken, /Stuck/);
     assert.match(layout.pills[1].spoken, /Waiting/);
     assert.ok(layout.navHeight + layout.wallHeight <= layout.vh, `${vp.width}x${vp.height}: the example (${layout.wallHeight}px) must fit under the menu in ${layout.vh}px`);

@@ -265,9 +265,9 @@ a {
   height: 32px;
   padding: 0 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: var(--accent-ink);
+  border: 1px solid var(--cta);
+  background: var(--cta);
+  color: var(--cta-ink);
   font-size: 0.84rem;
   font-weight: 700;
   text-decoration: none;
@@ -276,8 +276,8 @@ a {
 }
 
 .nav-cta:hover {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--cta-hover);
+  border-color: var(--cta-hover);
 }
 
 .nav-menu-list a[aria-current] {

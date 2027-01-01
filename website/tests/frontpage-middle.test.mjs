@@ -23,7 +23,7 @@ const MIME_TYPES = {
   ".ico": "image/x-icon",
 };
 
-const EXPECTED_SHOTS = ["monitor", "event-details-failed", "event-details-recovered"];
+const EXPECTED_SHOTS = ["monitor"];
 
 const EXPECTED_CODE_SOURCES = [
   "samples/CrmErpDemo/CrmErpDemo.Contracts/Events/ErpCustomerCreated.cs",
@@ -510,7 +510,7 @@ test("the technical sections on the platform page have exact approved texts, fai
   }
 });
 
-test("product screens follow themes and open full size in a keyboard-friendly lightbox that closes on resize and theme change", async t => {
+test("the product screen follows themes and opens full size in a keyboard-friendly lightbox that closes on resize and theme change", async t => {
   await Promise.all([
     (async () => {
       const { page } = await openPage(t, { viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
@@ -524,8 +524,7 @@ test("product screens follow themes and open full size in a keyboard-friendly li
       }));
       assert.deepEqual(shots.map(s => s.id), EXPECTED_SHOTS);
       for (const s of shots) assert.ok(s.loading === "lazy" && s.width > 0 && s.alt.length > 20 && s.caption.length > 20, JSON.stringify(s));
-      assert.ok(shots[0].box.width >= 900, "the wall screen spans the page");
-      assert.ok(Math.abs(shots[1].box.top - shots[2].box.top) <= 4, "the two message screens share a row");
+      assert.ok(shots[0].box.width >= 780, "the wall screen is the large part of its section");
 
       await page.locator("#themeToggle").click();
       await loaded("light");
@@ -554,21 +553,21 @@ test("product screens follow themes and open full size in a keyboard-friendly li
       assert.equal(await isOpen(), false);
       assert.equal(await focusedShot(), "monitor");
 
-      const failed = page.locator('#webapp .shot-card[data-shot="event-details-failed"] .shot-trigger');
-      await failed.click();
+      const shot = page.locator("#webapp .shot-trigger");
+      await shot.click();
       await dialog.locator(".shot-dialog-close").click();
       assert.equal(await isOpen(), false);
-      assert.equal(await focusedShot(), "event-details-failed");
+      assert.equal(await focusedShot(), "monitor");
 
-      await failed.click();
+      await shot.click();
       await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
       await nextFrame(page);
       assert.equal(await isOpen(), false, "theme change must close the open dialog");
-      await failed.click();
+      await shot.click();
       await page.setViewportSize({ width: 390, height: 844 });
       await nextFrame(page);
       assert.equal(await isOpen(), false, "width change must close the open dialog");
-      assert.equal(await focusedShot(), "event-details-failed");
+      assert.equal(await focusedShot(), "monitor");
     })(),
 
     (async () => {
@@ -580,11 +579,10 @@ test("product screens follow themes and open full size in a keyboard-friendly li
       const phone = await page.evaluate(() => [...document.querySelectorAll("#webapp .shot-card")].map(card => {
         const img = card.querySelector("img");
         const trigger = card.querySelector(".shot-trigger").getBoundingClientRect();
-        return { src: img.currentSrc.split("/").pop(), height: Math.round(trigger.height), zoom: img.getBoundingClientRect().width / trigger.width };
+        return { src: img.currentSrc.split("/").pop(), height: Math.round(trigger.height) };
       }));
-      assert.deepEqual(phone.map(s => s.src), ["monitor-mobile-light.webp", "event-details-failed-mobile-light.webp", "event-details-recovered-desktop-light.webp"]);
+      assert.deepEqual(phone.map(s => s.src), ["monitor-mobile-light.webp"]);
       assert.ok(phone.every(s => s.height <= 422), JSON.stringify(phone));
-      assert.ok(phone[2].zoom >= 1.7, "the history is enlarged on phones so that its steps can be read");
     })(),
 
     (async () => {

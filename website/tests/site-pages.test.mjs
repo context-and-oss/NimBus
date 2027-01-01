@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 
 const site = new URL("../../site/", import.meta.url);
 const EXPECTED_OG_ALT =
-  "NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console.";
+  "NimBus: See what gets stuck between your systems. Fix it. Four business systems around NimBus; one parcel on its way to finance is stuck.";
 
 // Five subpages that share one footer.
 const subpages = ["platform.html", "features.html", "getting-started.html", "crmerp-topology.html", "demo/index.html"];

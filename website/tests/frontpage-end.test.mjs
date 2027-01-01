@@ -28,9 +28,9 @@ const MIME_TYPES = {
 };
 
 const EXPECTED_SECTIONS = [
-  ["", "Your business systems depend on each other. See what gets stuck between them, and fix it."],
-  ["use-cases", "Does this sound familiar?"],
+  ["", "See what gets stuck between your systems. Fix it."],
   ["recovery", "See it happen: one update gets stuck."],
+  ["use-cases", "Does this sound familiar?"],
   ["webapp", "This is what it looks like."],
   ["good-to-know", "What you get, and what it takes."],
   ["behind", "Which of your connections worries you most?"],
@@ -281,7 +281,6 @@ test("the front page introduces NimBus in plain words, ends on one next step, an
     return {
       sections: [...document.querySelectorAll("main > section")].map(s => [s.id, clean(s.querySelector("h1, h2"))]),
       introduction: [...document.querySelectorAll("main > section:not(#developers)")].map(s => s.innerText).join("\n"),
-      developers: clean(document.querySelector("#developers")),
       developerLinks: links("#developers a"),
       mainButtons: links(".opening .btn, #behind .btn"),
       code: document.querySelectorAll("main pre, main code").length,
@@ -292,13 +291,14 @@ test("the front page introduces NimBus in plain words, ends on one next step, an
   assert.deepEqual(data.sections, EXPECTED_SECTIONS);
   assert.doesNotMatch(data.introduction, DEVELOPER_WORDS);
   assert.equal(data.code, 0, "no code or commands on the front page");
+  const video = "https://www.youtube.com/watch?v=jZ99gbYZLqU";
   const contact = "https://contextand.com/about-us/get-in-touch";
   assert.deepEqual(data.mainButtons, [
     { label: "See it happen", href: "#recovery" },
-    { label: "Talk to us", href: contact },
+    { label: "Watch the video · 8 min", href: video },
     { label: "Talk to Context&", href: contact },
+    { label: "Watch the video · 8 min", href: video },
   ]);
-  assert.match(data.developers, /NimBus Ops Agent is private and is not included with NimBus\./);
   assert.deepEqual(data.developerLinks.map(l => l.href), [
     "https://github.com/context-and-oss/NimBus",
     "https://github.com/context-and-oss/NimBus#readme",

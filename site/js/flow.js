@@ -23,7 +23,7 @@
   // Unified starts (2 pending messages per lane) preserve every in-flight message
   // across viewport resizes and ensure another visible lane completes within ~1-2 s.
   const LANE_CONFIG = {
-    1042: { speed: 0.140, starts: [0.14, 0.54], events: [["New customer", "Customer"], ["New name", "Name"], ["New phone", "Phone"], ["New address", "Address"], ["New credit limit", "Credit"]] },
+    1042: { speed: 0.140, starts: [0.14, 0.54], events: [["New address", "Address"], ["New order", "Order"], ["New phone", "Phone"], ["New name", "Name"], ["New credit limit", "Credit"]] },
     1043: { speed: 0.150, starts: [0.12, 0.58], events: [["New customer", "Customer"], ["New name", "Name"], ["New address", "Address"], ["New credit limit", "Credit"]] },
     1044: { speed: 0.145, starts: [0.26, 0.70], events: [["New address", "Address"], ["New phone", "Phone"], ["New invoice", "Invoice"], ["New contact", "Contact"]] },
   };
@@ -322,7 +322,7 @@
   state = setAutoPaused(setReducedMotion(state, reduceMotionQuery.matches), document.hidden);
   let inView = true, rafId = null, lastTs = 0, lastRenderedAnnouncementSeq = state.announcementSeq, lastRenderedStatusText = "", lastUiKey = "", currentVpBucket = "";
 
-  const railBucket = (w) => (w <= 500 ? "c" : w <= 865 ? "s" : "f");
+  const railBucket = (w) => (w <= 500 ? "c" : w <= 640 ? "s" : "f");
   const viewportBucket = () => (window.innerWidth <= 340 ? "xs" : window.innerWidth <= 820 ? "sm" : "lg");
 
   function span(cls, text, hidden) {
@@ -341,7 +341,6 @@
     const srStatus = span("sr-only", STATUS_WORDS[item.status] || "", false);
     const glyphEl = span("", GLYPHS[item.status] || "●", true);
     el.append(srStatus, glyphEl);
-    if (item.seq) el.append(span("pkt-seq", item.seq, false));
     el.append(span("ev-full", item.full, false), span("ev-short", item.short, true));
     return { el, srStatus, glyphEl, tone: item.status, width: 0, cacheKey: "" };
   }
