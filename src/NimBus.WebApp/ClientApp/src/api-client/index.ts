@@ -18075,6 +18075,8 @@ export class BulkOperationResult implements IBulkOperationResult {
     errors?: string[];
     /** Stored rows deleted by the operation. Set only by Purge subscription; null for every other operation. */
     rowsDeleted?: number | undefined;
+    /** The outcome of each step, in the order the steps ran. Set only by Delete all events; null for every other operation. */
+    steps?: OperationStepResult[] | undefined;
 
     [key: string]: any;
 
@@ -18102,6 +18104,11 @@ export class BulkOperationResult implements IBulkOperationResult {
                     this.errors!.push(item);
             }
             this.rowsDeleted = _data["rowsDeleted"];
+            if (Array.isArray(_data["steps"])) {
+                this.steps = [] as any;
+                for (let item of _data["steps"])
+                    this.steps!.push(OperationStepResult.fromJS(item));
+            }
         }
     }
 
@@ -18127,6 +18134,11 @@ export class BulkOperationResult implements IBulkOperationResult {
                 data["errors"].push(item);
         }
         data["rowsDeleted"] = this.rowsDeleted;
+        if (Array.isArray(this.steps)) {
+            data["steps"] = [];
+            for (let item of this.steps)
+                data["steps"].push(item ? item.toJSON() : undefined as any);
+        }
         return data;
     }
 
@@ -18145,6 +18157,75 @@ export interface IBulkOperationResult {
     errors?: string[];
     /** Stored rows deleted by the operation. Set only by Purge subscription; null for every other operation. */
     rowsDeleted?: number | undefined;
+    /** The outcome of each step, in the order the steps ran. Set only by Delete all events; null for every other operation. */
+    steps?: OperationStepResult[] | undefined;
+
+    [key: string]: any;
+}
+
+export class OperationStepResult implements IOperationStepResult {
+    /** What the step acts on, for example "Stored events". */
+    name?: string;
+    succeeded?: boolean;
+    /** What the step did when it succeeded, or why it failed. */
+    detail?: string | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IOperationStepResult) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.name = _data["name"];
+            this.succeeded = _data["succeeded"];
+            this.detail = _data["detail"];
+        }
+    }
+
+    static fromJS(data: any): OperationStepResult {
+        data = typeof data === 'object' ? data : {};
+        let result = new OperationStepResult();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["name"] = this.name;
+        data["succeeded"] = this.succeeded;
+        data["detail"] = this.detail;
+        return data;
+    }
+
+    clone(): OperationStepResult {
+        const json = this.toJSON();
+        let result = new OperationStepResult();
+        result.init(json);
+        return result;
+    }
+}
+
+export interface IOperationStepResult {
+    /** What the step acts on, for example "Stored events". */
+    name?: string;
+    succeeded?: boolean;
+    /** What the step did when it succeeded, or why it failed. */
+    detail?: string | undefined;
 
     [key: string]: any;
 }

@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.MessageStore;
+using NimBus.MessageStore.Abstractions;
 using NimBus.Testing.Conformance;
 using NimBus.WebApp.ManagementApi;
 using NimBus.WebApp.Services;
@@ -47,6 +48,16 @@ public sealed class AdminDeleteAllEventsTests
         Assert.AreEqual(0, result.Failed);
         Assert.AreEqual(0, result.Errors.Count);
         Assert.IsNull(result.RowsDeleted, "only Purge subscription reports deleted rows");
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                $"Subscription {EndpointId}/{EndpointId}: Recreated.",
+                $"Subscription {EndpointId}/{CoreConstants.DeferredSubscriptionName}: Recreated.",
+                "Stored events: Deleted.",
+                "Message history: 2 records deleted.",
+            },
+            result.Steps.Select(step => $"{step.Name}: {step.Detail}").ToList());
+        Assert.IsTrue(result.Steps.All(step => step.Succeeded));
 
         Assert.IsNull(await store.GetEvent(EndpointId, "evt-1"));
         Assert.IsNull(await store.GetEvent(EndpointId, "evt-2"));
@@ -77,9 +88,67 @@ public sealed class AdminDeleteAllEventsTests
         Assert.IsTrue(
             result.Errors.Any(error => error.Contains($"{EndpointId}/{CoreConstants.DeferredSubscriptionName}", StringComparison.Ordinal)),
             "The error names the subscription that could not be rebuilt.");
+        CollectionAssert.AreEqual(
+            new[] { true, false, true, true },
+            result.Steps.Select(step => step.Succeeded).ToList(),
+            "Each step reports its own outcome, so the ones that went through are told apart from the one that did not.");
+        Assert.AreEqual("Subscription was deleted but could not be recreated.", result.Steps[1].Detail);
         Assert.IsNull(await store.GetEvent(EndpointId, "evt-1"));
         Assert.IsFalse((await store.GetEventHistory("evt-1")).Any());
     }
+
+    // An endpoint that holds nothing is already wiped: the operator got what they asked for.
+    [TestMethod]
+    public async Task Delete_all_succeeds_on_an_endpoint_with_nothing_stored()
+    {
+        var store = new InMemoryMessageStore();
+        await store.UploadPendingMessage("evt-3", "s1", OtherEndpointId, Event(OtherEndpointId, "evt-3"));
+
+        var result = await CreateAdminService(store, new RecordingSubscriptionAdminService()).DeleteAllEventsAsync(EndpointId);
+
+        Assert.AreEqual(4, result.Processed);
+        Assert.AreEqual(4, result.Succeeded);
+        Assert.AreEqual(0, result.Failed);
+        Assert.AreEqual(0, result.Errors.Count);
+        Assert.AreEqual("No stored events left.", Step(result, "Stored events").Detail);
+        Assert.AreEqual("Nothing to delete.", Step(result, "Message history").Detail);
+        Assert.IsNotNull(await store.GetEvent(OtherEndpointId, "evt-3"));
+    }
+
+    [TestMethod]
+    public async Task Events_the_store_did_not_delete_fail_their_step_with_the_number_left()
+    {
+        var store = new PurgeFailingStore();
+        await store.UploadPendingMessage("evt-1", "s1", EndpointId, Event(EndpointId, "evt-1"));
+        await store.UploadFailedMessage("evt-2", "s1", EndpointId, Event(EndpointId, "evt-2"));
+        await store.StoreMessage(Message("evt-1", "msg-1", EndpointId));
+
+        var result = await CreateAdminService(store, new RecordingSubscriptionAdminService()).DeleteAllEventsAsync(EndpointId);
+
+        Assert.AreEqual(3, result.Succeeded);
+        Assert.AreEqual(1, result.Failed);
+        var events = Step(result, "Stored events");
+        Assert.IsFalse(events.Succeeded);
+        StringAssert.Contains(events.Detail, "still holds 2 ");
+        CollectionAssert.AreEqual(new[] { $"Stored events: {events.Detail}" }, result.Errors.ToList());
+        Assert.AreEqual("1 record deleted.", Step(result, "Message history").Detail);
+    }
+
+    [TestMethod]
+    public async Task A_step_that_throws_fails_with_the_error_and_the_rest_still_run()
+    {
+        var store = new PurgeFailingStore { Error = new InvalidOperationException("The store is unavailable.") };
+        await store.StoreMessage(Message("evt-1", "msg-1", EndpointId));
+
+        var result = await CreateAdminService(store, new RecordingSubscriptionAdminService()).DeleteAllEventsAsync(EndpointId);
+
+        Assert.AreEqual(1, result.Failed);
+        Assert.AreEqual("The store is unavailable.", Step(result, "Stored events").Detail);
+        Assert.IsTrue(Step(result, "Message history").Succeeded);
+    }
+
+    private static OperationStepResult Step(BulkOperationResult result, string name) =>
+        result.Steps.Single(step => step.Name == name);
 
     private static UnresolvedEvent Event(string endpointId, string eventId) => new()
     {
@@ -99,6 +168,16 @@ public sealed class AdminDeleteAllEventsTests
         EnqueuedTimeUtc = DateTime.UtcNow,
         MessageContent = new NimBus.Core.Messages.MessageContent(),
     };
+
+    // Answers as the Cosmos DB provider does when a delete fails: false, with the events still
+    // stored. With Error set, throws as the SQL Server provider does.
+    private sealed class PurgeFailingStore : InMemoryMessageStore, IMessageTrackingStore
+    {
+        public Exception? Error { get; init; }
+
+        Task<bool> IMessageTrackingStore.PurgeMessages(string endpointId) =>
+            Error is null ? Task.FromResult(false) : Task.FromException<bool>(Error);
+    }
 
     private static AdminService CreateAdminService(InMemoryMessageStore store, ISubscriptionAdminService subscriptions) =>
         new(

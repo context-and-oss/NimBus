@@ -659,7 +659,7 @@ export function DeleteAllEventsCard({ endpoints, initialEndpoint }: { endpoints:
 
           <OperationErrorAlert message={error} />
 
-          {result && <OperationProgress processed={result.processed ?? 0} succeeded={result.succeeded ?? 0} failed={result.failed ?? 0} errors={result.errors} isComplete={true} />}
+          {result && <OperationProgress processed={result.processed ?? 0} succeeded={result.succeeded ?? 0} failed={result.failed ?? 0} errors={result.errors} steps={result.steps} isComplete={true} />}
 
           <ConfirmDestructiveAction isOpen={showConfirm} onClose={() => setShowConfirm(false)} onConfirm={handleExecute}
             title="Delete All Events" confirmLabel="Delete all events" description={`This will permanently wipe endpoint "${selected[0] ?? ""}": its subscription and Deferred subscription are deleted and recreated empty, and every stored event and message-history record for it is deleted. This action cannot be undone.`}
