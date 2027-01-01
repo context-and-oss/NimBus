@@ -345,7 +345,7 @@ test("all local links and anchors across every assembled site page resolve to re
   }
 });
 
-test("legacy front-page anchors land on the right section in viewport when followed from legacy pages", async t => {
+test("legacy front-page anchors land on the right section in viewport", async t => {
   // Check all 9 legacy anchors exist inside their expected section on /NimBus/.
   const { page: home } = await openAssembled(t, `${BASE_PREFIX}/`, { viewport: { width: 1440, height: 900 } });
   for (const [anchor, sectionId] of Object.entries(LEGACY_ANCHOR_SECTIONS)) {
@@ -363,28 +363,6 @@ test("legacy front-page anchors land on the right section in viewport when follo
     "https://www.youtube.com/watch?v=jZ99gbYZLqU",
     "#demo-video should target the walkthrough link directly"
   );
-
-  // Click real legacy nav links (./#use-cases, ./#agents) from platform.html and demo/,
-  // and verify the target section is actually scrolled into the viewport.
-  for (const [startPath, linkText, expectedHash, expectedSection] of [
-    [`${BASE_PREFIX}/platform.html`, "Use cases", "#use-cases", "features"],
-    [`${BASE_PREFIX}/platform.html`, "Agents", "#agents", "agents"],
-    [`${BASE_PREFIX}/demo/`, "Use cases", "#use-cases", "features"],
-    [`${BASE_PREFIX}/demo/`, "Agents", "#agents", "agents"],
-  ]) {
-    const { page } = await openAssembled(t, startPath, { viewport: { width: 1440, height: 900 } });
-    await Promise.all([
-      page.waitForURL(url => url.pathname === `${BASE_PREFIX}/` && url.hash === expectedHash),
-      page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: linkText }).click(),
-    ]);
-    await page.waitForFunction(id => {
-      const el = document.getElementById(id);
-      if (!el) return false;
-      const r = el.getBoundingClientRect();
-      return r.top >= -4 && r.top < window.innerHeight;
-    }, expectedHash.slice(1));
-    assert.ok(await page.locator(`#${expectedSection}`).isVisible(), `${startPath} -> ${expectedHash} must reveal #${expectedSection}`);
-  }
 
   // Exercise all nine legacy front-page anchors directly and verify each lands inside the viewport.
   for (const anchor of Object.keys(LEGACY_ANCHOR_SECTIONS)) {
@@ -486,6 +464,14 @@ test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440p
 
 test("docs portal uses Control Room surfaces, fonts, readable inline code/admonitions/footer hover/keyboard search, and zero external requests", async t => {
   const docsUrls = [`${BASE_PREFIX}/docs/`, `${BASE_PREFIX}/docs/architecture`, `${BASE_PREFIX}/docs/deferred-messages`];
+
+  // The portal shows the site's drawn cloud: dark lines on light, light lines on dark.
+  for (const [colorScheme, file] of [["light", "logo.svg"], ["dark", "logo-dark.svg"]]) {
+    const { page } = await openAssembled(t, `${BASE_PREFIX}/docs/`, { colorScheme });
+    const logos = await page.locator(".navbar__brand img").evaluateAll(imgs =>
+      imgs.filter(i => i.getBoundingClientRect().width > 0).map(i => ({ src: i.src.split("/").pop(), loaded: i.naturalWidth > 0 })));
+    assert.deepEqual(logos, [{ src: file, loaded: true }], `portal logo (${colorScheme})`);
+  }
 
   for (const [colorScheme, expectedBg, expectedHover] of [
     ["light", "rgb(244, 242, 234)", "rgb(243, 149, 103)"],

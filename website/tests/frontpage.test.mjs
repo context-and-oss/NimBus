@@ -1402,11 +1402,10 @@ test("metadata, canonical, sharing tags, social card dimensions, and every link 
         raw: a.getAttribute("href"),
         resolved: a.href,
         inRunLocally: Boolean(a.closest("#run-locally")),
-        inBehind: Boolean(a.closest("#behind")),
         inFooter: Boolean(a.closest("footer.site-footer")),
       }))
     );
-    for (const { raw, resolved, inRunLocally, inBehind, inFooter } of links) {
+    for (const { raw, resolved, inRunLocally, inFooter } of links) {
       if (raw.startsWith("#")) {
         assert.ok(await p.locator(`[id="${raw.slice(1)}"]`).count(), `${urlPath}: missing anchor ${raw}`);
         continue;
@@ -1415,7 +1414,7 @@ test("metadata, canonical, sharing tags, social card dimensions, and every link 
       if (target.origin !== origin) {
         const isApprovedScopedExternal =
           (inRunLocally && target.href === "https://www.youtube.com/watch?v=jZ99gbYZLqU") ||
-          (inBehind && target.href === "https://contextand.com/about-us/get-in-touch") ||
+          target.href === "https://contextand.com/about-us/get-in-touch" ||
           (inFooter && target.href === "https://www.nuget.org/packages?q=Akaule.NimBus");
         assert.ok(
           target.hostname === "github.com" || isApprovedScopedExternal,

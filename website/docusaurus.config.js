@@ -87,7 +87,7 @@ const config = {
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
       navbar: {
         title: 'NimBus',
-        logo: { alt: 'NimBus', src: 'img/favicon.svg' },
+        logo: { alt: 'NimBus', src: 'img/logo.svg', srcDark: 'img/logo-dark.svg' },
         items: [
           { type: 'docSidebar', sidebarId: 'docs', position: 'left', label: 'Docs' },
           { type: 'doc', docId: 'getting-started', position: 'left', label: 'Get started' },
