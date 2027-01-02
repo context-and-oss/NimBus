@@ -1148,6 +1148,28 @@ test("phone example fits one screen at 390x844 and 360x740 with stable Example b
   }
 });
 
+test("a wide system font does not cut off an update, at any layout width", async t => {
+  // Verdana is about as wide as DejaVu Sans, which Linux uses for the page's system font.
+  for (const fontSize of [16, 20]) {
+    const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 320, height: 800 } });
+    await page.route("**/css/tokens.css", async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: `${await response.text()}\nhtml { font-size: ${fontSize}px }\n.pkt { font-family: Verdana, "DejaVu Sans", sans-serif !important }` });
+    });
+    await page.reload();
+    await page.locator(".flow-wall").evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }));
+    await page.waitForFunction(() => document.querySelectorAll("#rail-1042 .pkt").length === 4, undefined, { timeout: 6000 });
+    for (const width of [320, 341, 360, 375, 390, 414, 821, 861, 901, 1196, 1240, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      const cut = await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const rail = document.getElementById("rail-1042").getBoundingClientRect();
+        resolve([...document.querySelectorAll("#rail-1042 .pkt")].filter(p => p.getBoundingClientRect().left < rail.left - 0.5).map(p => p.textContent));
+      }))));
+      assert.deepEqual(cut, [], `${width}px, text ${fontSize}px`);
+    }
+  }
+});
+
 test("a larger browser text size does not cut off an update on a phone", async t => {
   // Set from the start, as a browser setting is.
   const largerText = async page => {

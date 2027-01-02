@@ -442,16 +442,27 @@
   .ev-short { display: inline; }
 }
 
-/* Standing updates are capped by the rail: a larger browser text size must not push the last one out of
-   view. Moving ones are not, because flow.js remembers their widths. */
+/* Standing updates are capped by the rail: neither a larger browser text size nor a wide system font
+   (DejaVu Sans on Linux) may push the last one out of view. Moving ones are not, because flow.js
+   remembers their widths. */
+@container rail (min-width: 640.02px) {
+  .rail-static .pkt { font-size: min(0.86rem, 2.05cqi); }
+}
+
 @container rail (max-width: 500px) {
   .pkt { padding: 0 6px; gap: 3px; }
-  .rail-static .pkt { font-size: min(0.72rem, 3.7cqi); }
+  .rail-static .pkt { font-size: clamp(11px, 3.2cqi, 0.72rem); }
+}
+
+@container rail (max-width: 360px) {
+  .rail-static .pkt { padding: 0 4px; }
+  .pkt[data-compact="true"] .pkt-mark { display: none; } /* amber and the count beside the name say that they wait */
 }
 
 @container rail (max-width: 300px) {
-  .rail-static .pkt { font-size: min(0.7rem, 4.55cqi); }
-  .pkt[data-compact="true"] .pkt-mark { display: none; } /* amber and the count beside the name say that they wait */
+  .lane .rail-static { gap: 2px; }
+  .lane .rail-static[data-align="blocked"] { padding-right: calc(13% + 5px); }
+  .lane .rail-static .pkt { padding: 0 3px; letter-spacing: -0.02em; }
 }
 
 .lane-end { text-align: right; white-space: nowrap; }
