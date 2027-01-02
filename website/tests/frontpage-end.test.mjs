@@ -317,7 +317,7 @@ test("the front page introduces NimBus in plain words, ends on one next step, an
   for (const id of LEGACY_ANCHORS) assert.ok(data.ids.includes(id), `old anchor #${id} missing from site/index.html`);
 });
 
-test("the AI agent section says what an agent can do, who decides and what is off or not included, and fits without JavaScript and with large text", async t => {
+test("the AI agent section says what an agent can do, who decides, what is off and who can help, and fits without JavaScript and with large text", async t => {
   const { page } = await openPage(t, { viewport: { width: 1440, height: 900 }, javaScriptEnabled: false });
   const section = page.locator("#agents");
   const text = (await section.innerText()).replace(/\s+/g, " ");
@@ -329,9 +329,9 @@ test("the AI agent section says what an agent can do, who decides and what is of
     "NimBus checks that it is complete, not that the agent is right",
     "Off until you switch it on",
     "You bring the agent. NimBus itself calls no AI model",
-    "Not included: NimBus Ops Agent",
+    "No agent yet? Context&, the company behind NimBus, can help you choose one, connect it and set its limits.",
   ]) assert.ok(text.includes(fact), `missing: ${fact}`);
-  assert.deepEqual(await section.locator("a").evaluateAll(as => as.map(a => a.getAttribute("href"))), ["incident-story.html"]);
+  assert.deepEqual(await section.locator("a").evaluateAll(as => as.map(a => a.getAttribute("href"))), ["incident-story.html", "https://contextand.com/about-us/get-in-touch"]);
 
   for (const rootSize of ["16px", "24px"]) {
     for (const width of [320, 390, 820, 821, 1024, 1440]) {
