@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { DeleteByStatusCard, SubscriptionPurgeCard } from "./advanced-operations";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { DeleteAllEventsCard, DeleteByStatusCard, SubscriptionPurgeCard } from "./advanced-operations";
 
 const mocks = vi.hoisted(() => ({
   postAdminDeleteByStatusPreview: vi.fn(),
   postAdminDeleteByStatus: vi.fn(),
   postAdminPurgePreview: vi.fn(),
   postAdminPurge: vi.fn(),
+  postAdminDeleteAll: vi.fn(),
 }));
 
 vi.mock("api-client", async () => {
@@ -16,6 +17,7 @@ vi.mock("api-client", async () => {
     postAdminDeleteByStatus = mocks.postAdminDeleteByStatus;
     postAdminPurgePreview = mocks.postAdminPurgePreview;
     postAdminPurge = mocks.postAdminPurge;
+    postAdminDeleteAll = mocks.postAdminDeleteAll;
   }
   return { ...actual, Client: FakeClient, CookieAuth: () => ({}) };
 });
@@ -100,5 +102,52 @@ describe("SubscriptionPurgeCard", () => {
     await purge();
 
     expect((await screen.findByText(/Stored rows deleted/)).textContent).toContain("0");
+  });
+});
+
+// Delete all runs its steps one after another and carries on past one that fails, so the card
+// says what each step did.
+describe("DeleteAllEventsCard", () => {
+  async function deleteAll() {
+    render(<DeleteAllEventsCard endpoints={endpoints} initialEndpoint="crm" />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete All" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete All Events" });
+    fireEvent.change(within(dialog).getByPlaceholderText("crm"), { target: { value: "crm" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete all events" }));
+    await waitFor(() => expect(mocks.postAdminDeleteAll).toHaveBeenCalled());
+  }
+
+  it("lists each step with its outcome, and a failed step with its error", async () => {
+    mocks.postAdminDeleteAll.mockResolvedValue({
+      processed: 4,
+      succeeded: 3,
+      failed: 1,
+      errors: ["Stored events: The store is unavailable."],
+      steps: [
+        { name: "Subscription crm/crm", succeeded: true, detail: "Subscription recreated empty with its expected rules." },
+        { name: "Subscription crm/Deferred", succeeded: true, detail: "Subscription recreated empty with its expected rules." },
+        { name: "Stored events", succeeded: false, detail: "The store is unavailable." },
+        { name: "Message history", succeeded: true, detail: "12 records deleted." },
+      ],
+    });
+    await deleteAll();
+
+    const steps = within(await screen.findByRole("list", { name: "Steps" })).getAllByRole("listitem");
+    expect(steps.map((step) => step.textContent)).toEqual([
+      "DoneSubscription crm/crmSubscription recreated empty with its expected rules.",
+      "DoneSubscription crm/DeferredSubscription recreated empty with its expected rules.",
+      "FailedStored eventsThe store is unavailable.",
+      "DoneMessage history12 records deleted.",
+    ]);
+    // Each failed step carries its error, so the separate error list would only repeat it.
+    expect(screen.queryByText("Errors:")).toBeNull();
+  });
+
+  it("keeps the error list when the result has no steps", async () => {
+    mocks.postAdminDeleteAll.mockResolvedValue({ processed: 4, succeeded: 3, failed: 1, errors: ["Stored events: The store is unavailable."] });
+    await deleteAll();
+
+    expect(await screen.findByText("Stored events: The store is unavailable.")).toBeDefined();
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
   });
 });
