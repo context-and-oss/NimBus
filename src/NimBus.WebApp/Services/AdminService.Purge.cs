@@ -850,7 +850,7 @@ public partial class AdminService
         }
 
         if (_rawCosmosClient is null)
-            throw new InvalidOperationException("The store deleted nothing, and what is left can't be checked without a registered CosmosClient.");
+            throw new InvalidOperationException("What is left in the store can't be checked without a registered CosmosClient.");
 
         // The store refuses these ids too: their containers hold its own data.
         MessageStore.CosmosContainerDefaults.EnsureNotReservedEndpointId(endpointId);

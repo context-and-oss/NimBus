@@ -340,6 +340,9 @@ public partial class AdminImplementation : IAdminApiController
         }
         if (!EndpointVerificationService.EndpointExists(_platform, endpointId)) return new NotFoundObjectResult("Endpoint not found");
 
+        // The check above ignores case; container names in Cosmos DB do not.
+        endpointId = _platform.Endpoints.First(e => e.Id.Equals(endpointId, StringComparison.OrdinalIgnoreCase)).Id;
+
         var result = await _adminService.DeleteAllEventsAsync(endpointId);
         await _auditLogService.LogAuditAsync(MessageAuditType.PurgeMessages, _context,
             endpointId: endpointId,
