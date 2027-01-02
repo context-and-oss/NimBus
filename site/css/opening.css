@@ -456,10 +456,10 @@
 
 @container rail (max-width: 500px) {
   .pkt { padding: 0 6px; gap: 3px; }
-  .rail-static .pkt { font-size: clamp(11px, 3.2cqi, 0.72rem); }
+  .rail-static .pkt { font-size: clamp(11px, 3cqi, 0.72rem); }
 }
 
-@container rail (max-width: 360px) {
+@container rail (max-width: 420px) {
   .rail-static .pkt { padding: 0 4px; }
   .pkt[data-compact="true"] .pkt-mark { display: none; } /* amber and the count beside the name say that they wait */
 }
@@ -467,7 +467,7 @@
 @container rail (max-width: 300px) {
   .lane .rail-static { gap: 2px; }
   .lane .rail-static[data-align="blocked"] { padding-right: calc(13% + 5px); }
-  .lane .rail-static .pkt { padding: 0 3px; letter-spacing: -0.02em; }
+  .lane .rail-static .pkt { padding: 0 3px; letter-spacing: -0.03em; }
 }
 
 .lane-end { text-align: right; white-space: nowrap; }

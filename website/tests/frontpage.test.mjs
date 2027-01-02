@@ -1163,7 +1163,7 @@ test("a wide system font does not cut off an update, at any layout width", async
     for (const round of ["first", "second"]) {
       if (round === "second") {
         await page.locator("#btnResubmit").click();
-        await page.waitForFunction(() => !document.getElementById("btnFail").disabled, undefined, { timeout: 12000 });
+        await page.waitForFunction(() => document.getElementById("btnFail").getAttribute("aria-disabled") === "false", undefined, { timeout: 12000 });
         await page.locator("#btnFail").click();
       }
       await page.waitForFunction(() => document.querySelectorAll("#rail-1042 .pkt").length === 4 && document.getElementById("lane-1042").dataset.state === "failed", undefined, { timeout: 9000 });
