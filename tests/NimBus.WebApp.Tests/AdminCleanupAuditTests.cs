@@ -87,6 +87,19 @@ public sealed class AdminCleanupAuditTests
         });
     }
 
+    // Container names in Cosmos DB are case-sensitive, so the typed spelling would wipe an empty
+    // container, leave the endpoint's events and report success.
+    [TestMethod]
+    public async Task Delete_all_uses_the_endpoint_id_as_the_platform_spells_it()
+    {
+        var harness = new Harness();
+
+        await harness.Owner().PostAdminDeleteAllAsync(EndpointId.ToUpperInvariant());
+
+        Assert.AreEqual(EndpointId, harness.Admin.DeletedAllFor);
+        Assert.AreEqual(EndpointId, harness.Audit.Logged.Single().EndpointId);
+    }
+
     [TestMethod]
     public async Task Delete_by_to_is_audited_with_its_filter_and_counts()
     {
@@ -598,7 +611,15 @@ public sealed class AdminCleanupAuditTests
 
         public List<string>? DeletedStatuses { get; private set; }
 
+        public string? DeletedAllFor { get; private set; }
+
         public int ActionCalls { get; private set; }
+
+        public Task<BulkOperationResult> DeleteAllEventsAsync(string endpointId)
+        {
+            DeletedAllFor = endpointId;
+            return Act(Result);
+        }
 
         public Task<BulkOperationResult> BulkResubmitFailedAsync(string endpointId, CancellationToken cancellationToken) => Act(Result);
 
@@ -642,7 +663,6 @@ public sealed class AdminCleanupAuditTests
         public Task<BulkOperationResult> DeleteDeadLetteredAsync(string endpointId) => Unexpected<BulkOperationResult>();
         public Task<SessionPurgePreview> PreviewSessionPurgeAsync(string endpointId, string sessionId) => Unexpected<SessionPurgePreview>();
         public Task<SessionPurgeResult> PurgeSessionAsync(string endpointId, string sessionId) => Unexpected<SessionPurgeResult>();
-        public Task<BulkOperationResult> DeleteAllEventsAsync(string endpointId) => Unexpected<BulkOperationResult>();
         public Task<PurgePreview> PurgeSubscriptionPreviewAsync(string endpointId, string subscription, List<string> states, DateTime? before) => Unexpected<PurgePreview>();
         public Task<BulkOperationResult> PurgeSubscriptionAsync(string endpointId, string subscription, List<string> states, DateTime? before) => Unexpected<BulkOperationResult>();
         public Task<int> DeleteMessagesByToPreviewAsync(string toField) => Unexpected<int>();

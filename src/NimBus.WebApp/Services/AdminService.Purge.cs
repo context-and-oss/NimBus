@@ -786,65 +786,102 @@ public partial class AdminService
 
     public async Task<BulkOperationResult> DeleteAllEventsAsync(string endpointId)
     {
-        var errors = new List<string>();
-        var succeeded = 0;
+        var steps = new List<OperationStepResult>();
 
         // Service Bus first: once the backlog is gone nothing still queued can land in
         // storage again after the purge below. A failed step doesn't stop the rest — the
-        // operator asked for everything gone, and the result names whatever was left.
+        // operator asked for everything gone, and the result gives each step's outcome.
         foreach (var subscriptionName in new[] { endpointId, CoreConstants.DeferredSubscriptionName })
         {
-            try
+            steps.Add(await RunDeleteAllStepAsync(endpointId, $"Subscription {endpointId}/{subscriptionName}", async () =>
             {
                 var recreated = await _subscriptionAdmin.RecreateSubscriptionAsync(endpointId, subscriptionName);
-                if (recreated.Succeeded)
-                {
-                    succeeded++;
-                }
-                else
-                {
-                    errors.Add($"Subscription {endpointId}/{subscriptionName}: {recreated.Message}");
-                    errors.AddRange(recreated.Errors ?? Enumerable.Empty<string>());
-                }
-            }
-            catch (Exception ex)
-            {
-                LogDeleteAllEventsFailed(ex, endpointId);
-                errors.Add($"Subscription {endpointId}/{subscriptionName}: {ex.Message}");
-            }
+                return (recreated.Succeeded, DescribeRecreate(recreated));
+            }));
         }
 
-        try
+        steps.Add(await RunDeleteAllStepAsync(endpointId, "Stored events", async () =>
         {
             if (await _messageStore.PurgeMessages(endpointId))
-                succeeded++;
-            else
-                errors.Add("Events: nothing was deleted — the endpoint had no stored events, or the store refused the purge (see logs).");
-        }
-        catch (Exception ex)
-        {
-            LogDeleteAllEventsFailed(ex, endpointId);
-            errors.Add($"Events: {ex.Message}");
-        }
+                return (true, "Deleted.");
 
-        try
-        {
-            await _messageStore.PurgeStoredMessages(endpointId);
-            succeeded++;
-        }
-        catch (Exception ex)
-        {
-            LogDeleteAllEventsFailed(ex, endpointId);
-            errors.Add($"Message history: {ex.Message}");
-        }
+            // False says only that the purge removed nothing. That is an endpoint with nothing
+            // stored, which is already wiped, or the Cosmos DB provider, which answers false
+            // instead of throwing when a delete fails. What is still stored tells them apart.
+            var remaining = await CountStoredEventsAsync(endpointId);
+            var scope = _capabilities.SupportsCrossAccountCopy ? ", counting archived ones" : "";
+            return remaining == 0
+                ? (true, "Nothing left to delete.")
+                : (false, $"The store still holds {remaining} of the endpoint's events{scope} (see logs).");
+        }));
 
-        const int steps = 4;
+        steps.Add(await RunDeleteAllStepAsync(endpointId, "Message history", async () =>
+        {
+            var deleted = await _messageStore.PurgeStoredMessages(endpointId);
+            return (true, deleted switch
+            {
+                0 => "Nothing to delete.",
+                1 => "1 record deleted.",
+                _ => $"{deleted} records deleted.",
+            });
+        }));
+
+        var succeeded = steps.Count(step => step.Succeeded);
         return new BulkOperationResult
         {
-            Processed = steps,
+            Processed = steps.Count,
             Succeeded = succeeded,
-            Failed = steps - succeeded,
-            Errors = errors
+            Failed = steps.Count - succeeded,
+            Errors = steps.Where(step => !step.Succeeded).Select(step => $"{step.Name}: {step.Detail}").ToList(),
+            Steps = steps,
         };
     }
+
+    // The store's own count leaves archived events out. With Cosmos DB the endpoint's container is
+    // counted instead, because a failed purge can leave only those behind. The other built-in
+    // providers throw when a purge fails.
+    private async Task<int> CountStoredEventsAsync(string endpointId)
+    {
+        // Only the Cosmos DB provider supports the copy.
+        if (!_capabilities.SupportsCrossAccountCopy)
+        {
+            return (await _messageStore.CountEventsByFilter(
+                new MessageStore.EventFilter { EndPointId = endpointId }, DateTime.MaxValue)).Total;
+        }
+
+        if (_rawCosmosClient is null)
+            throw new InvalidOperationException("What is left in the store can't be checked without a registered CosmosClient.");
+
+        // The store refuses these ids too: their containers hold its own data.
+        MessageStore.CosmosContainerDefaults.EnsureNotReservedEndpointId(endpointId);
+
+        using var iterator = _rawCosmosClient.GetDatabase(DatabaseId).GetContainer(endpointId)
+            .GetItemQueryIterator<int>(new QueryDefinition("SELECT VALUE COUNT(1) FROM c"));
+        var count = 0;
+        while (iterator.HasMoreResults)
+            count += (await iterator.ReadNextAsync()).Sum();
+        return count;
+    }
+
+    private async Task<OperationStepResult> RunDeleteAllStepAsync(
+        string endpointId, string name, Func<Task<(bool Succeeded, string Detail)>> step)
+    {
+        try
+        {
+            var (succeeded, detail) = await step();
+            return new OperationStepResult { Name = name, Succeeded = succeeded, Detail = detail };
+        }
+        catch (Exception ex)
+        {
+            LogDeleteAllEventsFailed(ex, endpointId);
+            return new OperationStepResult { Name = name, Succeeded = false, Detail = ex.Message };
+        }
+    }
+
+    // A failed rebuild gives its cause in Errors, which Message may or may not repeat.
+    private static string DescribeRecreate(SubscriptionActionResult recreated) =>
+        string.Join(" ", new[] { recreated.Message }
+            .Concat(recreated.Errors ?? Enumerable.Empty<string>())
+            .Where(text => !string.IsNullOrWhiteSpace(text))
+            .Distinct());
 }

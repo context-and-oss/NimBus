@@ -8069,6 +8069,25 @@ components:
           type: integer
           nullable: true
           description: Stored rows deleted by the operation. Set only by Purge subscription; null for every other operation.
+        steps:
+          type: array
+          nullable: true
+          description: The outcome of each step, in the order the steps ran. Set only by Delete all events; null for every other operation.
+          items:
+            $ref: '#/components/schemas/OperationStepResult'
+    OperationStepResult:
+      title: OperationStepResult
+      type: object
+      properties:
+        name:
+          type: string
+          description: What the step acts on, for example "Stored events".
+        succeeded:
+          type: boolean
+        detail:
+          type: string
+          nullable: true
+          description: What the step did when it succeeded, or why it failed.
     DeadLetterOverview:
       title: DeadLetterOverview
       type: object
