@@ -20,7 +20,7 @@ const pagesWorkflowPath = path.join(repoRoot, ".github", "workflows", "pages.yml
 const BASE_PREFIX = "/NimBus";
 const STAGE_MARKER = '<meta name="nimbus-stage" content="unpublished" />';
 const EXPECTED_OG_IMAGE_ALT =
-  "NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console.";
+  "NimBus: See what gets stuck between your systems. Fix it. Four business systems around NimBus; one parcel on its way to finance is stuck.";
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -320,7 +320,7 @@ test("CSS has no unused tokens, scopes syntax selectors, uses system fonts, and 
     assert.match(baseCss, new RegExp(`\\.code-panel\\s+\\.${cls}\\s*\\{`));
   }
 
-  const { page } = await openPage(t, `${BASE_PREFIX}/`);
+  const { page } = await openPage(t, `${BASE_PREFIX}/platform.html`);
   const codeCheck = await page.evaluate(() => {
     const inlineFont = getComputedStyle(document.querySelector(".inline-code")).fontFamily;
     const pre = document.querySelector(".code-panel pre");
@@ -396,16 +396,16 @@ for (const jsEnabled of [true, false]) {
             assert.ok(await page.locator(`a[href="${href}"]:visible`).count(), `${width}px no-JS visible link ${href}`);
           }
           assert.ok(await page.locator("#demo-video").isVisible(), `${width}px no-JS #demo-video visible`);
-          assert.ok(await page.locator("#features").isVisible(), `${width}px no-JS #use-cases section visible`);
+          assert.ok(await page.locator("#features").isVisible(), `${width}px no-JS developer link to Features visible`);
           assert.ok(await page.locator("#use-cases").count() > 0, `${width}px no-JS #use-cases anchor exists`);
-          const docsBtn = page.locator('.hero-actions a[href="docs/"]');
+          const docsBtn = page.locator('.hero-actions .btn-secondary');
           assert.ok(
             await docsBtn.evaluate(link => {
               const s = getComputedStyle(link);
               const contentH = link.getBoundingClientRect().height - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom) - parseFloat(s.borderTopWidth) - parseFloat(s.borderBottomWidth);
               return contentH < 1.5 * parseFloat(s.lineHeight);
             }),
-            `${width}px no-JS primary docs link stays on one line`
+            `${width}px no-JS second button stays on one line`
           );
           assert.equal(await page.locator("button:visible").count(), 0, `${width}px no-JS must show zero visible buttons`);
         }
@@ -550,17 +550,18 @@ for (const colorScheme of ["dark", "light"]) {
     for (const state of ["moving", "deferred", "failed", "completed"]) {
       assert.ok(await page.locator(`.leg-mark[data-tone="${state}"]`).isVisible(), `legend state mark ${state}`);
     }
-    await checkContrast(page, `index running (${colorScheme})`, [".nav-links a", "#themeToggle", ".btn-primary", ".btn-secondary", "#btnFail", "#btnResubmit"]);
-    await page.locator("#btnFail").click();
-    await checkContrast(page, `index failed (${colorScheme})`);
+    await checkContrast(page, `index failed (${colorScheme})`, [".nav-links a", "#themeToggle", ".btn-primary", ".btn-secondary", "#btnFail", "#btnResubmit"]);
+    await page.locator("#btnReset").click();
+    await checkContrast(page, `index running (${colorScheme})`);
     await page.locator(".skip-link").focus();
     await checkContrast(page, `index skip-link (${colorScheme})`);
 
+    const { page: platform } = await openPage(t, `${BASE_PREFIX}/platform.html`, { colorScheme, viewport: { width: 1440, height: 900 } });
     // Focus the link directly before the first .code-panel pre and Tab into it so :focus-visible applies,
     // verifying real outline style, width, opacity, inset offset, and WCAG contrast >= 3.0.
-    await page.locator("#code .code-panel-head a").first().focus();
-    await page.keyboard.press("Tab");
-    const preFocus = await page.evaluate(() => {
+    await platform.locator("#code .code-panel-head a").first().focus();
+    await platform.keyboard.press("Tab");
+    const preFocus = await platform.evaluate(() => {
       const el = document.activeElement;
       if (!el?.matches(".code-panel pre")) return { matched: false };
       const s = getComputedStyle(el);
@@ -602,10 +603,10 @@ for (const colorScheme of ["dark", "light"]) {
         cr: Number(cr.toFixed(2)),
       };
     });
-    assert.equal(preFocus.matched, true, `index (${colorScheme}): Tab from code panel header link reaches .code-panel pre`);
+    assert.equal(preFocus.matched, true, `platform (${colorScheme}): Tab from code panel header link reaches .code-panel pre`);
     assert.ok(
       preFocus.style !== "none" && preFocus.width >= 2 && preFocus.alpha > 0 && preFocus.cr >= 3.0 && preFocus.offset < 0,
-      `index (${colorScheme}): .code-panel pre inset outline failed contrast/opacity check: ${JSON.stringify(preFocus)}`
+      `platform (${colorScheme}): .code-panel pre inset outline failed contrast/opacity check: ${JSON.stringify(preFocus)}`
     );
 
     const { page: page404 } = await openPage(t, `${BASE_PREFIX}/missing/nested/page`, {
@@ -631,7 +632,7 @@ test("theme follows system without JS, initializes before CSS, persists both ove
       assert.equal(await page.locator("#themeToggle").isVisible(), false);
       assert.ok(await page.locator("main h1").isVisible());
       if (!allowNotFound) {
-        assert.ok(await page.locator(".code-panel pre").first().isVisible());
+        assert.ok(await page.locator("#lane-1042").isVisible());
       }
     }
   }
@@ -765,29 +766,22 @@ test("reduced motion disables smooth scrolling and transitions and freezes real 
   }
 
   const { page } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
-  // Step 1: real counters start at 0 (no invented 1s!).
-  assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "moving");
-  assert.equal(await page.locator("#count-1041").innerText(), "0");
-  assert.equal(await page.locator("#count-1042").innerText(), "0");
-  assert.equal(await page.locator("#count-1043").innerText(), "0");
-  assert.equal(await page.locator("#btnFail").getAttribute("aria-disabled"), "false");
-  assert.equal(await page.locator("#btnResubmit").getAttribute("aria-disabled"), "true");
-
-  // Step 2: failed (static blocked picture)
-  await page.locator("#btnFail").click();
+  // The example opens on the stuck update; real counters start at 0.
   assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "failed");
   assert.equal(await page.locator("#btnFail").getAttribute("aria-disabled"), "true");
   assert.equal(await page.locator("#btnResubmit").getAttribute("aria-disabled"), "false");
 
-  // Step 3: recovered (static recovered picture immediately in reduced motion)
+  // Try again: recovered (static recovered picture immediately in reduced motion)
   await page.locator("#btnResubmit").click();
   assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "recovered");
   assert.equal(await page.locator("#btnResubmit").getAttribute("aria-disabled"), "true");
 
-  // Reset returns to step 1
+  // Start over, then let one update fail
   await page.locator("#btnReset").click();
   assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "moving");
   assert.equal(await page.locator("#count-1042").innerText(), "0");
+  await page.locator("#btnFail").click();
+  assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "failed");
 });
 
 test("opening live flow uses aria-disabled without dropping focus, supports Pause, keeps role=status on sentence only, and works without JS", async t => {
@@ -795,6 +789,7 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   const { page: noJs } = await openPage(t, `${BASE_PREFIX}/`, { javaScriptEnabled: false, viewport: { width: 1440, height: 900 } });
   assert.equal(await noJs.locator("#lane-1042").getAttribute("data-state"), "failed");
   assert.equal(await noJs.locator("#btnFail").isVisible(), false);
+  assert.equal(await noJs.locator(".sim-hint").isVisible(), false, "no instruction to press a button that is not there");
   assert.match(await noJs.locator("noscript").textContent(), /JavaScript is off/i);
 
   // Before flow.js attaches handlers, .sim-buttons reserves height while staying visibility:hidden.
@@ -814,15 +809,33 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   // Interactive flow with JS enabled.
   const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 1440, height: 900 } });
   const h1Text = await page.locator("h1").innerText();
-  assert.match(h1Text, /One message fails\./);
-  assert.match(h1Text, /The rest can keep moving\./);
-  assert.equal(
-    (await page.locator(".lead").innerText()).replace(/\s+/g, " ").trim(),
-    "A failed message blocks only its own account's session. After a successful resubmit or skip, NimBus replays the waiting messages in order."
-  );
-  assert.match(await page.locator(".sim-tag").innerText(), /Simulation/i);
-  assert.match(await page.locator("#lane-1042 .acct-num").innerText(), /Account 1042/);
-  assert.equal(await page.locator("#sessionText").innerText(), "No session blocked");
+  assert.match(h1Text.replace(/\s+/g, " "), /^See what gets stuck between your systems\. Fix it\.$/);
+  // Parts of the drawing come through <use>, where selectors with an outside ancestor do not apply.
+  // So look at the drawn parcels themselves, in both themes.
+  for (const colorScheme of ["light", "dark"]) {
+    const { page: art } = await openPage(t, `${BASE_PREFIX}/`, { colorScheme, reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
+    for (const [selector, side] of [[".package", [255, 101, 33]], [".package", [219, 67, 17]], [".package", [255, 155, 85]], [".stuck", [179, 38, 30]], [".stuck", [125, 22, 16]], [".stuck", [226, 87, 76]]]) {
+      const shot = (await art.locator(selector).first().screenshot()).toString("base64");
+      const pixels = await art.evaluate(async ({ shot, side }) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${shot}`;
+        await img.decode();
+        const ctx = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height }).getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const { data } = ctx.getImageData(0, 0, img.width, img.height);
+        let n = 0;
+        for (let i = 0; i < data.length; i += 4) if (side.every((v, k) => Math.abs(data[i + k] - v) <= 6)) n++;
+        return n;
+      }, { shot, side });
+      assert.ok(pixels >= 40, `${selector} keeps rgb(${side}) in ${colorScheme} (${pixels} pixels)`);
+    }
+  }
+  assert.equal(await page.locator(".package").first().evaluate(el => getComputedStyle(el).animationName), "art-slide");
+  assert.match(await page.locator(".sim-tag").innerText(), /Example/i);
+  assert.equal(await page.locator("#lane-1042 .acct-name").innerText(), "Northwind");
+  assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "failed");
+  assert.equal(await page.locator("#sessionText").innerText(), "1 customer on hold");
+  assert.equal(await page.locator("#liveAnnouncer").textContent(), "", "opening on the stuck update must not be announced");
 
   // Polite live announcements live on dedicated #liveAnnouncer alone; #statusStrip and #statusText are not live regions.
   assert.equal(await page.locator("#statusStrip").getAttribute("role"), null);
@@ -830,20 +843,12 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   assert.equal(await page.locator("#liveAnnouncer").getAttribute("aria-live"), "polite");
 
   // Unavailable button uses dashed border (not colour alone) alongside aria-disabled.
-  const disabledStyle = await page.locator("#btnResubmit").evaluate(el => ({
+  const disabledStyle = await page.locator("#btnFail").evaluate(el => ({
     ariaDisabled: el.getAttribute("aria-disabled"),
     borderStyle: getComputedStyle(el).borderTopStyle,
   }));
   assert.equal(disabledStyle.ariaDisabled, "true");
   assert.equal(disabledStyle.borderStyle, "dashed");
-
-  // Desktop lead breaks cleanly with no single-word widow on its last line.
-  const desktopLead = await page.locator(".lead").evaluate(el => {
-    const cs = getComputedStyle(el);
-    const lh = parseFloat(cs.lineHeight);
-    return { lines: Math.round(el.getBoundingClientRect().height / lh) };
-  });
-  assert.ok(desktopLead.lines <= 2, `desktop lead should be <= 2 lines, got ${desktopLead.lines}`);
 
   // Pause / Resume control works via keyboard, freezes counters/messages across resize+theme round-trip, and resumes.
   const btnPause = page.locator("#btnPause");
@@ -853,7 +858,7 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   await page.keyboard.press("Enter");
   assert.match(await btnPause.innerText(), /Resume/i);
   const pausedSnap = await page.evaluate(() => ({
-    counts: [1041, 1042, 1043, 1044].map(id => document.getElementById(`count-${id}`).textContent),
+    counts: [1042, 1043, 1044].map(id => document.getElementById(`count-${id}`).textContent),
     first1043Transform: document.querySelector("#rail-1043 .pkt")?.style.transform,
   }));
   await page.waitForTimeout(350);
@@ -864,7 +869,7 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   await nextFrame(page);
   await page.locator("#themeToggle").click();
   const afterRoundTrip = await page.evaluate(() => ({
-    counts: [1041, 1042, 1043, 1044].map(id => document.getElementById(`count-${id}`).textContent),
+    counts: [1042, 1043, 1044].map(id => document.getElementById(`count-${id}`).textContent),
     first1043Transform: document.querySelector("#rail-1043 .pkt")?.style.transform,
   }));
   assert.deepEqual(afterRoundTrip.counts, pausedSnap.counts, "paused resize/theme round-trip must preserve counts");
@@ -873,6 +878,10 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   await page.keyboard.press("Space");
   assert.match(await btnPause.innerText(), /Pause/i);
 
+  // Start over, so that one update can fail again.
+  await page.locator("#btnReset").click();
+  assert.equal(await page.locator("#sessionText").innerText(), "No customer on hold");
+
   // Focus stays on clicked button when it becomes aria-disabled="true" (never jumps to body/top).
   await page.locator("#btnFail").focus();
   await page.keyboard.press("Enter");
@@ -880,7 +889,7 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   assert.equal(await page.locator("#btnFail").getAttribute("disabled"), null);
   assert.equal(await page.evaluate(() => document.activeElement?.id), "btnFail");
   assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "failed");
-  assert.match(await page.locator("#statusText").innerText(), /\(ERP timeout\)/);
+  assert.match(await page.locator("#statusText").innerText(), /Finance did not answer about Northwind/);
 
   // Click Resubmit: Reset stays available while replaying, focus stays on btnResubmit.
   await page.locator("#btnResubmit").focus();
@@ -889,20 +898,20 @@ test("opening live flow uses aria-disabled without dropping focus, supports Paus
   assert.equal(await page.evaluate(() => document.activeElement?.id), "btnResubmit");
   assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "replaying");
   assert.equal(await page.locator("#btnReset").getAttribute("aria-disabled"), "false");
-  assert.match(await page.locator("#statusText").innerText(), /ERP is back/i);
+  assert.match(await page.locator("#statusText").innerText(), /Finance answers again/);
 
   // Wait for recovery to complete in order (pass undefined before options!).
   await page.waitForFunction(() => document.getElementById("lane-1042")?.getAttribute("data-state") === "recovered", undefined, { timeout: 5000 });
-  assert.match(await page.locator("#statusText").innerText(), /ERP answered again/i);
-  assert.equal(await page.locator("#sessionText").innerText(), "No session blocked");
+  assert.match(await page.locator("#statusText").innerText(), /Northwind is up to date again/);
+  assert.equal(await page.locator("#sessionText").innerText(), "No customer on hold");
 
   // After ~3 s auto-resume back to running, #liveAnnouncer clears and #statusText restores silently.
   await page.waitForFunction(() => document.getElementById("lane-1042")?.getAttribute("data-state") === "moving", undefined, { timeout: 5000 });
-  assert.equal(await page.locator("#statusText").innerText(), "Each account's session keeps its messages in order.");
+  assert.equal(await page.locator("#statusText").innerText(), "Updates are on their way, in order for each customer.");
   assert.equal(await page.locator("#liveAnnouncer").textContent(), "");
 });
 
-test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->1421 / 340->341 cache boundaries", async t => {
+test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1195->1196 / 340->341 cache boundaries", async t => {
   const checkRailContainment = async (page, label) => {
     const issues = await page.evaluate(() => {
       const bad = [];
@@ -930,13 +939,13 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->
     assert.deepEqual(issues, [], `${label} had clipped or overlapping packets: ${JSON.stringify(issues)}`);
   };
 
-  // Sweep 821..1440 in 20px steps plus standard breakpoints and explicit 906->907 (500px rail) and 1420->1421 (865px rail) crossings.
+  // Sweep 821..1440 in 20px steps plus standard breakpoints and explicit 1012->1013 (500px rail) and 1195->1196 (640px rail) crossings.
   const sweepWidths = [];
   for (let width = 821; width <= 1440; width += 20) sweepWidths.push(width);
-  sweepWidths.push(906, 907, 960, 1024, 1200, 1280, 1420, 1421, 1440);
+  sweepWidths.push(1012, 1013, 960, 1024, 1200, 1280, 1195, 1196, 1440);
 
   const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 1280, height: 900 } });
-  await page.locator("#btnFail").click();
+  await page.locator(".flow-wall").scrollIntoViewIfNeeded(); // it only runs while in view
   await page.waitForFunction(() => document.querySelectorAll("#rail-1042 .pkt").length === 4, undefined, { timeout: 6000 });
 
   for (const width of sweepWidths) {
@@ -950,7 +959,7 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->
   for (let step = 1; step <= 4; step++) {
     await page.waitForFunction(
       exp => document.getElementById("badge-1042")?.textContent?.includes(exp),
-      `Replaying ${step}/4`,
+      `Catching up ${step}/4`,
       { timeout: 4000 }
     );
     await page.locator("#btnPause").click();
@@ -978,7 +987,7 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->
     await checkRailContainment(page, `running resize @${w}px`);
   }
 
-  // Exact width-cache regression: 1420 -> 1421px (rails 864.50 -> 865.44, both round to 865) and 340 -> 341px.
+  // Exact width-cache regression: 1195 -> 1196px (the rail crosses 640px) and 340 -> 341px.
   // Compare existing frozen packets after resizing against a freshly measured page at the destination width.
   const snapLivePositions = p =>
     p.evaluate(() => {
@@ -998,19 +1007,19 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->
     });
 
   for (const [fromW, toW, checkRailBoundary] of [
-    [1420, 1421, true],
+    [1195, 1196, true],
     [340, 341, false],
   ]) {
     const { page: resized } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: fromW, height: 900 } });
     const before = await snapLivePositions(resized);
     if (checkRailBoundary) {
-      assert.ok(before["rail-1042"].railW < 865, `expected rail < 865 at ${fromW}px, got ${before["rail-1042"].railW}`);
+      assert.ok(before["rail-1042"].railW < 640, `expected rail < 640 at ${fromW}px, got ${before["rail-1042"].railW}`);
     }
     await resized.setViewportSize({ width: toW, height: 900 });
     await nextFrame(resized);
     const after = await snapLivePositions(resized);
     if (checkRailBoundary) {
-      assert.ok(after["rail-1042"].railW > 865, `expected rail > 865 at ${toW}px, got ${after["rail-1042"].railW}`);
+      assert.ok(after["rail-1042"].railW > 640, `expected rail > 640 at ${toW}px, got ${after["rail-1042"].railW}`);
     }
 
     const { page: fresh } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: toW, height: 900 } });
@@ -1031,16 +1040,9 @@ test("B4 & width-cache: 821-1440px (20px steps), frozen replay steps, and 1420->
     }
   }
 
-  // SHOULD 3: hidden desktop-only accounts accumulate 0 completions while on phone.
-  const { page: phoneFirst } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 390, height: 844 } });
-  await phoneFirst.waitForTimeout(1600);
-  await phoneFirst.setViewportSize({ width: 1440, height: 900 });
-  await nextFrame(phoneFirst);
-  const hiddenCounts = await phoneFirst.evaluate(() => [1041, 1045, 1046, 1047].map(id => document.getElementById(`count-${id}`).textContent));
-  assert.deepEqual(hiddenCounts, ["0", "0", "0", "0"], "hidden desktop-only lanes must not accumulate completions on phone");
 });
 
-test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x740 with stable Simulation badge, 44px controls, and FIFO accessible pills", async t => {
+test("phone example fits one screen at 390x844 and 360x740 with stable Example badge, 44px controls, and FIFO accessible pills", async t => {
   // Mobile menu works without JavaScript (built on details/summary).
   const { page: noJsPhone } = await openPage(t, `${BASE_PREFIX}/`, {
     javaScriptEnabled: false,
@@ -1053,8 +1055,11 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
   for (const vp of [
     { width: 390, height: 844 },
     { width: 360, height: 740 },
+    { width: 320, height: 740 },
   ]) {
     const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: vp, colorScheme: "light" });
+    await page.locator("#btnReset").click();
+    await page.locator(".flow-wall").evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }));
     const beforeFailTop = await page.evaluate(() => ({
       simTop: Math.round(document.querySelector(".sim-tag").getBoundingClientRect().top),
       btnsTop: Math.round(document.querySelector(".sim-buttons").getBoundingClientRect().top),
@@ -1069,13 +1074,9 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
 
     const layout = await page.evaluate(() => {
       const navRect = document.querySelector(".site-nav").getBoundingClientRect();
-      const leadEl = document.querySelector(".lead");
-      const leadLines = Math.round(leadEl.getBoundingClientRect().height / parseFloat(getComputedStyle(leadEl).lineHeight));
-      const factItems = [...document.querySelectorAll(".facts li")].map(li => Math.round(li.getBoundingClientRect().top));
       const statusEl = document.querySelector("#statusText");
       const statusLines = Math.round(statusEl.getBoundingClientRect().height / parseFloat(getComputedStyle(statusEl).lineHeight));
-      const lane1042Rect = document.getElementById("lane-1042").getBoundingClientRect();
-      const lane1043Rect = document.getElementById("lane-1043").getBoundingClientRect();
+      const wallRect = document.querySelector(".flow-wall").getBoundingClientRect();
       const lanesRect = document.getElementById("lanes").getBoundingClientRect();
       const legendRect = document.querySelector(".wall-legend").getBoundingClientRect();
       const railRect = document.getElementById("rail-1042").getBoundingClientRect();
@@ -1092,12 +1093,12 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
           right: Math.round(r.right),
           inRail: r.left >= railRect.left - 0.5 && r.right <= railRect.right + 0.5,
           spoken: el.textContent.replace(/\s+/g, " ").trim(),
-          seq: el.querySelector(".pkt-seq")?.textContent?.trim(),
+          word: el.querySelector(".ev-short").textContent,
+          wordVisible: el.querySelector(".ev-short").getBoundingClientRect().width > 0,
         };
       });
       const acctNameEl = document.querySelector("#lane-1042 .acct-name");
       const nameNotTruncated = acctNameEl.scrollWidth <= acctNameEl.clientWidth + 1;
-      const factsFontPx = Number(parseFloat(getComputedStyle(document.querySelector(".facts")).fontSize).toFixed(2));
       const below11 = [];
       for (const el of document.querySelectorAll("*")) {
         const s = getComputedStyle(el);
@@ -1111,29 +1112,23 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
       return {
         vh: window.innerHeight,
         navHeight: Math.round(navRect.height),
-        leadLines,
-        factsSingleRow: new Set(factItems).size === 1,
-        factsFontPx,
         below11,
         statusLines,
         simTop,
         btnsTop,
         mainBtnHeights,
         nameNotTruncated,
-        lane1042Bottom: Math.round(lane1042Rect.bottom),
-        lane1043Bottom: Math.round(lane1043Rect.bottom),
+        wallHeight: Math.round(wallRect.height),
         legendBelowLanes: legendRect.top >= lanesRect.bottom - 2,
         pills,
       };
     });
 
     assert.ok(layout.navHeight <= 56, `${vp.width}x${vp.height}: single-row nav height ${layout.navHeight}px`);
-    assert.ok(layout.leadLines <= 3, `${vp.width}x${vp.height}: lead should be <= 3 lines, got ${layout.leadLines}`);
-    assert.equal(layout.factsSingleRow, true, `${vp.width}x${vp.height}: facts should fit on one line`);
-    assert.ok(layout.factsFontPx >= 11.5, `${vp.width}x${vp.height}: facts should be ~12px, got ${layout.factsFontPx}px`);
     assert.deepEqual(layout.below11, [], `${vp.width}x${vp.height}: no phone text below 11px: ${JSON.stringify(layout.below11)}`);
-    assert.ok(layout.statusLines <= 2, `${vp.width}x${vp.height}: status should be <= 2 lines, got ${layout.statusLines}`);
-    assert.equal(layout.simTop, beforeFailTop.simTop, `${vp.width}x${vp.height}: Simulation badge must not jump rows`);
+    // A wide system font needs a third line on the narrowest phones; the height check below still holds.
+    assert.ok(layout.statusLines <= (vp.width <= 360 ? 3 : 2), `${vp.width}x${vp.height}: status takes too many lines, got ${layout.statusLines}`);
+    assert.equal(layout.simTop, beforeFailTop.simTop, `${vp.width}x${vp.height}: Example badge must not jump rows`);
     assert.equal(layout.btnsTop, beforeFailTop.btnsTop, `${vp.width}x${vp.height}: controls must not jump vertically`);
     assert.ok(layout.mainBtnHeights.every(h => h >= 44), `${vp.width}x${vp.height}: main buttons >= 44px: ${layout.mainBtnHeights}`);
     assert.equal(layout.nameNotTruncated, true, `${vp.width}x${vp.height}: Northwind must not truncate`);
@@ -1144,159 +1139,85 @@ test("phone opening fits failed + moving lanes in one screen at 390x844 and 360x
       Math.max(...layout.pills.map(p => p.top)) - Math.min(...layout.pills.map(p => p.top)) <= 2,
       `${vp.width}x${vp.height}: blocked pills must stay on one row: ${JSON.stringify(layout.pills)}`
     );
-    // Strict FIFO DOM reading order: 01 first, then 02, 03, 04 (visual row-reverse puts 01 rightmost at gate).
-    assert.deepEqual(layout.pills.map(p => p.seq), ["01", "02", "03", "04"]);
-    assert.ok(layout.pills[0].right > layout.pills[3].right, "01 must sit rightmost at the gate visually");
-    assert.match(layout.pills[0].spoken, /Failed/i);
-    assert.match(layout.pills[1].spoken, /Deferred/i);
-    assert.ok(
-      layout.lane1042Bottom <= layout.vh && layout.lane1043Bottom <= layout.vh,
-      `${vp.width}x${vp.height}: failed 1042 (${layout.lane1042Bottom}) and moving 1043 (${layout.lane1043Bottom}) must fit in ${layout.vh}px`
-    );
+    // Strict FIFO DOM reading order, in business words (visual row-reverse puts the first one rightmost at the gate).
+    assert.deepEqual(layout.pills.map(p => p.word), ["Address", "Order", "Phone", "Name"]);
+    assert.ok(layout.pills.every(p => p.wordVisible), `${vp.width}x${vp.height}: every update shows its word`);
+    assert.ok(layout.pills[0].right > layout.pills[3].right, "the first update must sit rightmost at the gate visually");
+    assert.match(layout.pills[0].spoken, /Stuck/);
+    assert.match(layout.pills[1].spoken, /Waiting/);
+    assert.ok(layout.navHeight + layout.wallHeight <= layout.vh, `${vp.width}x${vp.height}: the example (${layout.wallHeight}px) must fit under the menu in ${layout.vh}px`);
   }
 });
 
-test("facts line spaces words normally on desktop, hides desktop extra on phone, and keeps dot gaps between facts", async t => {
-  for (const wideFont of [false, true]) {
-    const label = wideFont ? "wide-font" : "default-font";
-    const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 1440, height: 900 } });
-    if (wideFont) {
-      await page.addStyleTag({
-        content: `.facts { font-family: "DejaVu Sans", "Liberation Sans", Georgia, serif !important; letter-spacing: 0.025em !important; }`,
-      });
-      await nextFrame(page);
+test("a wide system font does not cut off an update, at any layout width", async t => {
+  // Verdana is about as wide as DejaVu Sans, which Linux uses for the page's system font.
+  for (const fontSize of [16, 20]) {
+    const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 1440, height: 800 } });
+    await page.route("**/css/tokens.css", async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: `${await response.text()}\nhtml { font-size: ${fontSize}px }\n.pkt { font-family: Verdana, "DejaVu Sans", sans-serif !important }` });
+    });
+    await page.reload();
+    await page.locator(".flow-wall").evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }));
+    // The second failure stops other updates than the first, among them the longest name.
+    for (const round of ["first", "second"]) {
+      if (round === "second") {
+        await page.locator("#btnResubmit").click();
+        await page.waitForFunction(() => document.getElementById("btnFail").getAttribute("aria-disabled") === "false", undefined, { timeout: 12000 });
+        await page.locator("#btnFail").click();
+      }
+      await page.waitForFunction(() => document.querySelectorAll("#rail-1042 .pkt").length === 4 && document.getElementById("lane-1042").dataset.state === "failed", undefined, { timeout: 9000 });
+      for (const width of [320, 341, 360, 375, 390, 414, 821, 861, 901, 1013, 1100, 1196, 1197, 1240, 1280, 1340, 1380, 1440]) {
+        await page.setViewportSize({ width, height: 800 });
+        const cut = await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+          const rail = document.getElementById("rail-1042").getBoundingClientRect();
+          resolve([...document.querySelectorAll("#rail-1042 .pkt")].map(p => [p.textContent, Math.round(p.getBoundingClientRect().left - rail.left)]).filter(([, left]) => left < 0));
+        }))));
+        assert.deepEqual(cut, [], `${round} failure, ${width}px, text ${fontSize}px`);
+      }
     }
-
-    const desktop = await page.evaluate(() => {
-      const lis = [...document.querySelectorAll(".facts li")];
-      const lastLi = lis[lis.length - 1];
-      const text1 = lastLi.childNodes[0];
-      const extra = lastLi.querySelector(".facts-desktop-extra");
-      const text2 = extra?.childNodes[0];
-
-      const rangeRect = (node, start, end) => {
-        const r = document.createRange();
-        r.setStart(node, start);
-        r.setEnd(node, end);
-        return r.getBoundingClientRect();
-      };
-
-      const runsRect = rangeRect(text1, 0, "Runs".length);
-      const locallyStart = text1.nodeValue.indexOf("locally");
-      const locallyRect = rangeRect(text1, locallyStart, locallyStart + "locally".length);
-      const withoutStart = text2.nodeValue.indexOf("without");
-      const withoutRect = rangeRect(text2, withoutStart, withoutStart + "without".length);
-      const azureStart = text2.nodeValue.indexOf("Azure");
-      const azureRect = rangeRect(text2, azureStart, azureStart + "Azure".length);
-
-      const mitRect = rangeRect(lis[0].firstChild, 0, lis[0].firstChild.nodeValue.length);
-      const dbRect = rangeRect(lis[1].firstChild, 0, lis[1].firstChild.nodeValue.length);
-      const li0Rect = lis[0].getBoundingClientRect();
-      const li1Rect = lis[1].getBoundingClientRect();
-      const li2Rect = lis[2].getBoundingClientRect();
-      const afterStyles = lis.map(li => {
-        const s = getComputedStyle(li, "::after");
-        return { content: s.content, marginLeft: s.marginLeft };
-      });
-
-      return {
-        spaceWidth: locallyRect.left - runsRect.right,
-        spaceWidthInSpan: azureRect.left - withoutRect.right,
-        gapLocallyToWithout: withoutRect.left - locallyRect.right,
-        sameBaseline: Math.abs(locallyRect.top - withoutRect.top) <= 1,
-        textContent: lastLi.textContent,
-        innerText: lastLi.innerText,
-        extraDisplay: getComputedStyle(extra).display,
-        dotTail0: li0Rect.right - mitRect.right,
-        dotTail1: li1Rect.right - dbRect.right,
-        betweenFactsGap: li1Rect.left - li0Rect.right,
-        betweenFactsGap12: li2Rect.left - li1Rect.right,
-        afterStyles,
-      };
-    });
-
-    assert.notEqual(desktop.extraDisplay, "none", `${label}: desktop extra is visible at 1440px`);
-    assert.ok(desktop.spaceWidth > 0, `${label}: measured font space width must be > 0`);
-    assert.ok(
-      Math.abs(desktop.gapLocallyToWithout - desktop.spaceWidth) <= 1,
-      `${label}: gap between 'locally' and 'without' (${desktop.gapLocallyToWithout.toFixed(2)}px) should match a normal space (${desktop.spaceWidth.toFixed(2)}px)`
-    );
-    assert.ok(
-      Math.abs(desktop.gapLocallyToWithout - desktop.spaceWidthInSpan) <= 1,
-      `${label}: gap between 'locally' and 'without' (${desktop.gapLocallyToWithout.toFixed(2)}px) should match 'without Azure' space (${desktop.spaceWidthInSpan.toFixed(2)}px)`
-    );
-    assert.equal(desktop.textContent, "Runs locally without Azure", `${label}: accessible text has a single space`);
-    assert.equal(desktop.innerText, "Runs locally without Azure", `${label}: copied text has a single space and no newline`);
-    assert.equal(desktop.sameBaseline, true, `${label}: 'locally' and 'without' share one line`);
-    assert.ok(
-      Math.abs(desktop.betweenFactsGap - 10) <= 0.5 && desktop.dotTail0 > 10 && Math.abs(desktop.dotTail0 - desktop.dotTail1) <= 0.5,
-      `${label}: dot separators keep 10px spacing on both sides (${JSON.stringify(desktop)})`
-    );
-    assert.ok(
-      Math.abs(desktop.betweenFactsGap12 - 10) <= 0.5,
-      `${label}: gap between second and third facts keeps 10px spacing (${desktop.betweenFactsGap12})`
-    );
-    assert.deepEqual(
-      desktop.afterStyles,
-      [
-        { content: '"·"', marginLeft: "10px" },
-        { content: '"·"', marginLeft: "10px" },
-        { content: "none", marginLeft: "0px" },
-      ],
-      `${label}: desktop ::after dot content and 10px margin-left`
-    );
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await nextFrame(page);
-    const phone = await page.evaluate(() => {
-      const lis = [...document.querySelectorAll(".facts li")];
-      const lastLi = lis[lis.length - 1];
-      const extra = lastLi.querySelector(".facts-desktop-extra");
-      const r0 = document.createRange();
-      r0.setStart(lis[0].firstChild, 0);
-      r0.setEnd(lis[0].firstChild, lis[0].firstChild.nodeValue.length);
-      const r1 = document.createRange();
-      r1.setStart(lis[1].firstChild, 0);
-      r1.setEnd(lis[1].firstChild, lis[1].firstChild.nodeValue.length);
-      const li0Rect = lis[0].getBoundingClientRect();
-      const li1Rect = lis[1].getBoundingClientRect();
-      const li2Rect = lis[2].getBoundingClientRect();
-      const afterStyles = lis.map(li => {
-        const s = getComputedStyle(li, "::after");
-        return { content: s.content, marginLeft: s.marginLeft };
-      });
-      return {
-        extraDisplay: getComputedStyle(extra).display,
-        innerText: lastLi.innerText,
-        singleRow: new Set(lis.map(li => Math.round(li.getBoundingClientRect().top))).size === 1,
-        dotTail0: li0Rect.right - r0.getBoundingClientRect().right,
-        dotTail1: li1Rect.right - r1.getBoundingClientRect().right,
-        betweenFactsGap: li1Rect.left - li0Rect.right,
-        betweenFactsGap12: li2Rect.left - li1Rect.right,
-        afterStyles,
-      };
-    });
-    assert.equal(phone.extraDisplay, "none", `${label}: desktop extra is hidden at 390px`);
-    assert.equal(phone.innerText, "Runs locally", `${label}: phone fact drops 'without Azure' without trailing space`);
-    assert.equal(phone.singleRow, true, `${label}: phone facts stay on one row`);
-    assert.ok(
-      Math.abs(phone.betweenFactsGap - 6) <= 0.5 && phone.dotTail0 > 6 && Math.abs(phone.dotTail0 - phone.dotTail1) <= 0.5,
-      `${label}: phone facts keep 6px dot spacing on both sides (${JSON.stringify(phone)})`
-    );
-    assert.ok(
-      Math.abs(phone.betweenFactsGap12 - 6) <= 0.5,
-      `${label}: phone gap between second and third facts keeps 6px spacing (${phone.betweenFactsGap12})`
-    );
-    assert.deepEqual(
-      phone.afterStyles,
-      [
-        { content: '"·"', marginLeft: "6px" },
-        { content: '"·"', marginLeft: "6px" },
-        { content: "none", marginLeft: "0px" },
-      ],
-      `${label}: phone ::after dot content and 6px margin-left`
-    );
   }
+});
+
+test("a larger browser text size does not cut off an update on a phone", async t => {
+  // Set from the start, as a browser setting is.
+  const largerText = async page => {
+    await page.route("**/css/tokens.css", async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: `${await response.text()}\nhtml { font-size: 20px }` });
+    });
+    await page.reload();
+  };
+  for (const width of [320, 360, 390]) {
+    const { page } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width, height: 800 } });
+    await largerText(page);
+    await page.locator(".flow-wall").evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }));
+    await page.waitForFunction(() => document.querySelectorAll("#rail-1042 .pkt").length === 4, undefined, { timeout: 6000 });
+    const cut = await page.evaluate(() => {
+      const rail = document.getElementById("rail-1042").getBoundingClientRect();
+      return [...document.querySelectorAll("#rail-1042 .pkt")].filter(p => p.getBoundingClientRect().left < rail.left - 0.5).map(p => p.textContent);
+    });
+    assert.deepEqual(cut, [], `${width}px`);
+  }
+
+  // Nothing in the section is wider than the phone, also with the text half as large again.
+  const { page: large } = await openPage(t, `${BASE_PREFIX}/`, { viewport: { width: 320, height: 800 } });
+  await large.addStyleTag({ content: "html { font-size: 24px }" });
+  const right = await large.locator(".correct").evaluate(el => Math.max(...[...el.querySelectorAll("*")].map(e => e.getBoundingClientRect().right)));
+  assert.ok(right <= 320, `the corrected address ends at ${right}px`);
+
+  // Turning the phone: the remembered widths of moving updates still fit.
+  const { page } = await openPage(t, `${BASE_PREFIX}/`, { reducedMotion: "reduce", viewport: { width: 375, height: 800 } });
+  await largerText(page);
+  for (const width of [376, 465]) {
+    await page.setViewportSize({ width, height: 800 });
+    await nextFrame(page);
+  }
+  const clipped = await page.evaluate(() => [...document.querySelectorAll(".rail .pkt")].filter(p => {
+    const r = p.getBoundingClientRect(), rail = p.closest(".rail").getBoundingClientRect();
+    return r.left < rail.left - 0.5 || r.right > rail.right + 0.5;
+  }).map(p => p.textContent));
+  assert.deepEqual(clipped, []);
 });
 
 test("404.html works two levels deep under /NimBus/ with absolute styles, script, and links", async t => {
@@ -1401,12 +1322,11 @@ test("metadata, canonical, sharing tags, social card dimensions, and every link 
       [...document.querySelectorAll("a[href]")].map(a => ({
         raw: a.getAttribute("href"),
         resolved: a.href,
-        inRunLocally: Boolean(a.closest("#run-locally")),
-        inBehind: Boolean(a.closest("#behind")),
         inFooter: Boolean(a.closest("footer.site-footer")),
       }))
     );
-    for (const { raw, resolved, inRunLocally, inBehind, inFooter } of links) {
+    for (const { raw, resolved, inFooter } of links) {
+      if (raw.startsWith("mailto:?")) continue; // opens the reader's own mail, with no address filled in
       if (raw.startsWith("#")) {
         assert.ok(await p.locator(`[id="${raw.slice(1)}"]`).count(), `${urlPath}: missing anchor ${raw}`);
         continue;
@@ -1414,8 +1334,8 @@ test("metadata, canonical, sharing tags, social card dimensions, and every link 
       const target = new URL(resolved);
       if (target.origin !== origin) {
         const isApprovedScopedExternal =
-          (inRunLocally && target.href === "https://www.youtube.com/watch?v=jZ99gbYZLqU") ||
-          (inBehind && target.href === "https://contextand.com/about-us/get-in-touch") ||
+          target.href === "https://www.youtube.com/watch?v=jZ99gbYZLqU" ||
+          target.href === "https://contextand.com/about-us/get-in-touch" ||
           (inFooter && target.href === "https://www.nuget.org/packages?q=Akaule.NimBus");
         assert.ok(
           target.hostname === "github.com" || isApprovedScopedExternal,

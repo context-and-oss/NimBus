@@ -63,10 +63,12 @@ const LEGACY_ANCHOR_SECTIONS = {
   "blocked-account": "recovery",
   "other-account": "recovery",
   operations: "webapp",
-  developers: "code",
-  "use-cases": "features",
-  "demo-video": "run-locally",
+  developers: "developers",
+  "use-cases": "use-cases",
+  "demo-video": "behind",
   agents: "agents",
+  "service-bus": "developers",
+  code: "developers",
 };
 
 let assembledDir;
@@ -345,8 +347,8 @@ test("all local links and anchors across every assembled site page resolve to re
   }
 });
 
-test("legacy front-page anchors land on the right section in viewport when followed from legacy pages", async t => {
-  // Check all 9 legacy anchors exist inside their expected section on /NimBus/.
+test("legacy front-page anchors land on the right section in viewport", async t => {
+  // Check all legacy anchors exist inside their expected section on /NimBus/.
   const { page: home } = await openAssembled(t, `${BASE_PREFIX}/`, { viewport: { width: 1440, height: 900 } });
   for (const [anchor, sectionId] of Object.entries(LEGACY_ANCHOR_SECTIONS)) {
     const resolvedSection = await home.evaluate(id => {
@@ -364,29 +366,7 @@ test("legacy front-page anchors land on the right section in viewport when follo
     "#demo-video should target the walkthrough link directly"
   );
 
-  // Click real legacy nav links (./#use-cases, ./#agents) from platform.html and demo/,
-  // and verify the target section is actually scrolled into the viewport.
-  for (const [startPath, linkText, expectedHash, expectedSection] of [
-    [`${BASE_PREFIX}/platform.html`, "Use cases", "#use-cases", "features"],
-    [`${BASE_PREFIX}/platform.html`, "Agents", "#agents", "agents"],
-    [`${BASE_PREFIX}/demo/`, "Use cases", "#use-cases", "features"],
-    [`${BASE_PREFIX}/demo/`, "Agents", "#agents", "agents"],
-  ]) {
-    const { page } = await openAssembled(t, startPath, { viewport: { width: 1440, height: 900 } });
-    await Promise.all([
-      page.waitForURL(url => url.pathname === `${BASE_PREFIX}/` && url.hash === expectedHash),
-      page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: linkText }).click(),
-    ]);
-    await page.waitForFunction(id => {
-      const el = document.getElementById(id);
-      if (!el) return false;
-      const r = el.getBoundingClientRect();
-      return r.top >= -4 && r.top < window.innerHeight;
-    }, expectedHash.slice(1));
-    assert.ok(await page.locator(`#${expectedSection}`).isVisible(), `${startPath} -> ${expectedHash} must reveal #${expectedSection}`);
-  }
-
-  // Exercise all nine legacy front-page anchors directly and verify each lands inside the viewport.
+  // Exercise all legacy front-page anchors directly and verify each lands inside the viewport.
   for (const anchor of Object.keys(LEGACY_ANCHOR_SECTIONS)) {
     const { page: anchorPage } = await openAssembled(t, `${BASE_PREFIX}/#${anchor}`, { viewport: { width: 1440, height: 900 } });
     await anchorPage.waitForFunction(id => {
@@ -442,16 +422,19 @@ test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440p
   await kb.locator("#themeToggle").focus();
   await kb.keyboard.press("Enter");
   assert.equal(await kb.evaluate(() => document.documentElement.getAttribute("data-theme")), "light");
+  await kb.locator("#btnReset").focus();
+  await kb.keyboard.press("Enter");
+  assert.equal(await kb.locator("#lane-1042").getAttribute("data-state"), "moving");
   await kb.locator("#btnFail").focus();
   await kb.keyboard.press("Enter");
   assert.equal(await kb.locator("#lane-1042").getAttribute("data-state"), "failed");
   await kb.locator("#btnResubmit").focus();
   await kb.keyboard.press("Enter");
   assert.equal(await kb.locator("#lane-1042").getAttribute("data-state"), "recovered");
-  const firstSummary = kb.locator("#features details summary").first();
-  await firstSummary.focus();
+  await kb.locator("#webapp .shot-trigger").first().focus();
   await kb.keyboard.press("Enter");
-  assert.equal(await kb.locator("#features details").first().evaluate(d => d.open), true);
+  assert.equal(await kb.locator("dialog.shot-dialog").evaluate(d => d.open), true);
+  await kb.keyboard.press("Escape");
 
   // Viewports 320, 390, 900, 1440px with JS on and off.
   for (const javaScriptEnabled of [true, false]) {
@@ -466,7 +449,6 @@ test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440p
       assert.equal(await page.locator("#lane-1042").getAttribute("data-state"), "failed");
       assert.equal(await page.locator("#btnFail").isVisible(), false);
       assert.equal(await page.locator("#themeToggle").isVisible(), false);
-      assert.equal(await page.locator("#run-locally .copy-btn:visible").count(), 0);
     }
     for (const width of [320, 390, 900, 1440]) {
       await page.setViewportSize({ width, height: 900 });
@@ -486,6 +468,14 @@ test("assembled 404 at depth, keyboard, no-JS, dark/light, and 320/390/900/1440p
 
 test("docs portal uses Control Room surfaces, fonts, readable inline code/admonitions/footer hover/keyboard search, and zero external requests", async t => {
   const docsUrls = [`${BASE_PREFIX}/docs/`, `${BASE_PREFIX}/docs/architecture`, `${BASE_PREFIX}/docs/deferred-messages`];
+
+  // The portal shows the site's drawn cloud: dark lines on light, light lines on dark.
+  for (const [colorScheme, file] of [["light", "logo.svg"], ["dark", "logo-dark.svg"]]) {
+    const { page } = await openAssembled(t, `${BASE_PREFIX}/docs/`, { colorScheme });
+    const logos = await page.locator(".navbar__brand img").evaluateAll(imgs =>
+      imgs.filter(i => i.getBoundingClientRect().width > 0).map(i => ({ src: i.src.split("/").pop(), loaded: i.naturalWidth > 0 })));
+    assert.deepEqual(logos, [{ src: file, loaded: true }], `portal logo (${colorScheme})`);
+  }
 
   for (const [colorScheme, expectedBg, expectedHover] of [
     ["light", "rgb(244, 242, 234)", "rgb(243, 149, 103)"],

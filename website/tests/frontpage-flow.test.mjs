@@ -23,7 +23,6 @@ const {
   setUserPaused,
   setAutoPaused,
   setReducedMotion,
-  setHideDesktopOnly,
 } = flow;
 
 function laneIds(state, id) {
@@ -132,7 +131,7 @@ test("initial state starts all counters at zero with cleared sample names and co
   assert.equal(FEATURED_ACCOUNT_ID, 1042);
   assert.deepEqual(
     ACCOUNTS.map(a => a.name),
-    ["Contoso", "Northwind", "Fabrikam", "Proseware", "Tailspin", "Litware", "Woodgrove"]
+    ["Northwind", "Fabrikam", "Proseware"]
   );
   for (const a of ACCOUNTS) {
     assert.equal(state.lanes[a.id].completedCount, 0);
@@ -208,7 +207,7 @@ test("B2: failing takes the oldest pending message on 1042 and preserves every i
   }
   assert.equal(state.phase, "running");
   assert.ok(state.lanes[1042].completedCount >= recoveredCount);
-  assert.equal(state.announcement, "Each account's session keeps its messages in order.");
+  assert.equal(state.announcement, "Updates are on their way, in order for each customer.");
   assert.equal(state.announcementSeq, seqAtRecovered, "silent resume must not re-announce as news");
 });
 
@@ -335,26 +334,7 @@ test("B5: enabling reduced motion mid-replay (live, paused, or hidden) never com
   }
 });
 
-test("SHOULD 3 & 5: hidden desktop-only lanes stand still; reset during replay and duplicate clicks do no harm", () => {
-  // Hidden desktop-only lanes accumulate 0 completions while hidden and keep exact IDs/progress.
-  let hidden = createInitialState({ hideDesktopOnly: true });
-  const hiddenIdsBefore = Object.fromEntries(
-    ACCOUNTS.filter(a => a.desktopOnly).map(a => [a.id, hidden.lanes[a.id].messages.map(m => ({ id: m.id, progress: m.progress }))])
-  );
-  for (let i = 0; i < 30; i++) hidden = tick(hidden, 100);
-  for (const a of ACCOUNTS.filter(x => x.desktopOnly)) {
-    assert.equal(hidden.lanes[a.id].completedCount, 0, `hidden lane ${a.id} must not complete`);
-    assert.deepEqual(
-      hidden.lanes[a.id].messages.map(m => ({ id: m.id, progress: m.progress })),
-      hiddenIdsBefore[a.id],
-      `hidden lane ${a.id} must preserve IDs and progress`
-    );
-  }
-  assert.ok(hidden.lanes[1043].completedCount > 0, "visible phone lanes keep completing");
-  hidden = setHideDesktopOnly(hidden, false);
-  for (let i = 0; i < 30; i++) hidden = tick(hidden, 100);
-  assert.ok(hidden.lanes[1041].completedCount > 0, "unhidden lane resumes completing");
-
+test("SHOULD 5: reset during replay and duplicate clicks do no harm", () => {
   // Duplicate clicks and reset during replay.
   let state = createInitialState();
   assert.equal(reset(state), state, "reset in running is a no-op");

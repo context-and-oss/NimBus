@@ -17,7 +17,7 @@
     <meta property="og:image" content="https://context-and-oss.github.io/NimBus/social-card.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console." />
+    <meta property="og:image:alt" content="NimBus: See what gets stuck between your systems. Fix it. Four business systems around NimBus; one parcel on its way to finance is stuck." />
     <meta name="twitter:card" content="summary_large_image" />
     <script src="js/theme-init.js"></script>
     <link rel="stylesheet" href="css/tokens.css" />
@@ -39,16 +39,14 @@
         </a>
 
         <ul class="nav-links">
-          <li><a href="./#use-cases">Use cases</a></li>
-          <li><a href="platform.html">How it works</a></li>
-          <li><a href="features.html" aria-current="page">Features</a></li>
-          <li><a href="./#agents">Agents</a></li>
-          <li><a href="docs/">Docs</a></li>
+          <li><a href="./#webapp">The product</a></li>
+          <li><a href="./#use-cases">What it solves</a></li>
+          <li><a href="./#agents">AI agents</a></li>
+          <li><a href="./#developers" aria-current="true">For developers</a></li>
         </ul>
 
         <div class="nav-tools">
-          <a class="nav-gh" href="https://github.com/context-and-oss/NimBus">GitHub <span aria-hidden="true">↗</span></a>
-          <a class="nav-cta" href="getting-started.html">Try locally</a>
+          <a class="nav-cta" href="https://contextand.com/about-us/get-in-touch">Talk to us</a>
           <button type="button" class="theme-toggle" id="themeToggle" aria-label="Switch to light theme" hidden>
             <svg id="themeIcon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.5" />
@@ -59,11 +57,10 @@
           <details class="nav-menu">
             <summary>Menu</summary>
             <ul class="nav-menu-list">
-              <li><a href="./#use-cases">Use cases</a></li>
-              <li><a href="platform.html">How it works</a></li>
-              <li><a href="features.html" aria-current="page">Features</a></li>
-              <li><a href="./#agents">Agents</a></li>
-              <li><a href="docs/">Docs</a></li>
+              <li><a href="./#webapp">The product</a></li>
+              <li><a href="./#use-cases">What it solves</a></li>
+              <li><a href="./#agents">AI agents</a></li>
+              <li><a href="./#developers" aria-current="true">For developers</a></li>
             </ul>
           </details>
         </div>
@@ -242,7 +239,8 @@
               <h3>Deferred replay</h3>
               <p>
                 Once a session is unblocked, its deferred messages are
-                re-published in FIFO order, so the backlog drains itself.
+                re-published in FIFO order. A worker adds the
+                deferred-message replay host for this; a Functions app adds a trigger.
               </p>
               <div class="pkgs">
                 <span class="pkg">Akaule.NimBus.ServiceBus</span>
@@ -578,7 +576,7 @@
               <p>
                 A schema registry and REST agent API let AI agents discover event
                 types and participate on the bus as first-class endpoints. An
-                operator MCP endpoint lets agents monitor endpoints, investigate
+                operator MCP endpoint, off by default, lets agents monitor endpoints, investigate
                 failures, and recover single failed messages under the WebApp's
                 permissions and audit.
               </p>

@@ -55,6 +55,9 @@ html {
     --accent-hover: light-dark(#9e3f13, #f28652);
     --accent-ink: light-dark(#ffffff, #12100c);
     --accent-text: light-dark(#a14013, #f39567);
+    --cta: light-dark(#ff661f, #ff783a);
+    --cta-hover: light-dark(#ff823f, #ff9058);
+    --cta-ink: #19160e;
     --focus-ring: light-dark(#d45f25, #f28652);
 
     /* Status hues inspired by the WebApp: Moving, Deferred (waiting), Failed, Completed */

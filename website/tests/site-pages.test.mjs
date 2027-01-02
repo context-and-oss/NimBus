@@ -6,18 +6,23 @@ import { chromium } from "playwright";
 
 const site = new URL("../../site/", import.meta.url);
 const EXPECTED_OG_ALT =
-  "NimBus — One message fails. The rest can keep moving. Track messages and recover failed work in order from one web console.";
+  "NimBus: See what gets stuck between your systems. Fix it. Four business systems around NimBus; one parcel on its way to finance is stuck.";
 
-// All five legacy-nav subpages share the Control Room tokens, nav chrome, footer, and theme switch.
-const legacyNavPages = {
-  "platform.html": "How it works",
-  "features.html": "Features",
-  "getting-started.html": "Try locally",
-  "crmerp-topology.html": null,
-  "demo/index.html": null,
-};
+// Five subpages that share one footer.
+const subpages = ["platform.html", "features.html", "getting-started.html", "crmerp-topology.html", "demo/index.html"];
 
-const allSixSubpages = [...Object.keys(legacyNavPages), "reference-implementation.html"];
+const allSixSubpages = [...subpages, "reference-implementation.html"];
+
+// Every public page shows the same menu. All but the front page are for developers and mark that entry.
+const allPages = [...allSixSubpages, "incident-story.html", "index.html"];
+const MENU = [
+  ["The product", "./#webapp"],
+  ["What it solves", "./#use-cases"],
+  ["AI agents", "./#agents"],
+  ["For developers", "./#developers"],
+];
+const currentEntries = path => (path === "index.html" ? [] : ["For developers"]);
+const menuEntries = () => MENU.map(([label, href]) => `${label} -> ${new URL(href, site).href}`);
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -185,11 +190,10 @@ async function checkTextAndSvgContrast(page, label, { checkSvg = false, checkDem
   assert.deepEqual(result.bad, [], `${label}: WCAG AA contrast failures: ${JSON.stringify(result.bad)}`);
 }
 
-test("every legacy-nav landing page shares platform.html navigation entries, logo, current-page mark, and social metadata", async t => {
+test("all eight pages show the same menu, logo, current-page mark, and social metadata", async t => {
   const expected = await navigation(await open(t, "platform.html", { viewport: { width: 1280, height: 900 } }));
-  assert.ok(expected.some(link => link.startsWith("Use cases -> ")), "Use cases link was not found");
-  assert.ok(expected.some(link => link.startsWith("Agents -> ")), "Agents link was not found");
-  for (const [path, current] of Object.entries(legacyNavPages)) {
+  assert.deepEqual(expected.slice(1, 1 + MENU.length), menuEntries());
+  for (const path of allPages) {
     const page = await open(t, path, { viewport: { width: 1280, height: 900 } });
     assert.deepEqual(await navigation(page), expected, path);
     const nav = page.getByRole("navigation", { name: "Main navigation" });
@@ -197,8 +201,9 @@ test("every legacy-nav landing page shares platform.html navigation entries, log
     const box = await logo.boundingBox();
     assert.ok(box && box.width > 0 && box.height > 0, `${path} shows the drawn cloud logo`);
     assert.equal(await logo.locator(".brand-mark-dot").count(), 1, `${path} logo has the coral dot`);
-    const currentVisible = await nav.locator('[aria-current="page"]:visible').allTextContents();
-    assert.deepEqual(currentVisible, current ? [current] : [], path);
+    const currentVisible = await nav.locator("[aria-current]:visible").allTextContents();
+    assert.deepEqual(currentVisible, currentEntries(path), path);
+    if (path === "reference-implementation.html") continue; // has no sharing tags
     const ogAlt = await page.locator('meta[property="og:image:alt"]').getAttribute("content");
     assert.equal(ogAlt, EXPECTED_OG_ALT, `${path} og:image:alt matches social-card.png`);
   }
@@ -211,15 +216,13 @@ for (const path of allSixSubpages) {
       for (const width of [320, 390, 768, 1280, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path} (${colorScheme}) overflow at ${width}px`);
-        if (path in legacyNavPages) {
-          assert.ok(await page.getByRole("navigation").getByRole("link", { name: "Try locally" }).isVisible(), `${path} Try locally visible at ${width}px`);
-        }
+        assert.ok(await page.getByRole("navigation").getByRole("link", { name: "Talk to us" }).isVisible(), `${path} Talk to us visible at ${width}px`);
       }
     }
   });
 }
 
-for (const path of Object.keys(legacyNavPages)) {
+for (const path of allPages) {
   test(`${path} fits 320, 360 and 390px with wide fonts in light and dark`, async t => {
     for (const colorScheme of ["dark", "light"]) {
       const page = await open(t, path, { colorScheme, viewport: { width: 390, height: 844 } });
@@ -243,7 +246,7 @@ for (const path of Object.keys(legacyNavPages)) {
           };
         });
         assert.ok(check.sw <= check.iw, `${path} (${colorScheme}, wide font) overflow at ${width}px (${check.sw} > ${check.iw})`);
-        assert.ok(await page.getByRole("navigation").getByRole("link", { name: "Try locally" }).isVisible(), `${path} (${colorScheme}, wide font) Try locally visible at ${width}px`);
+        assert.ok(await page.getByRole("navigation").getByRole("link", { name: "Talk to us" }).isVisible(), `${path} (${colorScheme}, wide font) Talk to us visible at ${width}px`);
         for (const tt of check.touchTargets) {
           assert.ok(tt.h >= 24, `${path} (${colorScheme}, wide font) @${width}px nav target '${tt.text}' height ${tt.h}px < 24px`);
         }
@@ -268,7 +271,7 @@ function themedNavLook(page) {
   });
 }
 
-test("Control Room navigation and footer are styled identically across all five legacy-nav subpages", async t => {
+test("the menu is styled identically on every page, and the footer on the five subpages that share it", async t => {
   const looks = async (path, colorScheme) => {
     const page = await open(t, path, { colorScheme });
     const result = {};
@@ -287,19 +290,11 @@ test("Control Room navigation and footer are styled identically across all five 
     assert.equal(expected.footer.text, "NimBus · Open-source .NET integration on Azure Service Bus");
     assert.ok(expected.footer.links.some(l => l.startsWith("Deploy to Azure -> ")));
     assert.ok(expected.footer.links.some(l => l.startsWith("MIT License -> ")));
-    for (const path of ["features.html", "crmerp-topology.html", "demo/index.html"]) {
+    for (const path of ["features.html", "getting-started.html", "crmerp-topology.html", "demo/index.html"]) {
       assert.deepEqual(await looks(path, colorScheme), expected, `${path} (${colorScheme})`);
     }
-    // getting-started.html marks Try locally (.nav-cta) as aria-current="page": every nav property matches
-    // except .nav-cta backgroundColor, which uses its selected current-page surface colour.
-    const gs = await looks("getting-started.html", colorScheme);
-    assert.deepEqual(gs.footer, expected.footer, `getting-started.html footer (${colorScheme})`);
-    for (const widthKey of ["320px", "1440px"]) {
-      const stripCtaBg = list => list.filter(item => !item.startsWith(".nav-cta backgroundColor:"));
-      assert.deepEqual(stripCtaBg(gs.result[widthKey]), stripCtaBg(expected.result[widthKey]), `getting-started.html nav look at ${widthKey} (${colorScheme})`);
-      const gsBg = gs.result[widthKey].find(item => item.startsWith(".nav-cta backgroundColor:"));
-      const expBg = expected.result[widthKey].find(item => item.startsWith(".nav-cta backgroundColor:"));
-      assert.notEqual(gsBg, expBg, `getting-started.html chosen Try locally button background differs at ${widthKey} (${colorScheme})`);
+    for (const path of ["reference-implementation.html", "index.html", "incident-story.html"]) {
+      assert.deepEqual((await looks(path, colorScheme)).result, expected.result, `${path} menu (${colorScheme})`);
     }
   }
 });
@@ -332,22 +327,18 @@ for (const path of allSixSubpages) {
 
     const summary = page.locator(".nav-menu summary");
     await summary.click();
-    if (path in legacyNavPages) {
+    {
       const mobileEntries = await page.locator(".nav-menu-list a").evaluateAll(ls =>
         ls.map(a => `${a.textContent.trim()} -> ${a.href.replace(/index\.html(?=#|$)/, "")}`)
       );
-      const expectedUseCases = `Use cases -> ${new URL("#use-cases", site).href}`;
-      const expectedAgents = `Agents -> ${new URL("#agents", site).href}`;
-      assert.ok(mobileEntries.includes(expectedUseCases), `${path}: mobile menu Use cases destination (${mobileEntries.join(", ")})`);
-      assert.ok(mobileEntries.includes(expectedAgents), `${path}: mobile menu Agents destination (${mobileEntries.join(", ")})`);
-      const expectedMobileCurrent = path === "platform.html" || path === "features.html" ? [legacyNavPages[path]] : [];
-      const mobileCurrent = await page.locator('.nav-menu-list a[aria-current="page"]').evaluateAll(ls =>
+      assert.deepEqual(mobileEntries, menuEntries(), `${path}: mobile menu entries`);
+      const mobileCurrent = await page.locator(".nav-menu-list a[aria-current]").evaluateAll(ls =>
         ls.map(a => ({ text: a.textContent.trim(), underline: getComputedStyle(a).textDecorationLine }))
       );
       assert.deepEqual(
         mobileCurrent.map(m => m.text),
-        expectedMobileCurrent,
-        `${path}: mobile menu aria-current="page" must match page's own label`
+        currentEntries(path),
+        `${path}: mobile menu marks the current entry`
       );
       for (const m of mobileCurrent) {
         assert.match(m.underline, /underline/, `${path}: mobile menu current link '${m.text}' keeps visible underline`);

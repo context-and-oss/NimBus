@@ -1,4 +1,5 @@
-// Playwright & pure-Node tests for the four middle sections of site/index.html.
+// Playwright & pure-Node tests for the product screens on site/index.html and for the
+// architecture, comparison and code sections on site/platform.html.
 // From website/ after npm ci and npx playwright install chromium.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -22,19 +23,7 @@ const MIME_TYPES = {
   ".ico": "image/x-icon",
 };
 
-const EXPECTED_SHOTS = [
-  "event-details-failed",
-  "event-details-blocked",
-  "event-details-recovered",
-  "failed-group-by-error",
-  "monitor",
-];
-
-const PHONE_VISIBLE_SHOTS = [
-  "event-details-failed",
-  "failed-group-by-error",
-  "monitor",
-];
+const EXPECTED_SHOTS = ["monitor"];
 
 const EXPECTED_CODE_SOURCES = [
   "samples/CrmErpDemo/CrmErpDemo.Contracts/Events/ErpCustomerCreated.cs",
@@ -43,9 +32,8 @@ const EXPECTED_CODE_SOURCES = [
 ];
 
 const EXPECTED_HEADINGS = [
-  { id: "webapp", text: "See what failed, what waits and why." },
+  { id: "architecture", text: "Your adapters use Service Bus. NimBus keeps the record." },
   { id: "service-bus", text: "Service Bus delivers. NimBus helps you recover." },
-  { id: "how-it-works", text: "Your adapters use Service Bus. NimBus keeps the record." },
   { id: "code", text: "You write the event and the handler." },
 ];
 
@@ -218,7 +206,7 @@ after(async () => {
 });
 
 async function openPage(t, options = {}) {
-  const { initScript = null, ...contextOptions } = options;
+  const { initScript = null, path: pagePath = "", ...contextOptions } = options;
   const page = await browser.newPage(contextOptions);
   t.after(() => page.close());
   if (initScript) await page.addInitScript(initScript);
@@ -249,7 +237,7 @@ async function openPage(t, options = {}) {
     }
   });
 
-  await page.goto(`${origin}${BASE_PREFIX}/`, { waitUntil: "networkidle" });
+  await page.goto(`${origin}${BASE_PREFIX}/${pagePath}`, { waitUntil: "networkidle" });
   page.setDefaultTimeout(3000);
   return {
     page,
@@ -289,7 +277,7 @@ test("middle CSS/JS stay within size budgets and pages.yml triggers PR checks on
 });
 
 test("code excerpts stay <= 15 lines, match uncommented compiled repo files, reject all four stale mutations, and never clip at 1440 or 1024px", async t => {
-  const { page } = await openPage(t, { viewport: { width: 1440, height: 900 } });
+  const { page } = await openPage(t, { path: "platform.html", viewport: { width: 1440, height: 900 } });
   const panels = await page.evaluate(() =>
     [...document.querySelectorAll("#code .code-panel")].map(panel => {
       const pre = panel.querySelector("pre[data-source]");
@@ -410,13 +398,13 @@ test("code excerpts stay <= 15 lines, match uncommented compiled repo files, rej
   }
 });
 
-test("four middle sections have exact approved texts, fair table, accurate CRM API + ErpEndpoint outcome SVG, and no banned words", async t => {
-  const { page, externalRequests, failedAssets } = await openPage(t, { viewport: { width: 1440, height: 900 } });
+test("the technical sections on the platform page have exact approved texts, fair table, accurate CRM API + ErpEndpoint outcome SVG, and no banned words", async t => {
+  const { page, externalRequests, failedAssets } = await openPage(t, { path: "platform.html", viewport: { width: 1440, height: 900 } });
   assert.deepEqual(externalRequests, []);
   assert.deepEqual(failedAssets, []);
 
   const info = await page.evaluate(() => {
-    const sections = [...document.querySelectorAll("main > section")].slice(1, 5);
+    const sections = [...document.querySelectorAll("#architecture, #service-bus, #code")];
     const headings = sections.map(s => ({
       id: s.id,
       text: s.querySelector("h2")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
@@ -432,14 +420,14 @@ test("four middle sections have exact approved texts, fair table, accurate CRM A
     const subHeadings = [...document.querySelectorAll("#service-bus h3")].map(h => h.textContent.trim());
     const retentionLink = document.querySelector('#service-bus a[href*="storage-providers"]');
 
-    const svg = document.querySelector("#how-it-works svg.arch-svg");
+    const svg = document.querySelector("#architecture svg.arch-svg");
     const svgText = svg ? svg.textContent.replace(/\s+/g, " ").trim() : "";
     const svgDesc = svg?.querySelector("desc")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
     const outcomeToEndpointD = svg?.querySelector('[data-route="erp-adapter-to-erp-endpoint-outcome"]')?.getAttribute("d") ?? "";
     const outcomeToEndpointArrowD = svg?.querySelector('[data-arrow="outcome-to-endpoint"]')?.getAttribute("d") ?? "";
     const outcomeToResolverD = svg?.querySelector('[data-route="erp-endpoint-to-resolver-topic"]')?.getAttribute("d") ?? "";
     const outcomeToResolverArrowD = svg?.querySelector('[data-arrow="outcome-to-resolver"]')?.getAttribute("d") ?? "";
-    const archItems = [...document.querySelectorAll("#how-it-works .arch-list li")].map(li => ({
+    const archItems = [...document.querySelectorAll("#architecture .arch-list li")].map(li => ({
       title: li.querySelector("h3")?.textContent?.trim() ?? "",
       sentence: li.querySelector("p")?.textContent?.replace(/\s+/g, " ").trim() ?? "",
       linkHref: li.querySelector("a")?.getAttribute("href") ?? "",
@@ -522,219 +510,99 @@ test("four middle sections have exact approved texts, fair table, accurate CRM A
   }
 });
 
-test("WebApp screenshots follow themes, show full-pixel keyboard-scrollable lightbox that locks scroll and closes on resize/theme, and use desktop grouping cut on phone", async t => {
+test("the product screen follows themes and opens full size in a keyboard-friendly lightbox that closes on resize and theme change", async t => {
   await Promise.all([
     (async () => {
       const { page } = await openPage(t, { viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
+      await page.locator("#webapp .shot-card").last().scrollIntoViewIfNeeded();
+      const loaded = theme => page.waitForFunction(
+        mode => [...document.querySelectorAll("#webapp img")].every(img => img.currentSrc.endsWith(`-desktop-${mode}.webp`) && img.complete && img.naturalWidth > 0), theme);
+      await loaded("dark");
+      const shots = await page.evaluate(() => [...document.querySelectorAll("#webapp .shot-card")].map(card => {
+        const img = card.querySelector("img");
+        return { id: card.dataset.shot, loading: img.loading, alt: img.alt, width: Number(img.getAttribute("width")), caption: card.querySelector("figcaption p").textContent.trim(), box: card.getBoundingClientRect().toJSON() };
+      }));
+      assert.deepEqual(shots.map(s => s.id), EXPECTED_SHOTS);
+      for (const s of shots) assert.ok(s.loading === "lazy" && s.width > 0 && s.alt.length > 20 && s.caption.length > 20, JSON.stringify(s));
+      assert.ok(shots[0].box.width >= 780, "the wall screen is the large part of its section");
 
-      await page.locator("#webapp").scrollIntoViewIfNeeded();
-      await page.waitForFunction(() => [...document.querySelectorAll("#webapp img")].every(img => img.complete && img.naturalWidth > 0));
-
-      const desktopSnap = await page.evaluate(() => {
-        const shots = [...document.querySelectorAll("#webapp .shot-card")].map(card => {
-          const img = card.querySelector("img");
-          const rect = card.getBoundingClientRect();
-          return {
-            id: card.getAttribute("data-shot"),
-            src: img.currentSrc,
-            loading: img.getAttribute("loading"),
-            width: img.getAttribute("width"),
-            height: img.getAttribute("height"),
-            alt: img.getAttribute("alt"),
-            objectFit: getComputedStyle(img).objectFit,
-            boxWidth: Math.round(rect.width),
-            boxTop: Math.round(rect.top),
-          };
-        });
-        const heroBottom = Math.round(document.querySelector("#webapp .shot-hero").getBoundingClientRect().bottom);
-        const gridTop = Math.round(document.querySelector("#webapp .shot-grid").getBoundingClientRect().top);
-        const recoveredCap = document.querySelector('#webapp .shot-card[data-shot="event-details-recovered"] figcaption')?.textContent?.trim();
-        return { shots, heroGap: gridTop - heroBottom, recoveredCap };
-      });
-
-      assert.deepEqual(desktopSnap.shots.map(s => s.id), EXPECTED_SHOTS);
-      assert.ok(desktopSnap.heroGap >= 32, `hero caption needs >= 32px breathing room, got ${desktopSnap.heroGap}px`);
-      assert.equal(desktopSnap.recoveredCap, "After a successful resubmit, the history shows the failure, the resubmit and the completion.");
-      for (const s of desktopSnap.shots) {
-        assert.equal(s.loading, "lazy");
-        assert.ok(Number(s.width) > 0 && Number(s.height) > 0);
-        assert.ok(s.alt && s.alt.length > 20);
-        assert.match(s.src, new RegExp(`${s.id}-desktop-dark\\.webp$`));
-      }
-      assert.ok(desktopSnap.shots[0].boxWidth >= 900);
-      for (const s of desktopSnap.shots.slice(1)) {
-        assert.equal(s.objectFit, "cover");
-      }
-      assert.ok(Math.abs(desktopSnap.shots[1].boxTop - desktopSnap.shots[2].boxTop) <= 4, "shots 2 & 3 should share a row");
-      assert.ok(Math.abs(desktopSnap.shots[3].boxTop - desktopSnap.shots[4].boxTop) <= 4, "shots 4 & 5 should share a row");
-
-      // Switch to light theme via #themeToggle.
       await page.locator("#themeToggle").click();
-      await page.waitForFunction(() =>
-        [...document.querySelectorAll("#webapp img")].every(img => /-desktop-light\.webp$/.test(img.currentSrc) && img.complete && img.naturalWidth > 0)
-      );
+      await loaded("light");
 
-      // Keyboard lightbox opens full intrinsic pixel size at top-left, locks body scroll, Escape restores focus.
-      const firstTrigger = page.locator("#webapp .shot-trigger").first();
-      await firstTrigger.focus();
+      // Keyboard: full pixel size from the top-left corner, page scroll locked, Escape returns focus.
+      await page.locator("#webapp .shot-trigger").first().focus();
       await page.keyboard.press("Enter");
       const dialog = page.locator("dialog.shot-dialog");
-      assert.equal(await dialog.evaluate(el => el.open), true);
-      await page.waitForFunction(() => {
-        const img = document.getElementById("shotDialogImg");
-        return Boolean(img && img.complete && img.naturalWidth >= 2000);
-      });
-      const dialogImgSrc = await dialog.locator("img").getAttribute("src");
-      assert.match(dialogImgSrc ?? "", /event-details-failed-desktop-light\.webp$/);
-
-      const dlgCheck = await page.evaluate(() => {
+      const isOpen = () => dialog.evaluate(el => el.open);
+      const focusedShot = () => page.evaluate(() => document.activeElement?.closest(".shot-card")?.getAttribute("data-shot"));
+      assert.equal(await isOpen(), true);
+      await page.waitForFunction(() => { const img = document.getElementById("shotDialogImg"); return img?.complete && img.naturalWidth >= 2000; });
+      assert.match((await dialog.locator("img").getAttribute("src")) ?? "", /monitor-desktop-light\.webp$/);
+      const look = await page.evaluate(() => {
         const body = document.getElementById("shotDialogBody");
         const img = document.getElementById("shotDialogImg");
         return {
-          tabIndex: body.getAttribute("tabindex"),
-          scrollTop: body.scrollTop,
-          scrollLeft: body.scrollLeft,
-          renderedWidth: Math.round(img.getBoundingClientRect().width),
-          naturalWidth: img.naturalWidth,
-          scrollWidth: body.scrollWidth,
-          clientWidth: body.clientWidth,
+          tabIndex: body.getAttribute("tabindex"), scroll: [body.scrollTop, body.scrollLeft],
+          full: img.getBoundingClientRect().width >= img.naturalWidth - 2, scrolls: body.scrollWidth > body.clientWidth,
           rootOverflow: getComputedStyle(document.documentElement).overflow,
-          closeVisible: document.getElementById("shotDialogClose").getBoundingClientRect().height >= 44,
+          closeTall: document.getElementById("shotDialogClose").getBoundingClientRect().height >= 44,
         };
       });
-      assert.equal(dlgCheck.tabIndex, "0", "scrollable lightbox region must be keyboard-focusable");
-      assert.equal(dlgCheck.scrollTop, 0);
-      assert.equal(dlgCheck.scrollLeft, 0);
-      assert.ok(dlgCheck.renderedWidth >= dlgCheck.naturalWidth - 2, `lightbox must show full pixel width (${dlgCheck.renderedWidth} vs ${dlgCheck.naturalWidth})`);
-      assert.ok(dlgCheck.scrollWidth > dlgCheck.clientWidth, "full-size 2720px image should scroll inside dialog");
-      assert.equal(dlgCheck.rootOverflow, "hidden", "background page scroll must lock while dialog is open");
-      assert.equal(dlgCheck.closeVisible, true);
-
+      assert.deepEqual(look, { tabIndex: "0", scroll: [0, 0], full: true, scrolls: true, rootOverflow: "hidden", closeTall: true });
       await page.keyboard.press("Escape");
-      assert.equal(await dialog.evaluate(el => el.open), false);
-      assert.equal(await page.evaluate(() => document.activeElement?.closest(".shot-card")?.getAttribute("data-shot")), "event-details-failed");
+      assert.equal(await isOpen(), false);
+      assert.equal(await focusedShot(), "monitor");
 
-      // Click opens second shot; Close button dismisses dialog and restores focus to second trigger.
-      const blockedTrigger = page.locator('#webapp .shot-card[data-shot="event-details-blocked"] .shot-trigger');
-      await blockedTrigger.click();
-      assert.equal(await dialog.evaluate(el => el.open), true);
+      const shot = page.locator("#webapp .shot-trigger");
+      await shot.click();
       await dialog.locator(".shot-dialog-close").click();
-      assert.equal(await dialog.evaluate(el => el.open), false);
-      assert.equal(
-        await page.evaluate(() => document.activeElement?.closest(".shot-card")?.getAttribute("data-shot")),
-        "event-details-blocked"
-      );
+      assert.equal(await isOpen(), false);
+      assert.equal(await focusedShot(), "monitor");
 
-      // Theme change closes open dialog and keeps focus on a visible element.
-      await blockedTrigger.click();
-      assert.equal(await dialog.evaluate(el => el.open), true);
+      await shot.click();
       await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
       await nextFrame(page);
-      assert.equal(await dialog.evaluate(el => el.open), false, "theme change must close open dialog");
-
-      // Resize to phone while viewing a desktop-only card closes dialog and moves focus to a visible trigger.
-      await blockedTrigger.click();
-      assert.equal(await dialog.evaluate(el => el.open), true);
+      assert.equal(await isOpen(), false, "theme change must close the open dialog");
+      await shot.click();
       await page.setViewportSize({ width: 390, height: 844 });
       await nextFrame(page);
-      assert.equal(await dialog.evaluate(el => el.open), false, "width change must close open dialog");
-      const focusedVisible = await page.evaluate(() => {
-        const el = document.activeElement;
-        return Boolean(el && el.closest("#webapp") && getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0);
-      });
-      assert.equal(focusedVisible, true, "closing dialog after hiding its trigger must focus a visible element");
+      assert.equal(await isOpen(), false, "width change must close the open dialog");
+      assert.equal(await focusedShot(), "monitor");
     })(),
 
     (async () => {
-      // Phone first-view byte budget (< 500 KB), 3 compact cuts, and desktop grouping shot on phone.
       const { page, getTransferBytes } = await openPage(t, { viewport: { width: 390, height: 844 }, colorScheme: "light" });
       const initialBytes = getTransferBytes();
       assert.ok(initialBytes < 500 * 1024, `phone first-view transfer must stay < 500 KB, got ${Math.round(initialBytes / 1024)} KB`);
-
-      for (const shot of PHONE_VISIBLE_SHOTS) {
-        await page.locator(`#webapp .shot-card[data-shot="${shot}"] img`).scrollIntoViewIfNeeded();
-      }
-      await page.waitForFunction(() =>
-        [...document.querySelectorAll('#webapp .shot-card:not(.shot-mobile-only-hide) img')].every(img => img.complete && img.naturalWidth > 0)
-      );
-
-      const phoneInfo = await page.evaluate(() => {
-        const visibleCards = [...document.querySelectorAll("#webapp .shot-card")]
-          .filter(c => getComputedStyle(c).display !== "none")
-          .map(c => {
-            const img = c.querySelector("img");
-            const pic = c.querySelector("picture");
-            const picRect = pic.getBoundingClientRect();
-            const imgRect = img.getBoundingClientRect();
-            const zoomRect = c.querySelector(".shot-zoom").getBoundingClientRect();
-            return {
-              id: c.getAttribute("data-shot"),
-              src: img.currentSrc,
-              alt: img.alt,
-              picOverflow: getComputedStyle(pic).overflow,
-              picRect: { left: picRect.left, top: picRect.top, right: picRect.right, bottom: picRect.bottom, width: picRect.width, height: picRect.height },
-              imgRect: { left: imgRect.left, top: imgRect.top, right: imgRect.right, bottom: imgRect.bottom, width: imgRect.width, height: imgRect.height },
-              triggerHeight: Math.round(c.querySelector(".shot-trigger").getBoundingClientRect().height),
-              zoomBelowPicture: zoomRect.top >= picRect.bottom - 1,
-            };
-          });
-        const notesEl = document.querySelector("#webapp .shot-mobile-notes");
-        const notesVisible = getComputedStyle(notesEl).display !== "none";
-        const notesText = notesEl?.innerText ?? "";
-        const sectionHeight = Math.round(document.querySelector("#webapp").getBoundingClientRect().height);
-        return { visibleCards, notesVisible, notesText, sectionHeight };
-      });
-
-      assert.deepEqual(phoneInfo.visibleCards.map(c => c.id), PHONE_VISIBLE_SHOTS);
-      for (const c of phoneInfo.visibleCards) {
-        assert.ok(c.triggerHeight <= 422, `${c.id} phone cut must be <= 420px tall, got ${c.triggerHeight}px`);
-      }
-      assert.match(phoneInfo.visibleCards[0].src, /event-details-failed-mobile-light\.webp$/);
-      assert.match(phoneInfo.visibleCards[1].src, /failed-group-by-error-desktop-light\.webp$/, "phone grouping card must show desktop Group by error image");
-      assert.match(phoneInfo.visibleCards[1].alt, /Group by error/i);
-      const grp = phoneInfo.visibleCards[1];
-      assert.equal(grp.picOverflow, "hidden", "phone grouping frame must clip overflow");
-      assert.ok(grp.imgRect.width >= grp.picRect.width * 1.7, `phone grouping img must be >= 1.7x wider than frame (${Math.round(grp.imgRect.width)} vs ${Math.round(grp.picRect.width)})`);
-      // Verify the Group by error table area (left 2%..50%, vertical 70%..94% of the desktop image) sits inside the visible frame.
-      const tableLeft = grp.imgRect.left + grp.imgRect.width * 0.02;
-      const tableRight = grp.imgRect.left + grp.imgRect.width * 0.5;
-      const tableTop = grp.imgRect.top + grp.imgRect.height * 0.7;
-      const tableBottom = grp.imgRect.top + grp.imgRect.height * 0.94;
-      assert.ok(tableLeft >= grp.picRect.left - 2 && tableRight <= grp.picRect.right + 4, "left table columns must sit inside frame horizontally");
-      assert.ok(tableTop >= grp.picRect.top - 2 && tableBottom <= grp.picRect.bottom + 2, "error group rows must sit inside frame vertically");
-      assert.equal(grp.zoomBelowPicture, true, "phone grouping Enlarge badge must sit outside the picture so it covers nothing");
-      assert.match(phoneInfo.visibleCards[2].src, /monitor-mobile-light\.webp$/);
-      assert.equal(phoneInfo.notesVisible, true, "blocked/recovered notes must show under hero on phone");
-      assert.match(phoneInfo.notesText, /Later messages of the same session wait behind it/);
-      assert.match(phoneInfo.notesText, /shows the failure, the resubmit and the completion/);
-      assert.ok(phoneInfo.sectionHeight < 2200, `#webapp on phone must stay compact (< 2200px), got ${phoneInfo.sectionHeight}px`);
+      for (const id of EXPECTED_SHOTS) await page.locator(`#webapp .shot-card[data-shot="${id}"] img`).scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => [...document.querySelectorAll("#webapp img")].every(img => img.complete && img.naturalWidth > 0));
+      const phone = await page.evaluate(() => [...document.querySelectorAll("#webapp .shot-card")].map(card => {
+        const img = card.querySelector("img");
+        const trigger = card.querySelector(".shot-trigger").getBoundingClientRect();
+        return { src: img.currentSrc.split("/").pop(), height: Math.round(trigger.height) };
+      }));
+      assert.deepEqual(phone.map(s => s.src), ["monitor-mobile-light.webp"]);
+      assert.ok(phone.every(s => s.height <= 422), JSON.stringify(phone));
     })(),
 
     (async () => {
-      // Zero-JS readability: all 5 fallback links point to real existing .webp files under site/.
       const { page } = await openPage(t, { viewport: { width: 1280, height: 900 }, javaScriptEnabled: false, colorScheme: "light" });
-      const links = await page.evaluate(() =>
-        [...document.querySelectorAll("#webapp .shot-trigger")].map(a => a.getAttribute("href") ?? "")
-      );
-      assert.equal(links.length, 5);
+      const links = await page.evaluate(() => [...document.querySelectorAll("#webapp .shot-trigger")].map(a => a.getAttribute("href") ?? ""));
+      assert.equal(links.length, EXPECTED_SHOTS.length);
       for (const href of links) {
         assert.match(href, /^images\/webapp\/.+\.webp$/);
         assert.ok(await exists(path.join(siteDir, href)), `zero-JS fallback target missing: ${href}`);
       }
-      // Unused phone sources removed from desktop-only blocked/recovered cards.
-      const unusedMobile = await page.evaluate(() =>
-        document.querySelectorAll('.shot-mobile-only-hide source[data-bp="mobile"]').length
-      );
-      assert.equal(unusedMobile, 0, "hidden-on-phone cards must not carry unreachable mobile <source> variants");
     })(),
   ]);
 });
 
-test("widths 320 to 1440 (default + wide font), full-width phone table + labels, SVG hidden <= 1000px, WCAG AA contrast including SVG, and CLS < 0.02", async t => {
+for (const pagePath of ["", "platform.html"]) test(`${pagePath || "index.html"}: widths 320 to 1440 (default + wide font), full-width phone table + labels, SVG hidden <= 1000px, WCAG AA contrast including SVG, and CLS < 0.02`, async t => {
   const widths = [320, 360, 390, 640, 768, 960, 1024, 1280, 1440];
 
   const checkLayoutAtWidths = async (label, wideFont) => {
     const { page } = await openPage(t, {
+      path: pagePath,
       viewport: { width: 1440, height: 900 },
       colorScheme: wideFont ? "light" : "dark",
     });
@@ -754,7 +622,7 @@ test("widths 320 to 1440 (default + wide font), full-width phone table + labels,
         const vw = window.innerWidth;
         const outside = [];
         const tooSmall = [];
-        const sections = [...document.querySelectorAll("#webapp, #service-bus, #how-it-works, #code")];
+        const sections = [...document.querySelectorAll("main > section")];
         for (const sec of sections) {
           for (const el of sec.querySelectorAll("*")) {
             if (el.closest("pre, .scroll-x") && !el.matches("pre, .scroll-x")) continue;
@@ -770,17 +638,17 @@ test("widths 320 to 1440 (default + wide font), full-width phone table + labels,
             const hasDirectText = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim().length > 0);
             if (hasDirectText) {
               const fs = parseFloat(s.fontSize);
-              if (fs < 12) {
+              if (fs < (sec.id === "recovery" ? 11 : 12)) { // the example uses smaller labels on phones
                 tooSmall.push({ id: sec.id, tag: el.tagName.toLowerCase(), cls: String(el.className || ""), fs: Number(fs.toFixed(2)) });
               }
             }
           }
         }
         const archSvgVisible = (() => {
-          const svg = document.querySelector("#how-it-works svg.arch-svg");
+          const svg = document.querySelector("#architecture svg.arch-svg");
           return svg ? getComputedStyle(svg).display !== "none" && svg.getBoundingClientRect().width > 0 : false;
         })();
-        const containerW = document.querySelector("#service-bus .container").getBoundingClientRect().width;
+        const containerW = document.querySelector("#service-bus .container")?.getBoundingClientRect().width;
         const tds = [...document.querySelectorAll("#service-bus table td")];
         const minTdRatio = Math.min(...tds.map(td => td.getBoundingClientRect().width / containerW));
         const mobileLabels = tds.slice(0, 2).map(td => getComputedStyle(td, "::before").content);
@@ -798,6 +666,7 @@ test("widths 320 to 1440 (default + wide font), full-width phone table + labels,
       assert.ok(res.scrollWidth <= res.innerWidth, `${label} @${width}px overflowed (${res.scrollWidth} > ${res.innerWidth})`);
       assert.deepEqual(res.outside, [], `${label} @${width}px elements outside viewport: ${JSON.stringify(res.outside)}`);
       assert.deepEqual(res.tooSmall, [], `${label} @${width}px text below 12px: ${JSON.stringify(res.tooSmall)}`);
+      if (!pagePath) continue; // the diagram and the table are on the platform page
       if (width <= 1000) {
         assert.equal(res.archSvgVisible, false, `${label} @${width}px SVG should switch to the list below 1000px`);
       } else {
@@ -811,7 +680,8 @@ test("widths 320 to 1440 (default + wide font), full-width phone table + labels,
   };
 
   const checkContrast = async colorScheme => {
-    const { page } = await openPage(t, { viewport: { width: 1280, height: 900 }, colorScheme });
+    const { page } = await openPage(t, {
+      path: pagePath, viewport: { width: 1280, height: 900 }, colorScheme });
     const bad = await page.evaluate(() => {
       const parse = str => {
         const m = str?.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)/i);
@@ -841,7 +711,7 @@ test("widths 320 to 1440 (default + wide font), full-width phone table + labels,
 
       const failures = [];
       const seen = new Set();
-      for (const sec of document.querySelectorAll("#webapp, #service-bus, #how-it-works, #code")) {
+      for (const sec of document.querySelectorAll("main > section")) {
         const walker = document.createTreeWalker(sec, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
           if (!node.nodeValue?.trim()) continue;
@@ -866,7 +736,7 @@ test("widths 320 to 1440 (default + wide font), full-width phone table + labels,
       }
 
       // Check SVG <text> fill contrast against the innermost enclosing SVG <rect> fill (or diagram surface).
-      const svg = document.querySelector("#how-it-works svg.arch-svg");
+      const svg = document.querySelector("#architecture svg.arch-svg");
       if (svg) {
         const rects = [...svg.querySelectorAll("rect")].map(r => ({
           box: r.getBoundingClientRect(),
@@ -896,6 +766,7 @@ test("widths 320 to 1440 (default + wide font), full-width phone table + labels,
 
   const checkCls = async () => {
     const { page } = await openPage(t, {
+      path: pagePath,
       viewport: { width: 390, height: 844 },
       colorScheme: "light",
       initScript: () => {
@@ -907,12 +778,12 @@ test("widths 320 to 1440 (default + wide font), full-width phone table + labels,
         }).observe({ type: "layout-shift", buffered: true });
       },
     });
-    for (const id of ["#webapp", "#service-bus", "#how-it-works", "#code"]) {
-      await page.locator(id).scrollIntoViewIfNeeded();
+    for (const section of await page.locator("main > section").all()) {
+      await section.scrollIntoViewIfNeeded();
       await nextFrame(page);
     }
     await page.waitForFunction(() =>
-      [...document.querySelectorAll('#webapp .shot-card:not(.shot-mobile-only-hide) img')].every(img => img.complete && img.naturalWidth > 0)
+      [...document.querySelectorAll("#webapp img")].every(img => img.complete && img.naturalWidth > 0)
     );
     await nextFrame(page);
     const cls = await page.evaluate(() => window.__cls);

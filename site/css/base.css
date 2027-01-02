@@ -178,11 +178,11 @@ a {
 }
 
 .nav-links a:hover,
-.nav-links a[aria-current="page"] {
+.nav-links a[aria-current] {
   color: var(--ink);
 }
 
-.nav-links a[aria-current="page"] {
+.nav-links a[aria-current] {
   text-decoration: underline;
   text-decoration-color: var(--accent);
   text-underline-offset: 6px;
@@ -195,7 +195,6 @@ a {
   flex-shrink: 0;
 }
 
-.nav-mobile-docs,
 .nav-menu {
   display: none;
 }
@@ -258,20 +257,34 @@ a {
   background: var(--surface-2);
 }
 
-.nav-gh {
+/* The one button in the shared menu */
+.nav-cta {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  font-size: 0.88rem;
-  font-weight: 500;
-  color: var(--ink-muted);
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--cta);
+  background: var(--cta);
+  color: var(--cta-ink);
+  font-size: 0.84rem;
+  font-weight: 700;
   text-decoration: none;
-  padding: var(--space-1) 6px;
-  transition: color var(--ease-fast);
+  white-space: nowrap;
+  transition: background var(--ease-fast), border-color var(--ease-fast);
 }
 
-.nav-gh:hover {
-  color: var(--ink);
+.nav-cta:hover {
+  background: var(--cta-hover);
+  border-color: var(--cta-hover);
+}
+
+.nav-menu-list a[aria-current] {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 4px;
+  font-weight: 700;
 }
 
 .theme-toggle {
@@ -627,27 +640,14 @@ a {
     gap: 6px;
   }
 
-  .nav-mobile-docs {
-    display: inline-flex;
-    align-items: center;
-    font-size: 0.84rem;
-    font-weight: 600;
-    color: var(--ink-muted);
-    text-decoration: none;
-    padding: 4px 5px;
-  }
-
-  .nav-mobile-docs:hover {
-    color: var(--ink);
-  }
-
   .nav-menu {
     display: block;
   }
 
-  .nav-gh {
-    font-size: 0.82rem;
-    padding: 4px 4px;
+  .nav-cta {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 0.78rem;
   }
 
   .theme-toggle {
@@ -680,10 +680,11 @@ a {
   }
 }
 
-@media (max-width: 360px) {
+@media (max-width: 440px) {
   .nav-inner {
+    flex-wrap: wrap;
     padding-inline: 12px;
-    gap: 4px;
+    gap: 6px;
   }
 
   .brand {
@@ -692,18 +693,26 @@ a {
   }
 
   .nav-tools {
+    flex-wrap: wrap;
     gap: 4px;
+    margin-left: auto;
   }
 
-  .nav-mobile-docs,
-  .nav-gh {
-    font-size: 0.76rem;
-    padding: 3px;
+  .nav-cta {
+    height: 28px;
+    padding: 0 7px;
+    font-size: 0.74rem;
   }
 
   .nav-menu summary {
+    height: 28px;
     padding: 0 7px;
-    font-size: 0.75rem;
+    font-size: 0.74rem;
+  }
+
+  .theme-toggle {
+    height: 28px;
+    padding: 0 6px;
   }
 }
 
