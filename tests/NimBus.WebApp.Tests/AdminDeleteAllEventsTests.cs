@@ -3,8 +3,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using NimBus.MessageStore;
@@ -110,7 +112,7 @@ public sealed class AdminDeleteAllEventsTests
         Assert.AreEqual(4, result.Succeeded);
         Assert.AreEqual(0, result.Failed);
         Assert.AreEqual(0, result.Errors.Count);
-        Assert.AreEqual("No stored events left.", Step(result, "Stored events").Detail);
+        Assert.AreEqual("Nothing left to delete.", Step(result, "Stored events").Detail);
         Assert.AreEqual("Nothing to delete.", Step(result, "Message history").Detail);
         Assert.IsNotNull(await store.GetEvent(OtherEndpointId, "evt-3"));
     }
@@ -147,6 +149,46 @@ public sealed class AdminDeleteAllEventsTests
         Assert.IsTrue(Step(result, "Message history").Succeeded);
     }
 
+    // The WebApp's own counts leave archived events out, so a failed purge with only those left
+    // looks like an endpoint with nothing stored unless everything in the container is counted.
+    [TestMethod]
+    public async Task Archived_events_a_failed_Cosmos_purge_left_behind_fail_the_step()
+    {
+        var connection = Environment.GetEnvironmentVariable("NIMBUS_COSMOS_TEST_CONNECTION");
+        if (string.IsNullOrWhiteSpace(connection))
+        {
+            if (Environment.GetEnvironmentVariable("NIMBUS_COSMOS_TEST_REQUIRED") == "1") Assert.Fail("Cosmos test connection required.");
+            Assert.Inconclusive("Cosmos test connection not configured.");
+        }
+
+        using var cosmos = new CosmosClient(connection, new CosmosClientOptions { ConnectionMode = ConnectionMode.Gateway, LimitToEndpoint = true });
+        await cosmos.CreateDatabaseIfNotExistsAsync("MessageDatabase");
+        var endpointId = "delete-all-" + Guid.NewGuid().ToString("N");
+        var store = new CosmosDbClient(cosmos);
+        try
+        {
+            await store.UploadFailedMessage("evt-1", "s1", endpointId, Event(endpointId, "evt-1"));
+            await store.ArchiveFailedEvent("evt-1", "s1", endpointId);
+
+            var failed = await CreateAdminService(FailedPurge.Of(store), new RecordingSubscriptionAdminService(), cosmos).DeleteAllEventsAsync(endpointId);
+
+            var events = Step(failed, "Stored events");
+            Assert.IsFalse(events.Succeeded, events.Detail);
+            StringAssert.Contains(events.Detail, "still holds 1 of the endpoint's events, counting archived ones");
+
+            var deleted = await CreateAdminService(store, new RecordingSubscriptionAdminService(), cosmos).DeleteAllEventsAsync(endpointId);
+            Assert.AreEqual("Deleted.", Step(deleted, "Stored events").Detail);
+
+            var empty = await CreateAdminService(store, new RecordingSubscriptionAdminService(), cosmos).DeleteAllEventsAsync(endpointId);
+            Assert.IsTrue(Step(empty, "Stored events").Succeeded);
+            Assert.AreEqual("Nothing left to delete.", Step(empty, "Stored events").Detail);
+        }
+        finally
+        {
+            using var cleanup = await cosmos.GetContainer("MessageDatabase", endpointId).DeleteContainerStreamAsync();
+        }
+    }
+
     private static OperationStepResult Step(BulkOperationResult result, string name) =>
         result.Steps.Single(step => step.Name == name);
 
@@ -179,7 +221,26 @@ public sealed class AdminDeleteAllEventsTests
             Error is null ? Task.FromResult(false) : Task.FromException<bool>(Error);
     }
 
-    private static AdminService CreateAdminService(InMemoryMessageStore store, ISubscriptionAdminService subscriptions) =>
+    // The real Cosmos DB store, except that deleting the endpoint's events fails.
+    public class FailedPurge : DispatchProxy
+    {
+        private IMessageTrackingStore _inner = null!;
+
+        public static IMessageTrackingStore Of(IMessageTrackingStore inner)
+        {
+            var proxy = Create<IMessageTrackingStore, FailedPurge>();
+            ((FailedPurge)(object)proxy)._inner = inner;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod!.Name == nameof(IMessageTrackingStore.PurgeMessages)
+                ? Task.FromResult(false)
+                : targetMethod.Invoke(_inner, args);
+    }
+
+    private static AdminService CreateAdminService(
+        IMessageTrackingStore store, ISubscriptionAdminService subscriptions, CosmosClient? cosmos = null) =>
         new(
             platform: null!,
             messageStore: store,
@@ -189,7 +250,7 @@ public sealed class AdminDeleteAllEventsTests
             managerClient: null!,
             subscriptionAdmin: subscriptions,
             logger: NullLogger<AdminService>.Instance,
-            rawCosmosClient: null);
+            rawCosmosClient: cosmos);
 
     private sealed class RecordingSubscriptionAdminService : ISubscriptionAdminService
     {

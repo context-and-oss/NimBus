@@ -808,12 +808,11 @@ public partial class AdminService
             // False says only that the purge removed nothing. That is an endpoint with nothing
             // stored, which is already wiped, or the Cosmos DB provider, which answers false
             // instead of throwing when a delete fails. What is still stored tells them apart.
-            // The count leaves out archived events, as the WebApp does everywhere.
-            var remaining = (await _messageStore.CountEventsByFilter(
-                new MessageStore.EventFilter { EndPointId = endpointId }, DateTime.MaxValue)).Total;
+            var remaining = await CountStoredEventsAsync(endpointId);
+            var scope = _rawCosmosClient is null ? "" : ", counting archived ones";
             return remaining == 0
-                ? (true, "No stored events left.")
-                : (false, $"The store still holds {remaining} of the endpoint's events (see logs).");
+                ? (true, "Nothing left to delete.")
+                : (false, $"The store still holds {remaining} of the endpoint's events{scope} (see logs).");
         }));
 
         steps.Add(await RunDeleteAllStepAsync(endpointId, "Message history", async () =>
@@ -836,6 +835,25 @@ public partial class AdminService
             Errors = steps.Where(step => !step.Succeeded).Select(step => $"{step.Name}: {step.Detail}").ToList(),
             Steps = steps,
         };
+    }
+
+    // The store's own count leaves archived events out. With Cosmos DB the endpoint's container is
+    // counted instead, because a failed purge can leave only those behind. The other providers
+    // throw when a purge fails.
+    private async Task<int> CountStoredEventsAsync(string endpointId)
+    {
+        if (_rawCosmosClient is null)
+        {
+            return (await _messageStore.CountEventsByFilter(
+                new MessageStore.EventFilter { EndPointId = endpointId }, DateTime.MaxValue)).Total;
+        }
+
+        using var iterator = _rawCosmosClient.GetDatabase(DatabaseId).GetContainer(endpointId)
+            .GetItemQueryIterator<int>(new QueryDefinition("SELECT VALUE COUNT(1) FROM c"));
+        var count = 0;
+        while (iterator.HasMoreResults)
+            count += (await iterator.ReadNextAsync()).Sum();
+        return count;
     }
 
     private async Task<OperationStepResult> RunDeleteAllStepAsync(
