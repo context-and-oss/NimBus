@@ -169,6 +169,8 @@ public sealed class AdminDeleteAllEventsTests
         {
             await store.UploadFailedMessage("evt-1", "s1", endpointId, Event(endpointId, "evt-1"));
             await store.ArchiveFailedEvent("evt-1", "s1", endpointId);
+            var visible = await store.CountEventsByFilter(new NimBus.MessageStore.EventFilter { EndPointId = endpointId }, DateTime.MaxValue);
+            Assert.AreEqual(0, visible.Total, "The event has to be archived for this test to show anything.");
 
             var failed = await CreateAdminService(FailedPurge.Of(store), new RecordingSubscriptionAdminService(), cosmos).DeleteAllEventsAsync(endpointId);
 
@@ -188,6 +190,48 @@ public sealed class AdminDeleteAllEventsTests
             using var cleanup = await cosmos.GetContainer("MessageDatabase", endpointId).DeleteContainerStreamAsync();
         }
     }
+
+    [TestMethod]
+    public async Task Another_provider_is_not_counted_in_a_Cosmos_client_registered_beside_it()
+    {
+        using var unrelated = UnreachableCosmosClient();
+
+        var result = await CreateAdminService(new InMemoryMessageStore(), new RecordingSubscriptionAdminService(), unrelated, cosmosActive: false)
+            .DeleteAllEventsAsync(EndpointId);
+
+        Assert.IsTrue(Step(result, "Stored events").Succeeded, Step(result, "Stored events").Detail);
+    }
+
+    [TestMethod]
+    public async Task A_Cosmos_purge_that_cannot_be_checked_fails_the_step()
+    {
+        var result = await CreateAdminService(new InMemoryMessageStore(), new RecordingSubscriptionAdminService(), cosmos: null, cosmosActive: true)
+            .DeleteAllEventsAsync(EndpointId);
+
+        var events = Step(result, "Stored events");
+        Assert.IsFalse(events.Succeeded, events.Detail);
+        StringAssert.Contains(events.Detail, "can't be checked");
+    }
+
+    // The store refuses such an id and answers false; its container holds the store's own data.
+    [TestMethod]
+    public async Task An_endpoint_id_the_Cosmos_store_reserves_fails_the_step()
+    {
+        using var cosmos = UnreachableCosmosClient();
+
+        var result = await CreateAdminService(new InMemoryMessageStore(), new RecordingSubscriptionAdminService(), cosmos, cosmosActive: true)
+            .DeleteAllEventsAsync("messages");
+
+        var events = Step(result, "Stored events");
+        Assert.IsFalse(events.Succeeded, events.Detail);
+        StringAssert.Contains(events.Detail, "reserved");
+    }
+
+    // Nothing listens there, so a test that reaches for it fails.
+    private static CosmosClient UnreachableCosmosClient() => new(
+        "https://127.0.0.1:1/",
+        Convert.ToBase64String(new byte[64]),
+        new CosmosClientOptions { ConnectionMode = ConnectionMode.Gateway, LimitToEndpoint = true, RequestTimeout = TimeSpan.FromSeconds(1) });
 
     private static OperationStepResult Step(BulkOperationResult result, string name) =>
         result.Steps.Single(step => step.Name == name);
@@ -240,17 +284,22 @@ public sealed class AdminDeleteAllEventsTests
     }
 
     private static AdminService CreateAdminService(
-        IMessageTrackingStore store, ISubscriptionAdminService subscriptions, CosmosClient? cosmos = null) =>
+        IMessageTrackingStore store, ISubscriptionAdminService subscriptions, CosmosClient? cosmos = null, bool? cosmosActive = null) =>
         new(
             platform: null!,
             messageStore: store,
-            capabilities: null!,
+            capabilities: new Capabilities(cosmosActive ?? cosmos is not null),
             sbAdmin: null!,
             sbClient: null!,
             managerClient: null!,
             subscriptionAdmin: subscriptions,
             logger: NullLogger<AdminService>.Instance,
             rawCosmosClient: cosmos);
+
+    private sealed class Capabilities(bool cosmosActive) : IStorageProviderCapabilities
+    {
+        public bool SupportsCrossAccountCopy => cosmosActive;
+    }
 
     private sealed class RecordingSubscriptionAdminService : ISubscriptionAdminService
     {

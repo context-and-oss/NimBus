@@ -809,7 +809,7 @@ public partial class AdminService
             // stored, which is already wiped, or the Cosmos DB provider, which answers false
             // instead of throwing when a delete fails. What is still stored tells them apart.
             var remaining = await CountStoredEventsAsync(endpointId);
-            var scope = _rawCosmosClient is null ? "" : ", counting archived ones";
+            var scope = _capabilities.SupportsCrossAccountCopy ? ", counting archived ones" : "";
             return remaining == 0
                 ? (true, "Nothing left to delete.")
                 : (false, $"The store still holds {remaining} of the endpoint's events{scope} (see logs).");
@@ -838,15 +838,22 @@ public partial class AdminService
     }
 
     // The store's own count leaves archived events out. With Cosmos DB the endpoint's container is
-    // counted instead, because a failed purge can leave only those behind. The other providers
-    // throw when a purge fails.
+    // counted instead, because a failed purge can leave only those behind. The other built-in
+    // providers throw when a purge fails.
     private async Task<int> CountStoredEventsAsync(string endpointId)
     {
-        if (_rawCosmosClient is null)
+        // Only the Cosmos DB provider supports the copy.
+        if (!_capabilities.SupportsCrossAccountCopy)
         {
             return (await _messageStore.CountEventsByFilter(
                 new MessageStore.EventFilter { EndPointId = endpointId }, DateTime.MaxValue)).Total;
         }
+
+        if (_rawCosmosClient is null)
+            throw new InvalidOperationException("The store deleted nothing, and what is left can't be checked without a registered CosmosClient.");
+
+        // The store refuses these ids too: their containers hold its own data.
+        MessageStore.CosmosContainerDefaults.EnsureNotReservedEndpointId(endpointId);
 
         using var iterator = _rawCosmosClient.GetDatabase(DatabaseId).GetContainer(endpointId)
             .GetItemQueryIterator<int>(new QueryDefinition("SELECT VALUE COUNT(1) FROM c"));
