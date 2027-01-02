@@ -446,7 +446,12 @@
    (DejaVu Sans on Linux) may push the last one out of view. Moving ones are not, because flow.js
    remembers their widths. */
 @container rail (min-width: 640.02px) {
-  .rail-static .pkt { font-size: min(0.86rem, 2.05cqi); }
+  .rail-static .pkt { font-size: min(0.86rem, 1.8cqi); }
+}
+
+@container rail (min-width: 640.02px) and (max-width: 760px) {
+  .rail-static { gap: 4px; }
+  .rail-static .pkt { padding: 0 7px; gap: 4px; }
 }
 
 @container rail (max-width: 500px) {
